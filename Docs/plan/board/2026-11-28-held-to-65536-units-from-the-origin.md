@@ -2,7 +2,7 @@
 
 **Section:** next
 **Owner:** @HogJonny-AMZN
-**State:** Queued 2026-11-28 on the owner's "Yes", widened from 32,768 to 65,536 units on their second "Yes"; after [the DCC hosts' import](2026-11-25-hognoise-imported-inside-each-dcc-host.md) and ahead of [the derivatives](2026-11-01-derivatives-4d-tileable.md), unless the owner moves it
+**State:** Queued 2026-11-28 on the owner's "Yes", widened from 32,768 to 65,536 units on their second "Yes"; after [the DCC hosts' import](2026-11-25-hognoise-imported-inside-each-dcc-host.md); [the derivatives](2026-11-01-derivatives-4d-tileable.md) were pulled ahead of it the same day, and their design builds the float64 reference this row reuses
 **Cost:** 1.5 to 2 d (fresh points out to 65,536 units on every adapter in two bands and the tolerance file derived again; a float64 reference for the CPU, then its comparison)
 **Verdict:** Good, and cheap: a world of ±65,536 units (131,072 across) is a likely terrain size, every measurement so far says it already works, and only the claim is missing. Going from 32,768 to 65,536 costs nothing more
 **Raised:** [the session journal, 2026-11-28](../../journal/2026-11/2026-11-28-HogJonny-AMZN-0006.md): the owner, *"Can we currently support +/- 32k worlds (64k total)?"*, then *"Yes"* to this row, and *"Yes"* to *"Should we try +/- 64k?"*

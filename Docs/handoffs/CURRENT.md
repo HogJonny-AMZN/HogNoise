@@ -3,12 +3,12 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-11-28: the owner queued [a ±64k world](../plan/board/2026-11-28-held-to-65536-units-from-the-origin.md)
-on *Next*, after the DCC hosts' import, then the derivatives. Before it, **the SPIR-V on lavapipe landed** in
-[PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65) (`bf18d0a`), so **all three of the CI proof's pull requests
-have landed**: in CI's `spirv-vulkan` job, `noise.spv`, given as bytes to Mesa's lavapipe, passes every hog case within
-`wgpu.json`. Review found the shared request check passing a dispatch that did not cover its points; it now requires
-the README's. One trial `make check` in six hung, cause unknown. **The owner: "PyPI isn't a priority yet"**
+**Last updated:** 2026-11-28: **the derivatives are started**, on the owner's "Derivatives": [the
+design](../design/2026-11-28-analytic-derivatives.md) is Proposed, a gradient call first, then a slope-damped fractal;
+its spec is next. [A ±64k world](../plan/board/2026-11-28-held-to-65536-units-from-the-origin.md) waits on *Next* after
+the DCC hosts' import. Before it, **the SPIR-V on lavapipe landed** ([PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65),
+`bf18d0a`), the last of the CI proof's three: `noise.spv`, given as bytes to Mesa's lavapipe, passes every hog case
+within `wgpu.json`. One trial `make check` in six hung, cause unknown. **The owner: "PyPI isn't a priority yet"**
 (2026-11-27). Before it, 2026-11-25: **the buffer limit is refused in the caller's terms**
 ([PR #61](https://github.com/HogJonny-AMZN/HogNoise/pull/61), `f553140`), built from [its plan](../superpowers/plans/2026-11-25-a-call-past-the-buffer-limit.md),
 Accepted by the owner's merge of [PR #60](https://github.com/HogJonny-AMZN/HogNoise/pull/60) (`d7abe0c`). A wgpu-rung
