@@ -4,8 +4,8 @@
 preference worth carrying forward.
 
 **Last updated:** 2026-11-28: **the derivatives are started**, on the owner's "Derivatives": [the
-design](../design/2026-11-28-analytic-derivatives.md) is Proposed, a gradient call first, then a slope-damped fractal;
-its spec is next. [A ±64k world](../plan/board/2026-11-28-held-to-65536-units-from-the-origin.md) waits on *Next* after
+design](../design/2026-11-28-analytic-derivatives.md) is Accepted ([PR #68](https://github.com/HogJonny-AMZN/HogNoise/pull/68)), a gradient call first, then a slope-damped fractal;
+[stage 1's spec](../superpowers/specs/2026-11-28-derivatives-stage-1.md) is Proposed, four decisions for the owner. [A ±64k world](../plan/board/2026-11-28-held-to-65536-units-from-the-origin.md) waits on *Next* after
 the DCC hosts' import. Before it, **the SPIR-V on lavapipe landed** ([PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65),
 `bf18d0a`), the last of the CI proof's three: `noise.spv`, given as bytes to Mesa's lavapipe, passes every hog case
 within `wgpu.json`. One trial `make check` in six hung, cause unknown. **The owner: "PyPI isn't a priority yet"**

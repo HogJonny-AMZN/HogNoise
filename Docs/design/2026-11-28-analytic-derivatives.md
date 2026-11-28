@@ -1,6 +1,6 @@
 # Analytic derivatives: a gradient call, then a slope-damped fractal
 
-**Status:** Proposed 2026-11-28. The owner chose each decision below in the session ([the journal](../journal/2026-11/2026-11-28-HogJonny-AMZN-0006.md)); accepted when this pull request merges.
+**Status:** Accepted 2026-11-28 by the owner's merge of [PR #68](https://github.com/HogJonny-AMZN/HogNoise/pull/68) (`752a1e6`, 23:09 UTC), with the four decisions below as the owner chose them in the session ([the journal](../journal/2026-11/2026-11-28-HogJonny-AMZN-0006.md)).
 **Board:** [`2026-11-01-derivatives-4d-tileable`](../plan/board/2026-11-01-derivatives-4d-tileable.md)
 
 The owner, 2026-11-28: *"Derivatives"*, chosen over the other rows on *Next* after asking what HogNoise could add for
@@ -111,7 +111,7 @@ Second derivatives (curvature) are not a stage here: they get their own row when
 
 ## What comes next
 
-1. This design, Proposed, with [the row](../plan/board/2026-11-01-derivatives-4d-tileable.md) moved to *Now*.
+1. This design, Accepted, with [the row](../plan/board/2026-11-01-derivatives-4d-tileable.md) moved to *Now*.
 2. A spec for stage 1 in `Docs/superpowers/specs/`, then its plan, each for the owner to accept.
 3. LargeWorlds' session gets a row for carrying gradients through its signals, once this design is accepted.
 
