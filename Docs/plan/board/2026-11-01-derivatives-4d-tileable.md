@@ -1,8 +1,8 @@
 # Analytic derivatives, 4D and tileable noise
 
-**Section:** next
+**Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Queued 2026-11-28 for the derivatives alone, on the owner's "let's do the derivative work then next", after [the ±64k slice](2026-11-28-held-to-65536-units-from-the-origin.md) unless the owner moves it; a design first; 4D and tileable stay later
+**State:** Started 2026-11-28 for the derivatives alone, pulled ahead of the ±64k row on the owner's "Derivatives": [the design](../../design/2026-11-28-analytic-derivatives.md) Proposed, its four decisions the owner's; 4D and tileable stay later
 **Cost:** 1 to 2 w (per feature; derivatives first)
 **Verdict:** Good
 **Raised:** [README, Wanted](../../../README.md)
