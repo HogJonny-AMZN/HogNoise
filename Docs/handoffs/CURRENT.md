@@ -3,8 +3,8 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-11-28: the owner queued [a ±32k world](../plan/board/2026-11-28-held-to-32768-units-from-the-origin.md)
-on *Next*, after the DCC hosts' import and ahead of the derivatives. Before it, **the SPIR-V on lavapipe landed** in
+**Last updated:** 2026-11-28: the owner queued [a ±64k world](../plan/board/2026-11-28-held-to-65536-units-from-the-origin.md)
+on *Next*, after the DCC hosts' import, then the derivatives. Before it, **the SPIR-V on lavapipe landed** in
 [PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65) (`bf18d0a`), so **all three of the CI proof's pull requests
 have landed**: in CI's `spirv-vulkan` job, `noise.spv`, given as bytes to Mesa's lavapipe, passes every hog case within
 `wgpu.json`. Review found the shared request check passing a dispatch that did not cover its points; it now requires
