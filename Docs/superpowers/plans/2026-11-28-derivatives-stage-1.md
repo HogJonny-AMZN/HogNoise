@@ -1,6 +1,6 @@
 # Derivatives, stage 1: the gradient call on the CPU
 
-**Status:** Accepted 2026-11-29 by the owner's merge of [PR #70](https://github.com/HogJonny-AMZN/HogNoise/pull/70) (`3bdb19a`, 00:51 UTC), with G1 to G7 as recommended; built in [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71). Proposed 2026-11-29. Written from [the spec](../specs/2026-11-28-derivatives-stage-1.md), Accepted
+**Status:** Accepted 2026-11-29 by the owner's merge of [PR #70](https://github.com/HogJonny-AMZN/HogNoise/pull/70) (`3bdb19a`, 00:51 UTC), with G1 to G7 as recommended; landed 2026-11-29 in [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71) (`fb08219`, 04:39 UTC). Proposed 2026-11-29. Written from [the spec](../specs/2026-11-28-derivatives-stage-1.md), Accepted
 2026-11-28 by the owner's merge of [PR #69](https://github.com/HogJonny-AMZN/HogNoise/pull/69), with S1 to S4 as
 recommended. Trial-run before it was proposed: its code is the branch
 [`trial/derivatives-stage-1`](https://github.com/HogJonny-AMZN/HogNoise/tree/trial/derivatives-stage-1), one commit
@@ -256,8 +256,6 @@ own points, whose y is within ±256, the worst is 4.56e-7 and no case leaves mor
 
 ## Not covered
 
-- **The C++ host tests' first run with the tolerance outputs is the build's CI**: they skip on a machine without the
-  built harnesses, so the trial did not run them.
 - **The far-coordinate probe** (`Spikes/far_coordinates/probe.py`) loads the hog set whole and would meet the gradient
   cases. It is evidence of 2026-11-21 and is left as it ran; a rerun passes `outputs=TOLERANCE_OUTPUTS`.
 - **Speed.** A gradient call costs about two value calls on the numba rung (a value kernel and its twin per octave);
