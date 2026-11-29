@@ -16,7 +16,9 @@ chosen automatically: only by name (``make_sampler(params, backend="fastnoiselit
 
 Every sampler exposes the same three calls, all filling a preallocated float32 ``out``:
 ``sample_points(xs, ys, zs, out)``, ``sample_points_2d(xs, ys, out)`` and ``sample(x, y, z)`` for a
-single value.
+single value. The derivatives' stage 1 adds two more, ``sample_points_with_gradient(xs, ys, zs, out, out_gradient)``
+and its ``_2d`` twin, which fill ``out`` with the same values and ``out_gradient`` with their gradient; the binding's
+gradient is the numpy rung's, since it has none, and a configuration with no gradient yet is refused naming why.
 """
 
 import logging as _logging
@@ -47,6 +49,42 @@ CAPABILITY = "noise"
 
 
 # -------------------------------------------------------------------------
+def refuse_gradient(params: NoiseParams, rung: str) -> None:
+    """
+    Refuse a gradient call for a configuration that has no gradient yet, before any work.
+
+    :param params: The sampler's parameter record.
+    :param rung: The rung's name, for the message.
+    :raises NotImplementedError: Naming the feature and the stage of the derivatives design that adds it.
+    """
+    k = params.kernel_args()
+    reason = vectorized.gradient_refusal(k[2], k[3], k[14], k[20])
+    if reason is not None:
+        raise NotImplementedError(f"{rung}: no gradient for this configuration: {reason}")
+
+
+def _gradient_axes(method: str, axes: tuple, out: NDArray, out_gradient: NDArray) -> list[NDArray[np.float32]]:
+    """The coordinates as float32, after checking that every array the call reads or writes has the same N."""
+    arrays = [np.asarray(a, np.float32) for a in axes]
+    shapes = [a.shape for a in arrays]
+    n = shapes[0][0] if len(shapes[0]) == 1 else -1
+    want = (n, len(axes))
+    if (
+        n < 0
+        or any(s != (n,) for s in shapes)
+        or np.shape(out) != (n,)
+        or getattr(out, "dtype", None) != np.float32
+        or np.shape(out_gradient) != want
+        or getattr(out_gradient, "dtype", None) != np.float32
+    ):
+        raise ValueError(
+            f"{method}: coordinates {shapes}, out {np.shape(out)} {getattr(out, 'dtype', None)}, out_gradient "
+            f"{np.shape(out_gradient)} {getattr(out_gradient, 'dtype', None)}; it takes N coordinates each, out "
+            f"float32 ({n},) and out_gradient float32 {want}"
+        )
+    return arrays
+
+
 class _KernelSampler:
     """Sampler over the `scalar`/`vectorized` driver pair; the two share one calling convention."""
 
@@ -96,6 +134,56 @@ class _KernelSampler:
             *self._perturb,
         )
         return out
+
+    def sample_points_with_gradient(
+        self, xs: NDArray, ys: NDArray, zs: NDArray, out: NDArray[np.float32], out_gradient: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+        """
+        `sample_points`' values, bit for bit, and their gradient with respect to the caller's coordinates.
+
+        :param xs: x coordinates.
+        :param ys: y coordinates.
+        :param zs: z coordinates.
+        :param out: float32 (N,), filled with the values.
+        :param out_gradient: float32 (N, 3), filled with d/dx, d/dy, d/dz.
+        :return: ``out`` and ``out_gradient``.
+        :raises NotImplementedError: For a configuration with no gradient yet, naming the feature and its stage.
+        :raises ValueError: When the arrays' shapes disagree.
+        """
+        refuse_gradient(self.params, self.name)
+        axes = _gradient_axes("sample_points_with_gradient", (xs, ys, zs), out, out_gradient)
+        self._module.sample_3d_with_gradient(
+            *axes,
+            out,
+            out_gradient,
+            self._seed,
+            self._frequency,
+            *self._common,
+            self._transform,
+            *self._warp_3d,
+            *self._lookup,
+            *self._perturb,
+        )
+        return out, out_gradient
+
+    def sample_points_with_gradient_2d(
+        self, xs: NDArray, ys: NDArray, out: NDArray[np.float32], out_gradient: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+        """The 2D `sample_points_with_gradient`: ``out_gradient`` is (N, 2), d/dx and d/dy."""
+        refuse_gradient(self.params, self.name)
+        axes = _gradient_axes("sample_points_with_gradient_2d", (xs, ys), out, out_gradient)
+        self._module.sample_2d_with_gradient(
+            *axes,
+            out,
+            out_gradient,
+            self._seed,
+            self._frequency,
+            *self._common,
+            *self._warp_2d,
+            *self._lookup,
+            *self._perturb,
+        )
+        return out, out_gradient
 
     def sample_grid(
         self,
@@ -353,6 +441,34 @@ class FastNoiseLiteSampler:
     def sample_grid(self, start, shape, scales=(1.0, 1.0, 1.0)) -> NDArray[np.float32]:
         return _grid_via_points(self, start, shape, scales)
 
+    def _gradient_rung(self) -> NumpySampler:
+        """The numpy rung, which answers this rung's gradients (the binding has none), made and logged once."""
+        rung = getattr(self, "_gradient", None)
+        if rung is None:
+            rung = self._gradient = NumpySampler(self.params)
+            _LOGGER.info(
+                "pyfastnoiselite has no derivatives; the numpy base answers the gradient, the binding the values"
+            )
+        return rung
+
+    def sample_points_with_gradient(
+        self, xs: NDArray, ys: NDArray, zs: NDArray, out: NDArray[np.float32], out_gradient: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+        """This rung's own values, bit for bit with its `sample_points`, and the numpy rung's gradient."""
+        refuse_gradient(self.params, self.name)
+        self._gradient_rung().sample_points_with_gradient(xs, ys, zs, out, out_gradient)
+        self.sample_points(xs, ys, zs, out)
+        return out, out_gradient
+
+    def sample_points_with_gradient_2d(
+        self, xs: NDArray, ys: NDArray, out: NDArray[np.float32], out_gradient: NDArray[np.float32]
+    ) -> tuple[NDArray[np.float32], NDArray[np.float32]]:
+        """The 2D `sample_points_with_gradient`."""
+        refuse_gradient(self.params, self.name)
+        self._gradient_rung().sample_points_with_gradient_2d(xs, ys, out, out_gradient)
+        self.sample_points_2d(xs, ys, out)
+        return out, out_gradient
+
     def sample(self, x: float, y: float, z: float = 0.0) -> float:
         if self._delegate is not None:
             return self._delegate.sample(x, y, z)
@@ -424,6 +540,17 @@ def warm_up() -> float:
             sampler.sample_points_2d(xs, xs, out)
     # the grid driver compiles separately from the point drivers
     NumbaSampler(NoiseParams(octaves=2)).sample_grid((0, 0, 0), (2, 1, 2))
+    # and so do the gradient drivers, run over every configuration that has a gradient (derivatives, stage 1)
+    gradient_3d = np.empty((8, 3), np.float32)
+    gradient_2d = np.empty((8, 2), np.float32)
+    for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
+        for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
+            params = NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2)
+            k = params.kernel_args()
+            if vectorized.gradient_refusal(k[2], k[3], k[14], k[20]) is None:
+                sampler = NumbaSampler(params)
+                sampler.sample_points_with_gradient(xs, xs, xs, out, gradient_3d)
+                sampler.sample_points_with_gradient_2d(xs, xs, out, gradient_2d)
     elapsed = time.perf_counter() - t0
     _LOGGER.info(f"noise kernels warm: {1000 * elapsed:.0f} ms (numba {sys.modules['numba'].__version__})")
     return elapsed

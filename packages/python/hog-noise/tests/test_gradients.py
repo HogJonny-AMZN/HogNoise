@@ -17,6 +17,9 @@ from hog_noise import (
     NoiseType,
     PerturbType,
     Rotation3D,
+    gpu,
+    make_sampler,
+    samplers,
     scalar,
     vectorized,
 )
@@ -180,3 +183,99 @@ def test_the_numba_gradient_call_returns_sample_points_values_bit_for_bit(dims, 
     driver = scalar.sample_2d if dims == 2 else scalar.sample_3d
     driver(*AXES[:dims], expected, *driver_args(params, dims))
     assert np.array_equal(values, expected)
+
+
+# -------------------------------------------------------------------------
+# the call, on each sampler
+_RUNGS = ["numpy"] + (["numba"] if HAVE_NUMBA else []) + (["fastnoiselite"] if samplers._have_fastnoiselite() else [])
+
+
+def _call(sampler, dims: int):
+    values = np.empty(N, np.float32)
+    gradient = np.empty((N, dims), np.float32)
+    if dims == 2:
+        sampler.sample_points_with_gradient_2d(*AXES[:2], values, gradient)
+    else:
+        sampler.sample_points_with_gradient(*AXES, values, gradient)
+    return values, gradient
+
+
+def _own_values(sampler, dims: int):
+    values = np.empty(N, np.float32)
+    if dims == 2:
+        sampler.sample_points_2d(*AXES[:2], values)
+    else:
+        sampler.sample_points(*AXES, values)
+    return values
+
+
+@pytest.mark.parametrize("rung", _RUNGS)
+@pytest.mark.parametrize("dims", [2, 3])
+@pytest.mark.parametrize("fractal", [FractalType.FBM, FractalType.BILLOW], ids=["fbm", "billow"])
+def test_each_rung_s_gradient_call_gives_its_own_values_and_the_numpy_gradient(rung, dims, fractal):
+    """The binding has no derivatives: its values are its own, its gradient the numpy rung's (logged once)."""
+    params = NoiseParams(noise_type=NoiseType.PERLIN, fractal_type=fractal, octaves=3)
+    sampler = make_sampler(params, backend=rung)[0]
+    values, gradient = _call(sampler, dims)
+    assert np.array_equal(values, _own_values(sampler, dims))
+    assert np.array_equal(gradient, numpy_with_gradient(params, dims)[1])
+
+
+def test_the_default_sampler_has_the_gradient_call():
+    values, gradient = _call(make_sampler(NoiseParams(fractal_type=FractalType.FBM))[0], 3)
+    assert np.isfinite(gradient).all() and np.abs(gradient).max() > 0.0
+
+
+@pytest.mark.parametrize("rung", _RUNGS)
+def test_a_sampler_refuses_a_configuration_without_a_gradient_before_any_work(rung):
+    sampler = make_sampler(NoiseParams(noise_type=NoiseType.CELLULAR), backend=rung)[0]
+    values = np.full(N, 7.0, np.float32)
+    gradient = np.full((N, 3), 7.0, np.float32)
+    with pytest.raises(NotImplementedError, match=f"{rung}: no gradient for this configuration: .*stage 4"):
+        sampler.sample_points_with_gradient(*AXES, values, gradient)
+    with pytest.raises(NotImplementedError, match="stage 4"):
+        sampler.sample_points_with_gradient_2d(*AXES[:2], values, gradient[:, :2].copy())
+    assert (values == 7.0).all() and (gradient == 7.0).all()
+
+
+@pytest.mark.parametrize(
+    ("call", "says"),
+    [
+        pytest.param(
+            lambda s, v, g3, g2: s.sample_points_with_gradient(*AXES, v, g2),
+            r"\(512, 3\)",
+            id="2-column gradient to the 3D call",
+        ),
+        pytest.param(
+            lambda s, v, g3, g2: s.sample_points_with_gradient_2d(*AXES[:2], v, g3),
+            r"\(512, 2\)",
+            id="3-column gradient to the 2D call",
+        ),
+        pytest.param(
+            lambda s, v, g3, g2: s.sample_points_with_gradient(AXES[0], AXES[1], AXES[2][:-1], v, g3),
+            "511",
+            id="a short axis",
+        ),
+        pytest.param(
+            lambda s, v, g3, g2: s.sample_points_with_gradient(*AXES, v.astype(np.float64), g3),
+            "float64",
+            id="a float64 out",
+        ),
+        pytest.param(
+            lambda s, v, g3, g2: s.sample_points_with_gradient(*AXES, v, g3.astype(np.float64)),
+            "float64",
+            id="a float64 gradient",
+        ),
+    ],
+)
+def test_a_gradient_call_with_mismatched_arrays_is_refused_naming_the_shapes(call, says):
+    sampler = make_sampler(NoiseParams(), backend="numpy")[0]
+    values = np.empty(N, np.float32)
+    with pytest.raises(ValueError, match=says):
+        call(sampler, values, np.empty((N, 3), np.float32), np.empty((N, 2), np.float32))
+
+
+@pytest.mark.parametrize("method", ["sample_points_with_gradient", "sample_points_with_gradient_2d"])
+def test_the_wgpu_rung_refuses_both_gradient_calls_naming_stage_5(method):
+    with pytest.raises(NotImplementedError, match="stage 5"):
+        getattr(gpu.GpuSampler, method)(None, *([None] * (5 if method.endswith("gradient") else 4)))
