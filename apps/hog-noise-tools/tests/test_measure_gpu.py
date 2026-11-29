@@ -310,7 +310,9 @@ def test_the_committed_rules_follow_from_the_committed_record():
     records = m.read_records(m.VECTORS / tolerance["measured"]["record"])
     assert [m.label(r) for r in records] == tolerance["measured"]["adapters"]
     assert m.derive(records) == tolerance["rules"]
-    assert m.measured_range(m.conformance.load(m.VECTORS)) == tolerance["range"]
+    assert (
+        m.measured_range(m.conformance.load(m.VECTORS, outputs=m.conformance.TOLERANCE_OUTPUTS)) == tolerance["range"]
+    )
 
 
 def test_a_hand_edited_number_is_caught(tmp_path):

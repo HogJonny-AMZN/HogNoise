@@ -167,7 +167,7 @@ TOLERANCE = VECTORS / "tolerance" / "wgpu.json"
 
 @pytest.fixture(scope="module")
 def judged(device):
-    vectors = conformance.load(VECTORS)
+    vectors = conformance.load(VECTORS, outputs=conformance.TOLERANCE_OUTPUTS)
     return vectors, conformance.Tolerance.load(TOLERANCE, vectors)
 
 

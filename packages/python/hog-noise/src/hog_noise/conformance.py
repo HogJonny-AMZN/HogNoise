@@ -30,8 +30,14 @@ __version__ = "0.1.0"
 __updated__ = "2026-11-14"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
-#: The manifest format this module reads.
-FORMAT = 1
+#: The manifest format this module reads. Format 2 (2026-11-28, the derivatives' stage 1) added the ``gradient`` output;
+#: a format 1 reader refuses it at once, rather than partway through, with its own message.
+FORMAT = 2
+#: Every case output this module reads: a value per point, or ``dims`` values per point for a warp or a gradient.
+OUTPUTS = ("noise", "warp", "gradient")
+#: The outputs a tolerance file judges. A GPU has no gradient until the derivatives design's stage 5, so a run judged by
+#: a tolerance loads only these (``load(..., outputs=TOLERANCE_OUTPUTS)``).
+TOLERANCE_OUTPUTS = ("noise", "warp")
 _F32 = np.dtype("<f4")
 
 
@@ -93,7 +99,7 @@ class Case:
     source: Mapping[str, object]
     params: NoiseParams
     point_set: str
-    output: Literal["noise", "warp"]
+    output: Literal["noise", "warp", "gradient"]
     file: str
     compare: Mapping[str, object]
     values: NDArray[np.float32]
@@ -170,14 +176,21 @@ def _origin(name: str, origin: object, count: int) -> Mapping[str, object] | Non
     return origin
 
 
-def load(vectors: str | Path, *, sets: str | tuple[str, ...] | None = None) -> Vectors:
+def load(
+    vectors: str | Path,
+    *,
+    sets: str | tuple[str, ...] | None = None,
+    outputs: tuple[str, ...] | None = None,
+) -> Vectors:
     """
     Read a vectors folder and verify every file it names against the manifest's digests and sizes.
 
     :param vectors: The folder.
     :param sets: Load only the cases of these reference sets (``"original"`` or ``("original",)``), reading only their
         files; the default is every set. The folder-wide checks (every ``.f32`` file has a digest, every digest names
-        a used file) run only when every set is loaded.
+        a used file) run only when every set and every output is loaded.
+    :param outputs: Load only the cases with these outputs (one of `OUTPUTS` each), reading only their files; the
+        default is every output. A run judged by a tolerance passes `TOLERANCE_OUTPUTS`.
     :raises ConformanceError: A missing or malformed manifest, a path that leaves the folder, a file that is missing,
         has no digest, or whose digest or size does not match, a ``.f32`` file the manifest does not list or a digest
         that names no file in use, an unknown format, output or comparison kind, a case on an unknown point set, a
@@ -186,6 +199,8 @@ def load(vectors: str | Path, *, sets: str | tuple[str, ...] | None = None) -> V
     root = Path(vectors)
     if isinstance(sets, str):
         sets = (sets,)  # a bare name is one set, never matched as a substring
+    if outputs is not None and (isinstance(outputs, str) or not set(outputs) <= set(OUTPUTS)):
+        raise ValueError(f"outputs={outputs!r}: a tuple of {OUTPUTS}")
     try:
         manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
     except OSError as e:
@@ -234,6 +249,8 @@ def load(vectors: str | Path, *, sets: str | tuple[str, ...] | None = None) -> V
         case_id = c.get("id", "<no id>") if isinstance(c, dict) else "<not an object>"
         if sets is not None and isinstance(c, dict) and c.get("set") not in sets:
             continue
+        if outputs is not None and isinstance(c, dict) and c.get("output") not in outputs:
+            continue
         try:
             cases.append(_case(c, point_sets, read))
         except ConformanceError as e:
@@ -243,7 +260,7 @@ def load(vectors: str | Path, *, sets: str | tuple[str, ...] | None = None) -> V
     ids = [case.id for case in cases]
     if len(set(ids)) != len(ids):
         raise ConformanceError(f"duplicate case ids: {sorted({i for i in ids if ids.count(i) > 1})}")
-    if sets is None:
+    if sets is None and outputs is None:
         unused = sorted(set(digests) - used)
         if unused:
             raise ConformanceError(f"files lists digests no point set or case uses: {unused[:5]}")
@@ -313,11 +330,11 @@ def _case(c: Mapping[str, object], point_sets: Mapping[str, PointSet], read: Cal
         raise ConformanceError(f"its 'source' is {c['source']!r}, not an object")
     if c["point_set"] not in point_sets:
         raise ConformanceError(f"unknown point set {c['point_set']!r}")
-    if c["output"] not in ("noise", "warp"):
+    if c["output"] not in OUTPUTS:
         raise ConformanceError(f"unknown output {c['output']!r}")
     _check_rule(c.get("compare"))
     ps = point_sets[c["point_set"]]
-    width = ps.dims if c["output"] == "warp" else 1
+    width = 1 if c["output"] == "noise" else ps.dims
     values = read(c["file"], ps.count * width)
     return Case(
         id=c["id"],
@@ -484,7 +501,7 @@ class Tolerance:
             and isinstance(data.get("rules"), list)
         ):
             raise ConformanceError(f"{path}: needs a 'rendering' string, a 'range' object and a 'rules' list")
-        features = {_feature(c) for c in vectors.cases if c.set == "hog"}
+        features = {_feature(c) for c in vectors.cases if c.set == "hog" and c.output in TOLERANCE_OUTPUTS}
         rules: dict[tuple[str, str | None], Mapping[str, object]] = {}
         covered: dict[str, set[str]] = {}
         for i, rule in enumerate(data["rules"]):
@@ -520,6 +537,7 @@ def check(
     select: str | None = None,
     grid: Grid | None = None,
     tolerance: Tolerance | None = None,
+    gradient: Sample | None = None,
 ) -> Report:
     """
     Sample every selected case and compare it with its reference.
@@ -534,19 +552,31 @@ def check(
     :param grid: The rendering's grid entry point; with it, a case on a point set with ``from`` is sampled through it,
         so ``sample_grid`` is checked.
     :param tolerance: Judges every hog case by its feature's rule instead of the manifest's; with ``bound``, or a
-        reference other than ``"hog"``, a ValueError.
+        reference other than ``"hog"``, a ValueError, and with a case whose output is not in `TOLERANCE_OUTPUTS`, a
+        ValueError naming the fix (load with ``outputs=TOLERANCE_OUTPUTS``).
+    :param gradient: The rendering's gradient entry point (`gradient_rendering`); without it, gradient cases are
+        skipped.
     """
     if tolerance is not None and (bound is not None or reference != "hog"):
         raise ValueError("a tolerance judges the hog set alone and replaces its bounds: no bound, reference='hog'")
     data = vectors if isinstance(vectors, Vectors) else load(vectors)
     sets = {"hog": ("hog",), "original": ("original",), "both": ("hog", "original")}[reference]
     verdicts = compare.Verdicts(data.root / "accepted.json")
+    entry = {"warp": warp, "gradient": gradient}
     results = []
     for case in data.cases:
         if case.set not in sets or (select is not None and not fnmatch.fnmatchcase(case.id, select)):
             continue
+        if tolerance is not None and case.output not in TOLERANCE_OUTPUTS:
+            raise ValueError(
+                f"{case.id}: a tolerance judges {TOLERANCE_OUTPUTS} cases only; load the vectors with "
+                f"outputs=TOLERANCE_OUTPUTS"
+            )
+        fn = entry.get(case.output, sample)
         results.append(
-            _check_case(case, data.point_sets[case.point_set], sample, warp, bound, verdicts, grid, tolerance)
+            _check_case(case, data.point_sets[case.point_set], fn, bound, verdicts, grid, tolerance)
+            if fn is not None
+            else CaseResult(case.id, str(case.compare["kind"]), "skipped", detail=f"no {case.output} entry point")
         )
     report = Report(tuple(results))
     _LOGGER.info(
@@ -559,17 +589,14 @@ def check(
 def _check_case(
     case: Case,
     ps: PointSet,
-    sample: Sample,
-    warp: Sample | None,
+    fn: Sample,
     bound: Bound | None,
     verdicts: compare.Verdicts,
     grid: Grid | None = None,
     tolerance: Tolerance | None = None,
 ) -> CaseResult:
+    """One case through ``fn``, the entry point for its output (sample, warp or gradient)."""
     kind = str(case.compare["kind"])
-    fn = warp if case.output == "warp" else sample
-    if fn is None:
-        return CaseResult(case.id, kind, "skipped", detail="no warp entry point")
     zs = ps.axes[2] if ps.dims == 3 else None
     try:
         if grid is not None and ps.origin is not None and case.output == "noise":
@@ -723,6 +750,28 @@ def grid_rendering(name: str) -> Grid:
     return grid
 
 
+def gradient_rendering(name: str) -> Sample:
+    """
+    The ``gradient`` callable for one of this package's renderings: its ``sample_points_with_gradient`` (or ``_2d``),
+    returning the (N, dims) gradient, one sampler per distinct parameter record. A rendering or configuration without
+    a gradient raises `NotImplementedError`, which `check` reports as unsupported.
+    """
+    from hog_noise.samplers import make_sampler
+
+    built: dict[NoiseParams, object] = {}
+
+    def gradient(params: NoiseParams, xs: NDArray, ys: NDArray, zs: NDArray | None) -> NDArray:
+        if params not in built:
+            built[params] = make_sampler(params, backend=name)[0]
+        sampler = built[params]
+        values = np.empty(len(xs), np.float32)
+        if zs is None:
+            return sampler.sample_points_with_gradient_2d(xs, ys, values, np.empty((len(xs), 2), np.float32))[1]
+        return sampler.sample_points_with_gradient(xs, ys, zs, values, np.empty((len(xs), 3), np.float32))[1]
+
+    return gradient
+
+
 def main(argv: list[str] | None = None) -> int:
     """``python -m hog_noise.conformance vectors --rendering numpy``: prints the table; exits 0 when it is ok."""
     import argparse
@@ -751,7 +800,7 @@ def main(argv: list[str] | None = None) -> int:
         parser.exit(2, f"{parser.prog}: error: unknown --rendering {args.rendering!r}; one of {names}\n")
     try:
         make_sampler(NoiseParams(), backend=args.rendering)  # a rendering not installed here fails now, not mid-run
-        vectors = load(args.vectors)
+        vectors = load(args.vectors, outputs=TOLERANCE_OUTPUTS if args.tolerance is not None else None)
         tolerance = Tolerance.load(args.tolerance, vectors) if args.tolerance is not None else None
     except (BackendUnavailable, ConformanceError) as e:
         parser.exit(2, f"{parser.prog}: error: {e}\n")
@@ -768,6 +817,7 @@ def main(argv: list[str] | None = None) -> int:
         select=args.select,
         grid=grid_rendering(args.rendering),
         tolerance=tolerance,
+        gradient=gradient_rendering(args.rendering),
     )
     print(report.table())
     return 0 if report.ok else 1

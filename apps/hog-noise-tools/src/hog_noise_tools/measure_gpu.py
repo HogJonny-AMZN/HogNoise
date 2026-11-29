@@ -526,7 +526,7 @@ def run(out: Path) -> Path:
 
     commit = _commit()
     _LOGGER.info(f"run: measuring the hog set under {VECTORS} at commit {commit}, writing to {out}")
-    vectors = conformance.load(VECTORS)
+    vectors = conformance.load(VECTORS, outputs=conformance.TOLERANCE_OUTPUTS)
     ours = (*conformance.renderings("wgpu"), conformance.grid_rendering("wgpu"))
     info = gpu.adapter_info()
     _LOGGER.info(f"run: GPU adapter {info['device']} ({info['backend_type']}, {info['adapter_type']})")
@@ -613,7 +613,7 @@ def derive_files(folder: Path) -> list[Path]:
     files = sorted(p.name for p in folder.glob("*.json"))
     _LOGGER.info(f"derive: {len(files)} measurement records in {folder}: {files}")
     records = read_records(folder)
-    vectors = conformance.load(VECTORS, sets="hog")
+    vectors = conformance.load(VECTORS, sets="hog", outputs=conformance.TOLERANCE_OUTPUTS)
     check_cases(records, {c.id for c in vectors.cases if c.set == "hog"}, folder)
     rules = derive(records)
     tolerance = {
