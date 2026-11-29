@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Started 2026-11-28 for the derivatives alone, pulled ahead of the ±64k row on the owner's "Derivatives": [the design](../../design/2026-11-28-analytic-derivatives.md) Accepted 2026-11-28 by the owner's merge of [PR #68](https://github.com/HogJonny-AMZN/HogNoise/pull/68), its four decisions the owner's; stage 1's spec in review; 4D and tileable stay later
+**State:** Started 2026-11-28 for the derivatives alone, pulled ahead of the ±64k row on the owner's "Derivatives": [the design](../../design/2026-11-28-analytic-derivatives.md) Accepted 2026-11-28 by the owner's merge of [PR #68](https://github.com/HogJonny-AMZN/HogNoise/pull/68), its four decisions the owner's; [stage 1's spec](../../superpowers/specs/2026-11-28-derivatives-stage-1.md) Accepted 2026-11-28 by the owner's merge of [PR #69](https://github.com/HogJonny-AMZN/HogNoise/pull/69), S1 to S4 as recommended; [its plan](../../superpowers/plans/2026-11-28-derivatives-stage-1.md) in review, trial-run; 4D and tileable stay later
 **Cost:** 1 to 2 w (per feature; derivatives first)
 **Verdict:** Good
 **Raised:** [README, Wanted](../../../README.md)
