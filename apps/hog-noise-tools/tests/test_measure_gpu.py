@@ -333,7 +333,7 @@ RECORD = json.loads(TOLERANCE.read_text(encoding="utf-8"))["measured"]["record"]
 
 @pytest.fixture(scope="module")
 def hog_vectors():
-    return m.conformance.load(REAL_VECTORS, sets="hog")
+    return m.conformance.load(REAL_VECTORS, sets="hog", outputs=m.conformance.TOLERANCE_OUTPUTS)
 
 
 @pytest.fixture

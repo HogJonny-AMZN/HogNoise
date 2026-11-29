@@ -21314,6 +21314,3206 @@
       }
     },
     {
+      "id": "hog/hog/open_simplex2_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 1.18e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.62e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_billow_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_billow_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 1.02e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_billow_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_billow_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_billow_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.73e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_billow_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.01e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.47e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_fbm_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_fbm_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.63e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_fbm_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_fbm_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_fbm_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.64e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_fbm_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 7.72e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.36e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 1.18e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.62e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_ridged_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_ridged_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 1.19e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_ridged_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2_ridged_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2_ridged_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 7.23e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2_ridged_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.05e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.77e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 7.6e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.14e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_fbm_improve_xy_planes/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_fbm_improve_xy_planes",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.85e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "IMPROVE_XY_PLANES",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_fbm_improve_xy_planes.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_fbm_improve_xz_planes/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_fbm_improve_xz_planes",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 7.04e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "IMPROVE_XZ_PLANES",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_fbm_improve_xz_planes.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.76e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.19e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.05e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/open_simplex2s_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "open_simplex2s_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 8.77e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "OPEN_SIMPLEX2S",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/open_simplex2s_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.04e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.27e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_billow_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_billow_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.94e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_billow_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_billow_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_billow_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.99e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_billow_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.07e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.91e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm_improve_xy_planes/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm_improve_xy_planes",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.95e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "IMPROVE_XY_PLANES",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm_improve_xy_planes.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm_improve_xz_planes/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm_improve_xz_planes",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.98e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "IMPROVE_XZ_PLANES",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm_improve_xz_planes.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.81e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_fbm_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_fbm_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.46e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_fbm_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.3e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.67e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.04e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.27e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_ridged_weighted/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_ridged_weighted",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.2e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_ridged_weighted.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/perlin_ridged_weighted/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "perlin_ridged_weighted",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.07e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "PERLIN",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.5,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/perlin_ridged_weighted.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.02e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.2e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.19e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.94e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.01e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.15e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.02e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/simplex_classic_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "simplex_classic_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.2e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "SIMPLEX_CLASSIC",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/simplex_classic_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.01e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_billow/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_billow",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 3.9e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_billow.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_billow/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_billow",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.51e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "BILLOW",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_billow.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 1.95e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 4.56e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 4.97e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 3.76e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 3.9e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_cubic_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_cubic_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.51e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE_CUBIC",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_cubic_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_fbm/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_fbm",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 3.75e-07,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_fbm.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_fbm/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_fbm",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 5.58e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "FBM",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_fbm.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_none/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_none",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.09e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_none.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_none/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_none",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.02e-08,
+          "not_judged": 0
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "NONE",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_none.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_ridged/scatter_2d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_ridged",
+        "array": "scatter_2d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6.01e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_2d",
+      "output": "gradient",
+      "file": "hog/hog/value_ridged.scatter_2d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
+      "id": "hog/hog/value_ridged/scatter_3d/gradient",
+      "set": "hog",
+      "source": {
+        "library": "hog",
+        "feature": "value_ridged",
+        "array": "scatter_3d",
+        "hog_only": true,
+        "proof": {
+          "worst": 6e-08,
+          "not_judged": 1
+        }
+      },
+      "params": {
+        "seed": 12345,
+        "frequency": 0.01,
+        "noise_type": "VALUE",
+        "fractal_type": "RIDGED",
+        "octaves": 4,
+        "lacunarity": 2.0,
+        "gain": 0.5,
+        "weighted_strength": 0.0,
+        "ping_pong_strength": 2.0,
+        "rotation_3d": "NONE",
+        "cellular_distance": "EUCLIDEAN_SQ",
+        "cellular_return": "DISTANCE",
+        "cellular_jitter": 1.0,
+        "domain_warp": "NONE",
+        "domain_warp_amp": 1.0,
+        "perturb": "NONE",
+        "perturb_amp": 1.0,
+        "perturb_frequency": 0.5,
+        "perturb_octaves": 3,
+        "perturb_lacunarity": 2.0,
+        "perturb_gain": 0.5,
+        "perturb_normalise_length": 1.0,
+        "cellular_lookup_type": "OPEN_SIMPLEX2",
+        "cellular_lookup_frequency": 0.2
+      },
+      "point_set": "scatter_3d",
+      "output": "gradient",
+      "file": "hog/hog/value_ridged.scatter_3d.gradient.f32",
+      "compare": {
+        "kind": "points",
+        "bound": {
+          "scale": 0.0,
+          "coordinate_scaled": false
+        }
+      }
+    },
+    {
       "id": "original/fnl/cellular_euclidean_cellvalue/grid_y0",
       "set": "original",
       "source": {
@@ -39064,6 +42264,70 @@
     "hog/fns/whitenoise_none.grid_y0.f32": "3475e642f8c3ee57ca1df92dc7939ac380da09b0733c6a29cc85b69b73e7da97",
     "hog/fns/whitenoise_none.scatter_2d.f32": "ea5b5814ee1178297a6020fc12acb4d19834f202b133544cd5311ec8d7e40aef",
     "hog/fns/whitenoise_none.scatter_3d.f32": "5f9a6a3415959626f0d44ac0a310e0d1e2c5736327134335ffd3cc001af239f5",
+    "hog/hog/open_simplex2_billow.scatter_2d.gradient.f32": "0118c9a0c402fabcf1326ab7464d0791a8c0c9b3786a3362f4ed3da75146bdb9",
+    "hog/hog/open_simplex2_billow.scatter_3d.gradient.f32": "89fb0e057ffb051bb603c382dfdc7d9f93d23e7f69cd2fc12116f4d710fcd86b",
+    "hog/hog/open_simplex2_billow_weighted.scatter_2d.gradient.f32": "cad6ba960f2ce7b00c9db1f0ecdbe293769d6ce1a639c6d5756b37786bc454b1",
+    "hog/hog/open_simplex2_billow_weighted.scatter_3d.gradient.f32": "bc0abebe3c29e82f0d3e243345636da64cc3a63d2ffd513da7747a716c65f9c6",
+    "hog/hog/open_simplex2_fbm.scatter_2d.gradient.f32": "ecf972e4886703749925110d140c3e6fe81b914c36645c21e4649617d2d65295",
+    "hog/hog/open_simplex2_fbm.scatter_3d.gradient.f32": "1ed0bde6958ab1fdc474db71221b04faed174eb9a93b378f86c59c2341838ebc",
+    "hog/hog/open_simplex2_fbm_weighted.scatter_2d.gradient.f32": "fd97f6ceae388b74e2b84a404865f0fd040be6a14e2ed9666672246dd9221d77",
+    "hog/hog/open_simplex2_fbm_weighted.scatter_3d.gradient.f32": "463c17a0c136e257da0945bef36c135f201b68e30d01e16d15fc7886b52d844b",
+    "hog/hog/open_simplex2_none.scatter_2d.gradient.f32": "3912f905ec332a4cd01c3fb07a47d67044d9f8a77eb1cd5462a7d36ea1c459e7",
+    "hog/hog/open_simplex2_none.scatter_3d.gradient.f32": "1c183f0f537e7f1332a0dce0224ffebbf70191b0a9a2dbb98862aa9d638b95c3",
+    "hog/hog/open_simplex2_ridged.scatter_2d.gradient.f32": "05ce122bd9f4e84df58f640a43efb38596ab6ec5faea613277613073afd4b5cc",
+    "hog/hog/open_simplex2_ridged.scatter_3d.gradient.f32": "2a8ef61a5d03e6db84ef23039658f7aa1d2854e3025feeb5fe2a5a122c9217af",
+    "hog/hog/open_simplex2_ridged_weighted.scatter_2d.gradient.f32": "a234798cdf20f77089f40a8fda33b704c8cea7f0e01665de05e1ffb7ab1880ff",
+    "hog/hog/open_simplex2_ridged_weighted.scatter_3d.gradient.f32": "5e74f7bfa57a312b13a83ae804f7c3b005c4556dc54e77f2811fe135da13f5a7",
+    "hog/hog/open_simplex2s_billow.scatter_2d.gradient.f32": "b4fccd56f1df2265c084570d05211db430deb8443338725860ba8588f6e736b2",
+    "hog/hog/open_simplex2s_billow.scatter_3d.gradient.f32": "df5cba037aa4f810ea0d0394fa84950a9e46c1332aff31ba74c63a9a7decc088",
+    "hog/hog/open_simplex2s_fbm.scatter_2d.gradient.f32": "1d77abba92a024e037241eb4bc48d0a2232bcdbca4247d481cf4dcc347e442e6",
+    "hog/hog/open_simplex2s_fbm.scatter_3d.gradient.f32": "c059e80eb9c741747fe569c6adcbb1e0f09daee36b2964b726ebe1d33ba0611c",
+    "hog/hog/open_simplex2s_fbm_improve_xy_planes.scatter_3d.gradient.f32": "f71bfc8a3267802da180ef5c80c426f9965240c1d3911464faeb4824c2aaa2ed",
+    "hog/hog/open_simplex2s_fbm_improve_xz_planes.scatter_3d.gradient.f32": "6570fc6e382a013b3216ec3a103516eb60ce5562b3bcb2e0c5b91cf72857412d",
+    "hog/hog/open_simplex2s_none.scatter_2d.gradient.f32": "8ffc9e51155b95ffa1627e6b4bb18f9d7ba2dad17e489e9e739ea09f472e8319",
+    "hog/hog/open_simplex2s_none.scatter_3d.gradient.f32": "d6d18e22ad189dc37f27dbf662ea8fec439f2d29bde291fa3c12a88be9351d76",
+    "hog/hog/open_simplex2s_ridged.scatter_2d.gradient.f32": "e492107550b0844bcd0877c5f6d36620ca0f85c30d7cac78c3b6b3ed1b731564",
+    "hog/hog/open_simplex2s_ridged.scatter_3d.gradient.f32": "6a12223c7ea768e9d1621793fb7138f5f41ab633650499bba19a059bf4d3e359",
+    "hog/hog/perlin_billow.scatter_2d.gradient.f32": "5681143961c4c0f53e62672bdcda68bb065be37e8e526c2d3ccf4948eb2455e9",
+    "hog/hog/perlin_billow.scatter_3d.gradient.f32": "b56075cfbc7643af8f843ed60520d8433f77dd1bbc27cf76413882c6a64ee126",
+    "hog/hog/perlin_billow_weighted.scatter_2d.gradient.f32": "f03bde251a65a2d70494f0066cfa60427b2e94e3d5a17f246c366518790ae8bf",
+    "hog/hog/perlin_billow_weighted.scatter_3d.gradient.f32": "fe1e81bc4d3307627efef7f6be2faaaecb72372603d144c4df8b5cf172b9d830",
+    "hog/hog/perlin_fbm.scatter_2d.gradient.f32": "34be77396227214f9856d85c74cb9283c63df5f095416c44e00f60bcb758b5d2",
+    "hog/hog/perlin_fbm.scatter_3d.gradient.f32": "58ed2ba156728ea898e54ab2517c840756d17e4af7259acb6fe198d217dc7bb6",
+    "hog/hog/perlin_fbm_improve_xy_planes.scatter_3d.gradient.f32": "3a7f0fc5fbbd4d5c7299c1bd2ea78e1a4acf2d2612e82076eb0dd4de2336f68e",
+    "hog/hog/perlin_fbm_improve_xz_planes.scatter_3d.gradient.f32": "699758944cea50b677175815e544de4b3c64e4c13db1f9e77f3f6072a3e65fe7",
+    "hog/hog/perlin_fbm_weighted.scatter_2d.gradient.f32": "651a65b710556b970bf9f465a5188db5e3c8a714c0927f0dae4d461d02f8ddf8",
+    "hog/hog/perlin_fbm_weighted.scatter_3d.gradient.f32": "5dda056001c897c2916c19d784d3ccfd16ad0fbf04d65ad39e4de144a2b8a84e",
+    "hog/hog/perlin_none.scatter_2d.gradient.f32": "f5678d568bbe3b5d5b823611244cdd625161325e679e4c6a8aeb4d3a2ee6ebfc",
+    "hog/hog/perlin_none.scatter_3d.gradient.f32": "510ea2a00e649055a7f663eac67005d6d87e37d89f452564ef73bd2b718ecce0",
+    "hog/hog/perlin_ridged.scatter_2d.gradient.f32": "682094c748eb3ddb880a98d76795273319581e37c0e35c21163c2f948186e9ee",
+    "hog/hog/perlin_ridged.scatter_3d.gradient.f32": "9f8dd82e3206705c43d3a88cb308433c49a5c102eab16cbc3536c4150161811c",
+    "hog/hog/perlin_ridged_weighted.scatter_2d.gradient.f32": "17eeb646022d102f8d64e5d9f56c88a266457250878f82416e1de74c5f7f2e31",
+    "hog/hog/perlin_ridged_weighted.scatter_3d.gradient.f32": "3d27809d2709ad5d10c2d16c1d66ee023f47f1fa72b5157b52b24b6bf00ed8c4",
+    "hog/hog/simplex_classic_billow.scatter_2d.gradient.f32": "5d773c64eaea1d110212a0d77290f396ef78c756767880fd3fea0124e1ba3654",
+    "hog/hog/simplex_classic_billow.scatter_3d.gradient.f32": "76abfd7b96380e9fd90567b25285665cecbc5f909e269acf4c60de437574f631",
+    "hog/hog/simplex_classic_fbm.scatter_2d.gradient.f32": "7da8b10bdb7855cb2761a83754363c6ab033103e69d9d72bea4c8ba0ced88407",
+    "hog/hog/simplex_classic_fbm.scatter_3d.gradient.f32": "c8dcf8fc149e26207fb84f5caa29c87c59ab3136fce24538e8a2058ec60ef58c",
+    "hog/hog/simplex_classic_none.scatter_2d.gradient.f32": "5a0fde16c12bcdb1b6a2d8a3fb140fa2a1a5419a63d0e24136e0e053c0856895",
+    "hog/hog/simplex_classic_none.scatter_3d.gradient.f32": "770e822a2038e7fb7cfb77a026bd65ef19f45c44a5a463d1ee50dac0d3e88e41",
+    "hog/hog/simplex_classic_ridged.scatter_2d.gradient.f32": "aec353a634c1bc0d528e96934130f30d5e03f9c242db8217c6da54685d9d744f",
+    "hog/hog/simplex_classic_ridged.scatter_3d.gradient.f32": "e691dc4f5d243b8fbac556175fe35712a7e183e767ebb91bf5d37ee8bab2df2b",
+    "hog/hog/value_billow.scatter_2d.gradient.f32": "2086054b774c60d4427dceadd8b775068d69faa176e10c443685cef1322b226c",
+    "hog/hog/value_billow.scatter_3d.gradient.f32": "903a1fcc0508fc31fda4d165e41fa465bb4790a912e395ecc9e268c4433c8147",
+    "hog/hog/value_cubic_billow.scatter_2d.gradient.f32": "8222516944a1ce4bcd9ceaf70f11ae6ae806c325eb71efba7df0576d40e80eb3",
+    "hog/hog/value_cubic_billow.scatter_3d.gradient.f32": "660d451d2f2f22fe1316467b27b5a5de86d78b01b724f4465506942eed8ef1d3",
+    "hog/hog/value_cubic_fbm.scatter_2d.gradient.f32": "8a9691516da6ad334cf565d7debcf5833725746abe55da1af89060cff3f6a9c6",
+    "hog/hog/value_cubic_fbm.scatter_3d.gradient.f32": "1c96ab0483902178fe2982affde89fa63d56f9146f87ffdbf6c71f33bb6eef10",
+    "hog/hog/value_cubic_none.scatter_2d.gradient.f32": "9b49fb0a2bfd160decd853b8597b08e4a6dd01b98acf972863a09d6fe631fe30",
+    "hog/hog/value_cubic_none.scatter_3d.gradient.f32": "32c2f9ed0f995a6716f6be17df16d142a243eb54060e3f0e3c165ecad96902b6",
+    "hog/hog/value_cubic_ridged.scatter_2d.gradient.f32": "a34e2cffd9b74414751d0b544b853aac47cab9e9e35c6cfc65583e40581f04b8",
+    "hog/hog/value_cubic_ridged.scatter_3d.gradient.f32": "80ebd5da866ef8f3c9e2f4f009fc2533601e2d50d1a2d01562498291f0f27a18",
+    "hog/hog/value_fbm.scatter_2d.gradient.f32": "a34c84e21b0d4d973d8ac54080a4b8944d4ee330d2100b2a48c1755741328e7f",
+    "hog/hog/value_fbm.scatter_3d.gradient.f32": "7903b4ab53864c8f5e44ec1898b487e6f8db6d7e95828795328e98708d889a32",
+    "hog/hog/value_none.scatter_2d.gradient.f32": "4347721f69184838afad4f78a21a9d9e4a5e8912b306a2a72d71779dbf649e2e",
+    "hog/hog/value_none.scatter_3d.gradient.f32": "6ccf26c5ea235518962ffbcc472f2d00910b9441bfdeeeec2a3899863dd25e58",
+    "hog/hog/value_ridged.scatter_2d.gradient.f32": "eff4d5cac1931dfd1aa69234b1a16becb0fc13a494e1f5984059c50caf1472a9",
+    "hog/hog/value_ridged.scatter_3d.gradient.f32": "ecfe853a8956bace1be37b2bbe7000f751e0b3322d4e3383417e6d2c8e627a0f",
     "original/fnl/cellular_euclidean_cellvalue.grid_y0.f32": "21e1eef259a6511636a195a2cbaf3d08c46f04a01815d32c842376bed84f3bbe",
     "original/fnl/cellular_euclidean_cellvalue.scatter_2d.f32": "711c2684814677c0df68268d43f4f1c5e2bc0faad21ea5509076b349d11f5912",
     "original/fnl/cellular_euclidean_cellvalue.scatter_3d.f32": "d5e4dfead72530c2ae1638f1962de5abbbb017e2a1ebc18b3844518a7ce6fca0",
