@@ -44,6 +44,22 @@ value = sampler.sample(10.0, 20.0, 0.0)  # one point
 
 `make_sampler` uses numba when it is installed and numpy when it is not. They give the same numbers bit for bit, so installing numba changes how fast you get your noise, never which noise you get. Batches of scattered points go through `sampler.sample_points(xs, ys, zs, out)`.
 
+### Gradients
+
+The same sampler gives the noise's derivative with respect to your own coordinates, beside the same values `sample_points` gives, bit for bit:
+
+```python
+import numpy as np
+
+values = np.empty(n, np.float32)
+gradient = np.empty((n, 3), np.float32)  # d/dx, d/dy, d/dz; (n, 2) for sample_points_with_gradient_2d
+sampler.sample_points_with_gradient(xs, ys, zs, values, gradient)
+```
+
+It covers the six smooth noises (OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, classic Simplex) with no fractal, FBm, Billow or Ridged, weighted strength included, in 2D and 3D with the 3D rotations, on the numba and numpy rungs (the binding gives its own values and the numpy rung's gradient). Anything else is refused before any work with `NotImplementedError`, saying which stage of [the derivatives design](Docs/design/2026-11-28-analytic-derivatives.md) adds it: domain warp and the perturbs, cellular, PingPong and RigidMulti, and the GPU. White noise never has one: it hashes its coordinates' bits. Where the derivative jumps (Ridged's and Billow's `abs` at exactly 0, 2D FBm's weighted-strength clamp), you get the derivative of the branch the value takes.
+
+No original library has derivatives, so each gradient is proven by its own value: every gradient case in the vectors was checked against a float64 central difference before it was written ([the vectors' README](vectors/README.md#gradient-cases)).
+
 ### On the GPU
 
 Every noise above also runs as one WGSL compute shader on whatever GPU adapter [wgpu](https://github.com/pygfx/wgpu-py) finds. It has been run on Vulkan, Direct3D 12, OpenGL and Metal, hardware and software adapters both; Metal only on a hosted macOS runner's virtual GPU, not on Apple hardware directly. Install the `[gpu]` extra and ask for it by name; `make_sampler` never chooses it for you, so installing wgpu changes nothing until you do.
@@ -69,7 +85,7 @@ glsl = shaders.source("glsl", "sample_points_3d")
 table = shaders.tables()  # what binding 1 holds
 ```
 
-What is proven on every push: each file is what the pinned naga writes from the current WGSL, and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val). All three also run, in hosts written from the shaders' README alone, and pass every hog case within the wgpu rung's tolerance: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back. Metal is not shipped. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
+What is proven on every push: each file is what the pinned naga writes from the current WGSL, and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val). All three also run, in hosts written from the shaders' README alone, and pass every noise and warp hog case within the wgpu rung's tolerance: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back. Metal is not shipped. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
 
 ## What's in it
 
@@ -78,6 +94,7 @@ What is proven on every push: each file is what the pinned naga writes from the 
 - **Cellular:** five distance functions, nine return types (including NoiseLookup and Distance2Cave), jitter.
 - **Domain warp:** three warp types, progressive and independent; FastNoiseSIMD's five gradient-perturb modes.
 - **Grids:** `sample_grid` with axis scales; a 1024 x 1024 field takes about 17 ms with numba.
+- **Gradients:** the smooth noises' derivatives with their fractals, on the CPU ([above](#gradients)).
 
 Every one of them is shown in the [gallery](Docs/noise/GALLERY.md).
 
@@ -91,12 +108,13 @@ So I ported it, with AI, in days to weeks rather than the weeks to months it wou
 
 - 208 comparisons against the originals: 75 bit-identical, the rest within float32 rounding (largest difference 2.0e-4). They are listed in [the comparison table](vectors/portability.md).
 - A difference never quietly passes or fails: it produces a side-by-side image and waits for a person's verdict.
-- The suite runs on Python 3.11 with numpy 1.26, on 3.13 with numpy 2.3 and with the latest, and with numpy alone; the GPU rung on three hosted runners' adapters in CI (WARP on Windows, llvmpipe on Ubuntu, the Apple Paravirtual device on Metal on macOS), each pinned to its back end, against every hog case and its [tolerance file](vectors/tolerance/wgpu.json), with the per-feature numbers in [the GPU table](vectors/portability-gpu.md).
+- 64 gradient cases, with no original behind them, each checked against a float64 central difference of its own value before it was written: the worst relative error is 4.6e-7. numba and numpy agree on them bit for bit.
+- The suite runs on Python 3.11 with numpy 1.26, on 3.13 with numpy 2.3 and with the latest, and with numpy alone; the GPU rung on three hosted runners' adapters in CI (WARP on Windows, llvmpipe on Ubuntu, the Apple Paravirtual device on Metal on macOS), each pinned to its back end, against every noise and warp hog case and its [tolerance file](vectors/tolerance/wgpu.json), with the per-feature numbers in [the GPU table](vectors/portability-gpu.md).
 
 ## Limits
 
-- 2D and 3D only: no 4D, no derivatives, no tileable noise yet.
-- The GPU rung is float32 and measured only at frequency 0.01 out to 4,096 units; far from the origin it drifts further, and that is a later stage of the roadmap. It is not benchmarked. One call takes at most what the device binds in one buffer (2 GiB on the RTX 5090 and WARP), and a larger one is refused, not split. The HLSL, GLSL and SPIR-V files run against the vectors only on CI's software adapters, and the SPIR-V only through naga, not yet a Vulkan driver; there is no Metal file.
+- 2D and 3D only: no 4D and no tileable noise yet. Gradients cover the smooth noises on the CPU only: not yet through a domain warp or a perturb, for cellular noise, PingPong or RigidMulti, or on the GPU.
+- The GPU rung is float32 and measured only at frequency 0.01 out to 4,096 units; far from the origin it drifts further, and that is a later stage of the roadmap. It is not benchmarked. One call takes at most what the device binds in one buffer (2 GiB on the RTX 5090 and WARP), and a larger one is refused, not split. The HLSL, GLSL and SPIR-V files run against the vectors only on CI's software adapters; there is no Metal file.
 - Close to, not byte-identical with, the originals: the maths is float64 after the frequency multiply.
 - For now, if you need 4D, a node editor or raw C++ speed, [FastNoise2](https://github.com/Auburn/FastNoise2) is the one to use.
 
