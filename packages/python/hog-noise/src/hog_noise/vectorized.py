@@ -11,6 +11,7 @@ It allocates freely: a dozen temporaries per octave. That is fine for a fallback
 and it is why the world loop prefers the compiled kernel (`.instructions/performance.md`).
 """
 
+import dataclasses
 import logging as _logging
 
 import numpy as np
@@ -1606,6 +1607,972 @@ def sample_grid(
         perturb_normalise,
     )
     return out
+
+
+# -------------------------------------------------------------------------
+# gradients (derivatives, stage 1: Docs/superpowers/specs/2026-11-28-derivatives-stage-1.md). Each smooth noise has a
+# `<name>_gradient` twin giving its derivative with respect to the kernel's input; `<name>_with_gradient` pairs it
+# with the value kernel itself, so a value is always the value kernel's. scalar's gradients are these line for line,
+# so the two rungs agree bit for bit.
+_GRADIENT_DESIGN = "Docs/design/2026-11-28-analytic-derivatives.md"
+_GRADIENT_NOISES = (
+    NOISE_OPEN_SIMPLEX2,
+    NOISE_OPEN_SIMPLEX2S,
+    NOISE_PERLIN,
+    NOISE_VALUE,
+    NOISE_VALUE_CUBIC,
+    NOISE_SIMPLEX_CLASSIC,
+)
+_GRADIENT_FRACTALS = (FRACTAL_NONE, FRACTAL_FBM, FRACTAL_BILLOW, FRACTAL_RIDGED)
+
+
+def gradient_refusal(noise_type: int, fractal_type: int, warp_type: int, perturb_type: int) -> str | None:
+    """
+    Why a configuration has no gradient yet, or None when it has one.
+
+    :param noise_type: The kernel's noise type.
+    :param fractal_type: The kernel's fractal type (`NoiseParams.noise_fractal_type`).
+    :param warp_type: The domain warp, `WARP_NONE` for none.
+    :param perturb_type: The gradient perturb or other perturb, `PERTURB_NONE` for none.
+    :return: A sentence naming the feature and the stage that adds it, or None.
+    """
+    if int(noise_type) == NOISE_WHITE_NOISE:
+        return "white noise has no derivative: it hashes its coordinates' bits, so it never will have one"
+    if int(warp_type) != WARP_NONE:
+        return f"the gradient through a domain warp comes in stage 3 of {_GRADIENT_DESIGN}"
+    if int(perturb_type) != PERTURB_NONE:
+        return f"the gradient through a perturb comes in stage 3 of {_GRADIENT_DESIGN}"
+    if int(noise_type) == NOISE_CELLULAR:
+        return f"the gradient of cellular noise comes in stage 4 of {_GRADIENT_DESIGN}"
+    if int(fractal_type) not in _GRADIENT_FRACTALS:
+        return f"the gradient of PingPong and RigidMulti is not yet planned ({_GRADIENT_DESIGN})"
+    if int(noise_type) not in _GRADIENT_NOISES:
+        return f"noise type {int(noise_type)} has no gradient"
+    return None
+
+
+def _grad_vec2(seed, xp, yp):
+    h = _hash2(seed, xp, yp)
+    h ^= h >> 15
+    h &= 127 << 1
+    return _G2D[h], _G2D[h | 1]
+
+
+def _grad_vec3(seed, xp, yp, zp):
+    h = _hash3(seed, xp, yp, zp)
+    h ^= h >> 15
+    h &= 63 << 2
+    return _G3D[h], _G3D[h | 1], _G3D[h | 2]
+
+
+def _fns_grad_sign3(seed: int, xp, yp, zp):
+    """The lattice vector behind `_fns_grad_coord`: which two axes it adds, and their signs."""
+    h = _fns_hash(seed, xp, yp, zp)
+    a = h & 13
+    su = np.where(h & 1, -1.0, 1.0)
+    sv = np.where(h & 2, -1.0, 1.0)
+    u_x = a < 8
+    v_y = a < 2
+    v_x = ~v_y & (a == 12)
+    gx = np.where(u_x, su, 0.0) + np.where(v_x, sv, 0.0)
+    gy = np.where(u_x, 0.0, su) + np.where(v_y, sv, 0.0)
+    gz = np.where(v_y | v_x, 0.0, sv)
+    return gx, gy, gz
+
+
+def _kernel_term2(mask, a, gvx, gvy, dx, dy):
+    """d/d(offset) of a^4 (gv . d) where a = r - |d|^2: a^3 (a gv - 8 (gv . d) d); zero where ``mask`` is false."""
+    g = dx * gvx + dy * gvy
+    a3 = (a * a) * a
+    return np.where(mask, a3 * (a * gvx - 8.0 * g * dx), 0.0), np.where(mask, a3 * (a * gvy - 8.0 * g * dy), 0.0)
+
+
+def _kernel_term3(mask, a, gvx, gvy, gvz, dx, dy, dz):
+    """The 3D `_kernel_term2`."""
+    g = dx * gvx + dy * gvy + dz * gvz
+    a3 = (a * a) * a
+    return (
+        np.where(mask, a3 * (a * gvx - 8.0 * g * dx), 0.0),
+        np.where(mask, a3 * (a * gvy - 8.0 * g * dy), 0.0),
+        np.where(mask, a3 * (a * gvz - 8.0 * g * dz), 0.0),
+    )
+
+
+def _d_interp_hermite(t):
+    return t * (6.0 - 6.0 * t)
+
+
+def _d_interp_quintic(t):
+    return t * t * (t * (t * 30.0 - 60.0) + 30.0)
+
+
+def _d_cubic_lerp(a, b, c, d, t):
+    """d/dt of `_cubic_lerp`."""
+    p = (d - c) - (a - b)
+    return t * t * 3.0 * p + t * 2.0 * ((a - b) - p) + (c - a)
+
+
+def simplex2_gradient(seed: int, x, y):
+    """d/d(x, y) of `simplex2`, ``x, y`` already skewed by `_transform2`."""
+    i = _fast_floor(x)
+    j = _fast_floor(y)
+    xi = x - i
+    yi = y - j
+    t = (xi + yi) * _G2
+    x0 = xi - t
+    y0 = yi - t
+    ip = _wrap32(i * PRIME_X)
+    jp = _wrap32(j * PRIME_Y)
+    ip1 = _wrap32(ip + PRIME_X)
+    jp1 = _wrap32(jp + PRIME_Y)
+
+    a = 0.5 - x0 * x0 - y0 * y0
+    gx, gy = _kernel_term2(a > 0.0, a, *_grad_vec2(seed, ip, jp), x0, y0)
+
+    x2 = x0 + (2.0 * _G2 - 1.0)
+    y2 = y0 + (2.0 * _G2 - 1.0)
+    c = 0.5 - x2 * x2 - y2 * y2  # the value kernel's c, in the radial form it equals
+    tx, ty = _kernel_term2(c > 0.0, c, *_grad_vec2(seed, ip1, jp1), x2, y2)
+    gx = gx + tx
+    gy = gy + ty
+
+    upper = y0 > x0
+    x1 = np.where(upper, x0 + _G2, x0 + (_G2 - 1.0))
+    y1 = np.where(upper, y0 + (_G2 - 1.0), y0 + _G2)
+    b = 0.5 - x1 * x1 - y1 * y1
+    ipn = np.where(upper, ip, ip1)
+    jpn = np.where(upper, jp1, jp)
+    tx, ty = _kernel_term2(b > 0.0, b, *_grad_vec2(seed, ipn, jpn), x1, y1)
+    gx = gx + tx
+    gy = gy + ty
+
+    s = (gx + gy) * _G2  # from the unskewed offsets back to the input: the transpose of I - G2
+    return (gx - s) * 99.83685446303647, (gy - s) * 99.83685446303647
+
+
+def simplex2s_gradient(seed: int, x, y):
+    """d/d(x, y) of `simplex2s`; its first two vertices are unmasked there, so here too."""
+    i = _fast_floor(x)
+    j = _fast_floor(y)
+    xi = x - i
+    yi = y - j
+    ip = _wrap32(i * PRIME_X)
+    jp = _wrap32(j * PRIME_Y)
+    ip1 = _wrap32(ip + PRIME_X)
+    jp1 = _wrap32(jp + PRIME_Y)
+    t = (xi + yi) * _G2
+    x0 = xi - t
+    y0 = yi - t
+
+    a0 = (2.0 / 3.0) - x0 * x0 - y0 * y0
+    gx, gy = _kernel_term2(True, a0, *_grad_vec2(seed, ip, jp), x0, y0)
+
+    x1 = x0 - (1.0 - 2.0 * _G2)
+    y1 = y0 - (1.0 - 2.0 * _G2)
+    a1 = (2.0 / 3.0) - x1 * x1 - y1 * y1  # the value kernel's a1, in the radial form it equals
+    tx, ty = _kernel_term2(True, a1, *_grad_vec2(seed, ip1, jp1), x1, y1)
+    gx = gx + tx
+    gy = gy + ty
+
+    xmyi = xi - yi
+    upper = t > _G2
+    far_x = xi + xmyi > 1.0
+    neg_x = xi + xmyi < 0.0
+    x2 = np.where(
+        upper,
+        np.where(far_x, x0 + (3.0 * _G2 - 2.0), x0 + _G2),
+        np.where(neg_x, x0 + (1.0 - _G2), x0 + (_G2 - 1.0)),
+    )
+    y2 = np.where(
+        upper,
+        np.where(far_x, y0 + (3.0 * _G2 - 1.0), y0 + (_G2 - 1.0)),
+        np.where(neg_x, y0 - _G2, y0 + _G2),
+    )
+    i2 = np.where(
+        upper,
+        np.where(far_x, _wrap32(ip + (PRIME_X << 1)), ip),
+        np.where(neg_x, _wrap32(ip - PRIME_X), ip1),
+    )
+    j2 = np.where(upper, jp1, jp)
+    a2 = (2.0 / 3.0) - x2 * x2 - y2 * y2
+    tx, ty = _kernel_term2(a2 > 0.0, a2, *_grad_vec2(seed, i2, j2), x2, y2)
+    gx = gx + tx
+    gy = gy + ty
+
+    far_y = yi - xmyi > 1.0
+    neg_y = yi < xmyi
+    x3 = np.where(
+        upper,
+        np.where(far_y, x0 + (3.0 * _G2 - 1.0), x0 + (_G2 - 1.0)),
+        np.where(neg_y, x0 - _G2, x0 + _G2),
+    )
+    y3 = np.where(
+        upper,
+        np.where(far_y, y0 + (3.0 * _G2 - 2.0), y0 + _G2),
+        np.where(neg_y, y0 - (_G2 - 1.0), y0 + (_G2 - 1.0)),
+    )
+    i3 = np.where(upper, ip1, ip)
+    j3 = np.where(
+        upper,
+        np.where(far_y, _wrap32(jp + (PRIME_Y << 1)), jp),
+        np.where(neg_y, _wrap32(jp - PRIME_Y), jp1),
+    )
+    a3 = (2.0 / 3.0) - x3 * x3 - y3 * y3
+    tx, ty = _kernel_term2(a3 > 0.0, a3, *_grad_vec2(seed, i3, j3), x3, y3)
+    gx = gx + tx
+    gy = gy + ty
+
+    s = (gx + gy) * _G2
+    return (gx - s) * 18.24196194486065, (gy - s) * 18.24196194486065
+
+
+def perlin2_gradient(seed: int, x, y):
+    """d/d(x, y) of `perlin2`."""
+    x0 = _fast_floor(x)
+    y0 = _fast_floor(y)
+    xd0 = x - x0
+    yd0 = y - y0
+    xd1 = xd0 - 1.0
+    yd1 = yd0 - 1.0
+    xs = _interp_quintic(xd0)
+    ys = _interp_quintic(yd0)
+    dxs = _d_interp_quintic(xd0)
+    dys = _d_interp_quintic(yd0)
+    x0 = _wrap32(x0 * PRIME_X)
+    y0 = _wrap32(y0 * PRIME_Y)
+    x1 = _wrap32(x0 + PRIME_X)
+    y1 = _wrap32(y0 + PRIME_Y)
+    ax, ay = _grad_vec2(seed, x0, y0)
+    bx, by = _grad_vec2(seed, x1, y0)
+    cx, cy = _grad_vec2(seed, x0, y1)
+    ex, ey = _grad_vec2(seed, x1, y1)
+    ga = xd0 * ax + yd0 * ay
+    gb = xd1 * bx + yd0 * by
+    gc = xd0 * cx + yd1 * cy
+    ge = xd1 * ex + yd1 * ey
+    xf0 = _lerp(ga, gb, xs)
+    xf1 = _lerp(gc, ge, xs)
+    dx0 = _lerp(ax, bx, xs) + (gb - ga) * dxs
+    dx1 = _lerp(cx, ex, xs) + (ge - gc) * dxs
+    dy0 = _lerp(ay, by, xs)
+    dy1 = _lerp(cy, ey, xs)
+    gx = _lerp(dx0, dx1, ys)
+    gy = _lerp(dy0, dy1, ys) + (xf1 - xf0) * dys
+    return gx * 1.4247691104677813, gy * 1.4247691104677813
+
+
+def value2_gradient(seed: int, x, y):
+    """d/d(x, y) of `value2`."""
+    x0 = _fast_floor(x)
+    y0 = _fast_floor(y)
+    xs = _interp_hermite(x - x0)
+    ys = _interp_hermite(y - y0)
+    dxs = _d_interp_hermite(x - x0)
+    dys = _d_interp_hermite(y - y0)
+    x0 = _wrap32(x0 * PRIME_X)
+    y0 = _wrap32(y0 * PRIME_Y)
+    x1 = _wrap32(x0 + PRIME_X)
+    y1 = _wrap32(y0 + PRIME_Y)
+    va = _val_coord2(seed, x0, y0)
+    vb = _val_coord2(seed, x1, y0)
+    vc = _val_coord2(seed, x0, y1)
+    ve = _val_coord2(seed, x1, y1)
+    xf0 = _lerp(va, vb, xs)
+    xf1 = _lerp(vc, ve, xs)
+    gx = _lerp((vb - va) * dxs, (ve - vc) * dxs, ys)
+    gy = (xf1 - xf0) * dys
+    return gx, gy
+
+
+def value_cubic2_gradient(seed: int, x, y):
+    """d/d(x, y) of `value_cubic2`."""
+    x1 = _fast_floor(x)
+    y1 = _fast_floor(y)
+    xs = x - x1
+    ys = y - y1
+    x1 = _wrap32(x1 * PRIME_X)
+    y1 = _wrap32(y1 * PRIME_Y)
+    x0 = _wrap32(x1 - PRIME_X)
+    y0 = _wrap32(y1 - PRIME_Y)
+    x2 = _wrap32(x1 + PRIME_X)
+    y2 = _wrap32(y1 + PRIME_Y)
+    x3 = _wrap32(x1 + _wrap32_scalar(PRIME_X << 1))
+    y3 = _wrap32(y1 + _wrap32_scalar(PRIME_Y << 1))
+    rows = []
+    drows = []
+    for yp in (y0, y1, y2, y3):
+        v = [_val_coord2(seed, xp, yp) for xp in (x0, x1, x2, x3)]
+        rows.append(_cubic_lerp(*v, xs))
+        drows.append(_d_cubic_lerp(*v, xs))
+    gx = _cubic_lerp(drows[0], drows[1], drows[2], drows[3], ys)
+    gy = _d_cubic_lerp(rows[0], rows[1], rows[2], rows[3], ys)
+    return gx * (1.0 / (1.5 * 1.5)), gy * (1.0 / (1.5 * 1.5))
+
+
+def opensimplex2_3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `opensimplex2_3`; its offsets move one for one with the input."""
+    i = _fast_round(x)
+    j = _fast_round(y)
+    k = _fast_round(z)
+    x0 = x - i
+    y0 = y - j
+    z0 = z - k
+
+    xns = (-1.0 - x0).astype(_I64) | 1
+    yns = (-1.0 - y0).astype(_I64) | 1
+    zns = (-1.0 - z0).astype(_I64) | 1
+
+    ax0 = xns * -x0
+    ay0 = yns * -y0
+    az0 = zns * -z0
+
+    ip = _wrap32(i * PRIME_X)
+    jp = _wrap32(j * PRIME_Y)
+    kp = _wrap32(k * PRIME_Z)
+
+    gx = np.zeros(x.shape, dtype=np.float64)
+    gy = np.zeros(x.shape, dtype=np.float64)
+    gz = np.zeros(x.shape, dtype=np.float64)
+    a = (0.6 - x0 * x0) - (y0 * y0 + z0 * z0)
+    for step in range(2):
+        tx, ty, tz = _kernel_term3(a > 0.0, a, *_grad_vec3(seed, ip, jp, kp), x0, y0, z0)
+        gx = gx + tx
+        gy = gy + ty
+        gz = gz + tz
+
+        mx = (ax0 >= ay0) & (ax0 >= az0)
+        my = ~mx & (ay0 > ax0) & (ay0 >= az0)
+        mz = ~mx & ~my
+        x1 = x0 + np.where(mx, xns, 0)
+        y1 = y0 + np.where(my, yns, 0)
+        z1 = z0 + np.where(mz, zns, 0)
+        b = (
+            a
+            + 1.0
+            - np.where(mx, xns * 2.0 * x1, 0.0)
+            - np.where(my, yns * 2.0 * y1, 0.0)
+            - np.where(mz, zns * 2.0 * z1, 0.0)
+        )
+        i1 = np.where(mx, _wrap32(ip - xns * PRIME_X), ip)
+        j1 = np.where(my, _wrap32(jp - yns * PRIME_Y), jp)
+        k1 = np.where(mz, _wrap32(kp - zns * PRIME_Z), kp)
+        tx, ty, tz = _kernel_term3(b > 0.0, b, *_grad_vec3(seed, i1, j1, k1), x1, y1, z1)
+        gx = gx + tx
+        gy = gy + ty
+        gz = gz + tz
+
+        if step == 1:
+            break
+
+        ax0 = 0.5 - ax0
+        ay0 = 0.5 - ay0
+        az0 = 0.5 - az0
+        x0 = xns * ax0
+        y0 = yns * ay0
+        z0 = zns * az0
+        a = a + (0.75 - ax0) - (ay0 + az0)
+        ip = _wrap32(ip + ((xns >> 1) & PRIME_X))
+        jp = _wrap32(jp + ((yns >> 1) & PRIME_Y))
+        kp = _wrap32(kp + ((zns >> 1) & PRIME_Z))
+        xns = -xns
+        yns = -yns
+        zns = -zns
+        seed = ~seed
+
+    scale = 32.69428253173828125
+    return gx * scale, gy * scale, gz * scale
+
+
+def opensimplex2s_3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `opensimplex2s_3`; the same vertices and masks, its first two vertices unmasked."""
+    i = _fast_floor(x)
+    j = _fast_floor(y)
+    k = _fast_floor(z)
+    xi = x - i
+    yi = y - j
+    zi = z - k
+
+    ip = _wrap32(i * PRIME_X)
+    jp = _wrap32(j * PRIME_Y)
+    kp = _wrap32(k * PRIME_Z)
+    seed2 = _wrap32_scalar(seed + 1293373)
+
+    xn = (-0.5 - xi).astype(_I64)
+    yn = (-0.5 - yi).astype(_I64)
+    zn = (-0.5 - zi).astype(_I64)
+    xn1 = xn | 1
+    yn1 = yn | 1
+    zn1 = zn | 1
+    px_n = xn & PRIME_X
+    py_n = yn & PRIME_Y
+    pz_n = zn & PRIME_Z
+    px_p = ~xn & PRIME_X
+    py_p = ~yn & PRIME_Y
+    pz_p = ~zn & PRIME_Z
+    px2 = xn & (PRIME_X * 2)
+    py2 = yn & _wrap32_scalar(PRIME_Y << 1)
+    pz2 = zn & _wrap32_scalar(PRIME_Z << 1)
+    ip1 = _wrap32(ip + PRIME_X)
+    jp1 = _wrap32(jp + PRIME_Y)
+    kp1 = _wrap32(kp + PRIME_Z)
+
+    grad = [np.zeros(x.shape, dtype=np.float64) for _ in range(3)]
+
+    def add(mask, a, s, gi, gj, gk, dx, dy, dz):
+        for axis, term in enumerate(_kernel_term3(mask, a, *_grad_vec3(s, gi, gj, gk), dx, dy, dz)):
+            grad[axis] = grad[axis] + term
+
+    x0 = xi + xn
+    y0 = yi + yn
+    z0 = zi + zn
+    a0 = 0.75 - x0 * x0 - y0 * y0 - z0 * z0
+    add(True, a0, seed, _wrap32(ip + px_n), _wrap32(jp + py_n), _wrap32(kp + pz_n), x0, y0, z0)
+
+    x1 = xi - 0.5
+    y1 = yi - 0.5
+    z1 = zi - 0.5
+    a1 = 0.75 - x1 * x1 - y1 * y1 - z1 * z1
+    add(True, a1, seed2, ip1, jp1, kp1, x1, y1, z1)
+
+    x_flip0 = (xn1 << 1) * x1
+    y_flip0 = (yn1 << 1) * y1
+    z_flip0 = (zn1 << 1) * z1
+    x_flip1 = (-2 - (xn << 2)) * x1 - 1.0
+    y_flip1 = (-2 - (yn << 2)) * y1 - 1.0
+    z_flip1 = (-2 - (zn << 2)) * z1 - 1.0
+
+    a2 = x_flip0 + a0
+    m2 = a2 > 0.0
+    add(m2, a2, seed, _wrap32(ip + px_p), _wrap32(jp + py_n), _wrap32(kp + pz_n), x0 - xn1, y0, z0)
+    a3 = y_flip0 + z_flip0 + a0
+    add(~m2 & (a3 > 0.0), a3, seed, _wrap32(ip + px_n), _wrap32(jp + py_p), _wrap32(kp + pz_p), x0, y0 - yn1, z0 - zn1)
+    a4 = x_flip1 + a1
+    m4 = ~m2 & (a4 > 0.0)
+    add(m4, a4, seed2, _wrap32(ip + px2), jp1, kp1, xn1 + x1, y1, z1)
+
+    a6 = y_flip0 + a0
+    m6 = a6 > 0.0
+    add(m6, a6, seed, _wrap32(ip + px_n), _wrap32(jp + py_p), _wrap32(kp + pz_n), x0, y0 - yn1, z0)
+    a7 = x_flip0 + z_flip0 + a0
+    add(~m6 & (a7 > 0.0), a7, seed, _wrap32(ip + px_p), _wrap32(jp + py_n), _wrap32(kp + pz_p), x0 - xn1, y0, z0 - zn1)
+    a8 = y_flip1 + a1
+    m8 = ~m6 & (a8 > 0.0)
+    add(m8, a8, seed2, ip1, _wrap32(jp + py2), kp1, x1, yn1 + y1, z1)
+
+    aa = z_flip0 + a0
+    ma = aa > 0.0
+    add(ma, aa, seed, _wrap32(ip + px_n), _wrap32(jp + py_n), _wrap32(kp + pz_p), x0, y0, z0 - zn1)
+    ab = x_flip0 + y_flip0 + a0
+    add(~ma & (ab > 0.0), ab, seed, _wrap32(ip + px_p), _wrap32(jp + py_p), _wrap32(kp + pz_n), x0 - xn1, y0 - yn1, z0)
+    ac = z_flip1 + a1
+    mc = ~ma & (ac > 0.0)
+    add(mc, ac, seed2, ip1, jp1, _wrap32(kp + pz2), x1, y1, zn1 + z1)
+
+    a5 = y_flip1 + z_flip1 + a1
+    add(~m4 & (a5 > 0.0), a5, seed2, ip1, _wrap32(jp + py2), _wrap32(kp + pz2), x1, yn1 + y1, zn1 + z1)
+    a9 = x_flip1 + z_flip1 + a1
+    add(~m8 & (a9 > 0.0), a9, seed2, _wrap32(ip + px2), jp1, _wrap32(kp + pz2), xn1 + x1, y1, zn1 + z1)
+    ad = x_flip1 + y_flip1 + a1
+    add(
+        ~mc & (ad > 0.0),
+        ad,
+        seed2,
+        _wrap32(ip + (xn & _wrap32_scalar(PRIME_X << 1))),
+        _wrap32(jp + py2),
+        kp1,
+        xn1 + x1,
+        yn1 + y1,
+        z1,
+    )
+
+    scale = 9.046026385208288
+    return grad[0] * scale, grad[1] * scale, grad[2] * scale
+
+
+def perlin3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `perlin3`."""
+    x0 = _fast_floor(x)
+    y0 = _fast_floor(y)
+    z0 = _fast_floor(z)
+    xd0 = x - x0
+    yd0 = y - y0
+    zd0 = z - z0
+    xd1 = xd0 - 1.0
+    yd1 = yd0 - 1.0
+    zd1 = zd0 - 1.0
+    xs = _interp_quintic(xd0)
+    ys = _interp_quintic(yd0)
+    zs = _interp_quintic(zd0)
+    dxs = _d_interp_quintic(xd0)
+    dys = _d_interp_quintic(yd0)
+    dzs = _d_interp_quintic(zd0)
+    x0 = _wrap32(x0 * PRIME_X)
+    y0 = _wrap32(y0 * PRIME_Y)
+    z0 = _wrap32(z0 * PRIME_Z)
+    x1 = _wrap32(x0 + PRIME_X)
+    y1 = _wrap32(y0 + PRIME_Y)
+    z1 = _wrap32(z0 + PRIME_Z)
+
+    def corner(xp, yp, zp, xd, yd, zd):
+        vx, vy, vz = _grad_vec3(seed, xp, yp, zp)
+        return xd * vx + yd * vy + zd * vz, vx, vy, vz
+
+    def along_x(c0, c1):
+        """One edge along x: its value and gradient."""
+        return (
+            _lerp(c0[0], c1[0], xs),
+            _lerp(c0[1], c1[1], xs) + (c1[0] - c0[0]) * dxs,
+            _lerp(c0[2], c1[2], xs),
+            _lerp(c0[3], c1[3], xs),
+        )
+
+    e00 = along_x(corner(x0, y0, z0, xd0, yd0, zd0), corner(x1, y0, z0, xd1, yd0, zd0))
+    e10 = along_x(corner(x0, y1, z0, xd0, yd1, zd0), corner(x1, y1, z0, xd1, yd1, zd0))
+    e01 = along_x(corner(x0, y0, z1, xd0, yd0, zd1), corner(x1, y0, z1, xd1, yd0, zd1))
+    e11 = along_x(corner(x0, y1, z1, xd0, yd1, zd1), corner(x1, y1, z1, xd1, yd1, zd1))
+    return _trilinear_gradient(e00, e10, e01, e11, ys, zs, dys, dzs, 0.964921414852142333984375)
+
+
+def _trilinear_gradient(e00, e10, e01, e11, ys, zs, dys, dzs, scale):
+    """The y then z lerps of four x edges (value, d/dx, d/dy, d/dz each), as a gradient times ``scale``."""
+    f0 = [_lerp(a, b, ys) for a, b in zip(e00, e10, strict=True)]
+    f1 = [_lerp(a, b, ys) for a, b in zip(e01, e11, strict=True)]
+    f0[2] = f0[2] + (e10[0] - e00[0]) * dys
+    f1[2] = f1[2] + (e11[0] - e01[0]) * dys
+    gx = _lerp(f0[1], f1[1], zs)
+    gy = _lerp(f0[2], f1[2], zs)
+    gz = _lerp(f0[3], f1[3], zs) + (f1[0] - f0[0]) * dzs
+    return gx * scale, gy * scale, gz * scale
+
+
+def value3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `value3`."""
+    x0 = _fast_floor(x)
+    y0 = _fast_floor(y)
+    z0 = _fast_floor(z)
+    xs = _interp_hermite(x - x0)
+    ys = _interp_hermite(y - y0)
+    zs = _interp_hermite(z - z0)
+    dxs = _d_interp_hermite(x - x0)
+    dys = _d_interp_hermite(y - y0)
+    dzs = _d_interp_hermite(z - z0)
+    x0 = _wrap32(x0 * PRIME_X)
+    y0 = _wrap32(y0 * PRIME_Y)
+    z0 = _wrap32(z0 * PRIME_Z)
+    x1 = _wrap32(x0 + PRIME_X)
+    y1 = _wrap32(y0 + PRIME_Y)
+    z1 = _wrap32(z0 + PRIME_Z)
+    zero = np.zeros(x.shape, dtype=np.float64)
+
+    def along_x(yp, zp):
+        v0 = _val_coord3(seed, x0, yp, zp)
+        v1 = _val_coord3(seed, x1, yp, zp)
+        return _lerp(v0, v1, xs), (v1 - v0) * dxs, zero, zero
+
+    return _trilinear_gradient(
+        along_x(y0, z0), along_x(y1, z0), along_x(y0, z1), along_x(y1, z1), ys, zs, dys, dzs, 1.0
+    )
+
+
+def value_cubic3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `value_cubic3`."""
+    x1 = _fast_floor(x)
+    y1 = _fast_floor(y)
+    z1 = _fast_floor(z)
+    xs = x - x1
+    ys = y - y1
+    zs = z - z1
+    x1 = _wrap32(x1 * PRIME_X)
+    y1 = _wrap32(y1 * PRIME_Y)
+    z1 = _wrap32(z1 * PRIME_Z)
+    xps = (_wrap32(x1 - PRIME_X), x1, _wrap32(x1 + PRIME_X), _wrap32(x1 + _wrap32_scalar(PRIME_X << 1)))
+    yps = (_wrap32(y1 - PRIME_Y), y1, _wrap32(y1 + PRIME_Y), _wrap32(y1 + _wrap32_scalar(PRIME_Y << 1)))
+    zps = (_wrap32(z1 - PRIME_Z), z1, _wrap32(z1 + PRIME_Z), _wrap32(z1 + _wrap32_scalar(PRIME_Z << 1)))
+    planes = []
+    dplanes_x = []
+    dplanes_y = []
+    for zp in zps:
+        rows = []
+        drows = []
+        for yp in yps:
+            v = [_val_coord3(seed, xp, yp, zp) for xp in xps]
+            rows.append(_cubic_lerp(*v, xs))
+            drows.append(_d_cubic_lerp(*v, xs))
+        planes.append(_cubic_lerp(rows[0], rows[1], rows[2], rows[3], ys))
+        dplanes_x.append(_cubic_lerp(drows[0], drows[1], drows[2], drows[3], ys))
+        dplanes_y.append(_d_cubic_lerp(rows[0], rows[1], rows[2], rows[3], ys))
+    scale = 1.0 / (1.5 * 1.5 * 1.5)
+    gx = _cubic_lerp(dplanes_x[0], dplanes_x[1], dplanes_x[2], dplanes_x[3], zs)
+    gy = _cubic_lerp(dplanes_y[0], dplanes_y[1], dplanes_y[2], dplanes_y[3], zs)
+    gz = _d_cubic_lerp(planes[0], planes[1], planes[2], planes[3], zs)
+    return gx * scale, gy * scale, gz * scale
+
+
+def simplex_classic3_gradient(seed: int, x, y, z):
+    """d/d(x, y, z) of `simplex_classic3`; its offsets move one for one with the input."""
+    f = _FNS_F3 * ((x + y) + z)
+    xf = np.floor(x + f)
+    yf = np.floor(y + f)
+    zf = np.floor(z + f)
+    i = _wrap32(xf.astype(_I64) * _FNS_PRIME_X)
+    j = _wrap32(yf.astype(_I64) * _FNS_PRIME_Y)
+    k = _wrap32(zf.astype(_I64) * _FNS_PRIME_Z)
+    g = _FNS_G3 * ((xf + yf) + zf)
+    x0 = x - (xf - g)
+    y0 = y - (yf - g)
+    z0 = z - (zf - g)
+
+    x_ge_y = x0 >= y0
+    y_ge_z = y0 >= z0
+    x_ge_z = x0 >= z0
+    i1 = x_ge_y & x_ge_z
+    j1 = ~x_ge_y & y_ge_z
+    k1 = ~x_ge_z & ~y_ge_z
+    i2 = x_ge_y | x_ge_z
+    j2 = ~x_ge_y | y_ge_z
+    k2 = ~(x_ge_z & y_ge_z)
+
+    x1 = np.where(i1, x0 - 1.0, x0) + _FNS_G3
+    y1 = np.where(j1, y0 - 1.0, y0) + _FNS_G3
+    z1 = np.where(k1, z0 - 1.0, z0) + _FNS_G3
+    x2 = np.where(i2, x0 - 1.0, x0) + _FNS_F3
+    y2 = np.where(j2, y0 - 1.0, y0) + _FNS_F3
+    z2 = np.where(k2, z0 - 1.0, z0) + _FNS_F3
+    x3 = x0 + _FNS_G33
+    y3 = y0 + _FNS_G33
+    z3 = z0 + _FNS_G33
+
+    t0 = ((0.6 - x0 * x0) - y0 * y0) - z0 * z0
+    t1 = ((0.6 - x1 * x1) - y1 * y1) - z1 * z1
+    t2 = ((0.6 - x2 * x2) - y2 * y2) - z2 * z2
+    t3 = ((0.6 - x3 * x3) - y3 * y3) - z3 * z3
+    ip1 = _wrap32(i + _FNS_PRIME_X)
+    jp1 = _wrap32(j + _FNS_PRIME_Y)
+    kp1 = _wrap32(k + _FNS_PRIME_Z)
+
+    def term(t, gi, gj, gk, dx, dy, dz):
+        return _kernel_term3(t >= 0.0, t, *_fns_grad_sign3(seed, gi, gj, gk), dx, dy, dz)
+
+    gx, gy, gz = term(t3, ip1, jp1, kp1, x3, y3, z3)
+    for t, gi, gj, gk, dx, dy, dz in (
+        (t2, np.where(i2, ip1, i), np.where(j2, jp1, j), np.where(k2, kp1, k), x2, y2, z2),
+        (t1, np.where(i1, ip1, i), np.where(j1, jp1, j), np.where(k1, kp1, k), x1, y1, z1),
+        (t0, i, j, k, x0, y0, z0),
+    ):
+        tx, ty, tz = term(t, gi, gj, gk, dx, dy, dz)
+        gx = gx + tx
+        gy = gy + ty
+        gz = gz + tz
+    return 32.0 * gx, 32.0 * gy, 32.0 * gz
+
+
+def simplex_classic2_gradient(seed: int, x, y):
+    """d/d(x, y) of `simplex_classic2`: the 3D field's at z = 0."""
+    gx, gy, _gz = simplex_classic3_gradient(seed, x, y, np.zeros_like(x))
+    return gx, gy
+
+
+_GRADIENT2 = {
+    NOISE_OPEN_SIMPLEX2: simplex2_gradient,
+    NOISE_OPEN_SIMPLEX2S: simplex2s_gradient,
+    NOISE_PERLIN: perlin2_gradient,
+    NOISE_VALUE_CUBIC: value_cubic2_gradient,
+    NOISE_VALUE: value2_gradient,
+    NOISE_SIMPLEX_CLASSIC: simplex_classic2_gradient,
+}
+_GRADIENT3 = {
+    NOISE_OPEN_SIMPLEX2: opensimplex2_3_gradient,
+    NOISE_OPEN_SIMPLEX2S: opensimplex2s_3_gradient,
+    NOISE_PERLIN: perlin3_gradient,
+    NOISE_VALUE_CUBIC: value_cubic3_gradient,
+    NOISE_VALUE: value3_gradient,
+    NOISE_SIMPLEX_CLASSIC: simplex_classic3_gradient,
+}
+
+
+def _transform2_gradient(noise_type: int, gx, gy):
+    """The gradient back through `_transform2`: the skew is symmetric, so its transpose is itself."""
+    if noise_type in (NOISE_OPEN_SIMPLEX2, NOISE_OPEN_SIMPLEX2S):
+        t = (gx + gy) * _F2
+        return gx + t, gy + t
+    return gx, gy
+
+
+def _transform3_gradient(transform: int, gx, gy, gz):
+    """The gradient back through `_transform3`, by each transform's transpose."""
+    if transform == TRANSFORM_IMPROVE_XY:
+        s = (gx + gy) * -0.211324865405187
+        c = gz * 0.577350269189626
+        return gx + s + c, gy + s + c, (gz - gx - gy) * 0.577350269189626
+    if transform == TRANSFORM_IMPROVE_XZ:
+        s = (gx + gz) * -0.211324865405187
+        c = gy * 0.577350269189626
+        return gx + s + c, (gy - gx - gz) * 0.577350269189626, gz + s + c
+    if transform == TRANSFORM_DEFAULT_OS2:
+        r = (gx + gy + gz) * _R3
+        return r - gx, r - gy, r - gz
+    return gx, gy, gz
+
+
+def _fractal_with_gradient(single, gradient, coords, fractal_type, seed, octaves, lacunarity, gain, weighted, bounding):
+    """`_fractal`'s value, operation for operation, with its gradient by the chain rule; None, FBm, Billow, Ridged."""
+    is_3d = len(coords) == 3
+    if fractal_type == FRACTAL_NONE:
+        return single(seed, *coords), list(gradient(seed, *coords))
+    total = np.zeros(coords[0].shape, dtype=np.float64)
+    amp = np.full(coords[0].shape, bounding, dtype=np.float64)
+    dtotal = [np.zeros(coords[0].shape, dtype=np.float64) for _ in coords]
+    damp = [np.zeros(coords[0].shape, dtype=np.float64) for _ in coords]
+    coords = [c.copy() for c in coords]
+    scale = 1.0
+    for _octave in range(octaves):
+        n = single(seed, *coords)
+        dn = [d * scale for d in gradient(seed, *coords)]
+        seed += 1
+        if fractal_type == FRACTAL_FBM:
+            total += n * amp
+            dtotal = [dt + dni * amp + n * dai for dt, dni, dai in zip(dtotal, dn, damp, strict=True)]
+            if is_3d:
+                weight = (n + 1.0) * 0.5
+                dweight = [dni * 0.5 for dni in dn]
+            else:
+                weight = np.minimum(n + 1.0, 2.0) * 0.5
+                unclamped = n + 1.0 < 2.0  # at the clamp the clamped branch is taken: derivative 0
+                dweight = [np.where(unclamped, dni * 0.5, 0.0) for dni in dn]
+            step = _lerp(1.0, weight, weighted)
+            damp = [dai * step + amp * (dwi * weighted) for dai, dwi in zip(damp, dweight, strict=True)]
+            amp *= step
+        elif fractal_type == FRACTAL_RIDGED:
+            sign = np.sign(n)  # abs at exactly 0 gives 0
+            n = np.abs(n)
+            dn = [dni * sign for dni in dn]
+            total += (n * -2.0 + 1.0) * amp
+            dtotal = [
+                dt + (dni * -2.0) * amp + (n * -2.0 + 1.0) * dai for dt, dni, dai in zip(dtotal, dn, damp, strict=True)
+            ]
+            step = _lerp(1.0, 1.0 - n, weighted)
+            damp = [dai * step - amp * (dni * weighted) for dai, dni in zip(damp, dn, strict=True)]
+            amp *= step
+        else:  # BILLOW
+            sign = np.sign(n)
+            n = np.abs(n) * 2.0 - 1.0
+            dn = [dni * sign * 2.0 for dni in dn]
+            total += n * amp
+            dtotal = [dt + dni * amp + n * dai for dt, dni, dai in zip(dtotal, dn, damp, strict=True)]
+            step = _lerp(1.0, (n + 1.0) * 0.5, weighted)
+            damp = [dai * step + amp * (dni * 0.5 * weighted) for dai, dni in zip(damp, dn, strict=True)]
+            amp *= step
+        for c in coords:
+            c *= lacunarity
+        scale *= lacunarity
+        amp *= gain
+        damp = [dai * gain for dai in damp]
+    return total, dtotal
+
+
+def _refuse_gradient(noise_type, fractal_type, warp_type, perturb_type) -> None:
+    reason = gradient_refusal(noise_type, fractal_type, warp_type, perturb_type)
+    if reason is not None:
+        raise NotImplementedError(reason)
+
+
+def sample_2d_with_gradient(
+    xs,
+    ys,
+    out,
+    out_gradient,
+    seed,
+    frequency,
+    noise_type,
+    fractal_type,
+    octaves,
+    lacunarity,
+    gain,
+    weighted,
+    ping_pong,
+    bounding,
+    cd,
+    cr,
+    cj,
+    warp_type,
+    warp_amp,
+    warp_fractal,
+    lookup_type,
+    lookup_freq,
+    perturb_type,
+    perturb_amp,
+    perturb_freq,
+    perturb_octaves,
+    perturb_lacunarity,
+    perturb_gain,
+    perturb_normalise,
+):
+    """Fill ``out`` with `sample_2d`'s values and ``out_gradient`` (N, 2) with their gradient; refuses what has none."""
+    _refuse_gradient(noise_type, fractal_type, warp_type, perturb_type)
+    seed = _wrap32_scalar(int(seed))
+    f32 = np.float32(frequency)
+    x = (np.asarray(xs, dtype=np.float32) * f32).astype(np.float64)
+    y = (np.asarray(ys, dtype=np.float32) * f32).astype(np.float64)
+    x, y = _transform2(int(noise_type), x, y)
+    value, (gx, gy) = _fractal_with_gradient(
+        _SINGLE2[int(noise_type)],
+        _GRADIENT2[int(noise_type)],
+        (x, y),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        bounding,
+    )
+    gx, gy = _transform2_gradient(int(noise_type), gx, gy)
+    freq = float(f32)
+    out[...] = value
+    out_gradient[:, 0] = gx * freq
+    out_gradient[:, 1] = gy * freq
+    return out, out_gradient
+
+
+def sample_3d_with_gradient(
+    xs,
+    ys,
+    zs,
+    out,
+    out_gradient,
+    seed,
+    frequency,
+    noise_type,
+    fractal_type,
+    octaves,
+    lacunarity,
+    gain,
+    weighted,
+    ping_pong,
+    bounding,
+    cd,
+    cr,
+    cj,
+    transform,
+    warp_type,
+    warp_amp,
+    warp_fractal,
+    warp_transform,
+    lookup_type,
+    lookup_freq,
+    perturb_type,
+    perturb_amp,
+    perturb_freq,
+    perturb_octaves,
+    perturb_lacunarity,
+    perturb_gain,
+    perturb_normalise,
+):
+    """Fill ``out`` with `sample_3d`'s values and ``out_gradient`` (N, 3) with their gradient; refuses what has none."""
+    _refuse_gradient(noise_type, fractal_type, warp_type, perturb_type)
+    seed = _wrap32_scalar(int(seed))
+    f32 = np.float32(frequency)
+    x = (np.asarray(xs, dtype=np.float32) * f32).astype(np.float64)
+    y = (np.asarray(ys, dtype=np.float32) * f32).astype(np.float64)
+    z = (np.asarray(zs, dtype=np.float32) * f32).astype(np.float64)
+    x, y, z = _transform3(int(transform), x, y, z)
+    value, (gx, gy, gz) = _fractal_with_gradient(
+        _SINGLE3[int(noise_type)],
+        _GRADIENT3[int(noise_type)],
+        (x, y, z),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        bounding,
+    )
+    gx, gy, gz = _transform3_gradient(int(transform), gx, gy, gz)
+    freq = float(f32)
+    out[...] = value
+    out_gradient[:, 0] = gx * freq
+    out_gradient[:, 1] = gy * freq
+    out_gradient[:, 2] = gz * freq
+    return out, out_gradient
+
+
+def sample_points_float64(params, xs, ys, zs=None) -> NDArray[np.float64]:
+    """
+    The float64 reference: the numpy rung's own functions on float64 coordinates, frequency applied in float64.
+
+    The proof of every gradient case differences it, and the large-coordinate rows compare the float32 rungs with it.
+    Stage 1 covers what has a gradient; anything else is refused as the gradient call refuses it.
+
+    :param params: The parameter record.
+    :param xs: x coordinates, any float dtype.
+    :param ys: y coordinates.
+    :param zs: z coordinates, or None for 2D.
+    :return: The values, float64.
+    :raises NotImplementedError: For a configuration the reference does not yet cover.
+    """
+    k = params.kernel_args()
+    noise_type, fractal_type = int(k[2]), int(k[3])
+    _refuse_gradient(noise_type, fractal_type, k[14], k[20])
+    seed = _wrap32_scalar(int(k[0]))
+    frequency = float(params.frequency)
+    coords = [np.asarray(c, dtype=np.float64) * frequency for c in ((xs, ys) if zs is None else (xs, ys, zs))]
+    if zs is None:
+        coords = _transform2(noise_type, *coords)
+        single = _SINGLE2[noise_type]
+    else:
+        coords = _transform3(int(k[13]), *coords)
+        single = _SINGLE3[noise_type]
+    return _fractal(single, coords, fractal_type, seed, int(k[4]), k[5], k[6], k[7], k[8], k[9], zs is not None)
+
+
+#: The gradient proof's numbers, measured in the stage 1 plan's trial on two independent samples of 64 configurations:
+#: the step in noise units, the kink threshold (two differences that disagree by more are not judged), the bound on a
+#: judged point's relative error, and the most points a case may leave unjudged.
+PROOF_STEP = 1e-6
+PROOF_KINK = 1e-6
+PROOF_BOUND = 2e-6
+PROOF_MAX_NOT_JUDGED = 0.0025
+
+
+def prove_gradient(params, axes, gradient) -> tuple[float, int]:
+    """
+    Judge a float32 rung's gradient against a Richardson-extrapolated central difference of the float64 reference.
+
+    The difference is taken at the rung's own noise coordinate (the float32 product of coordinate and frequency), so it
+    measures the derivation and not the coordinate's rounding. A point where the differences at ``h`` and ``h / 2``
+    disagree by more than `PROOF_KINK` has a kink or a jump within reach and is not judged.
+
+    :param params: The parameter record the gradient was sampled with.
+    :param axes: The caller's coordinates, two or three float32 arrays.
+    :param gradient: The rung's gradient, (N, dims).
+    :return: The worst relative error over the judged points, and how many points were not judged.
+    """
+    f32 = np.float32(params.frequency)
+    base = [(np.asarray(a, dtype=np.float32) * f32).astype(np.float64) for a in axes]
+    unit = dataclasses.replace(params, frequency=1.0)
+    noise_gradient = np.asarray(gradient, dtype=np.float64) / float(f32)
+
+    def central(axis: int, h: float) -> NDArray[np.float64]:
+        plus = [b.copy() for b in base]
+        minus = [b.copy() for b in base]
+        plus[axis] += h
+        minus[axis] -= h
+        return (sample_points_float64(unit, *plus) - sample_points_float64(unit, *minus)) / (2.0 * h)
+
+    worst = 0.0
+    not_judged = np.zeros(base[0].shape, dtype=bool)
+    for axis in range(len(base)):
+        wide = central(axis, PROOF_STEP)
+        narrow = central(axis, PROOF_STEP / 2.0)
+        estimate = (4.0 * narrow - wide) / 3.0
+        scale = np.maximum(1.0, np.abs(estimate))
+        kink = np.abs(wide - narrow) > PROOF_KINK * scale
+        not_judged |= kink
+        judged = ~kink
+        if judged.any():
+            worst = max(worst, float((np.abs(noise_gradient[:, axis] - estimate) / scale)[judged].max()))
+    return worst, int(not_judged.sum())
 
 
 if __name__ == "__main__":
