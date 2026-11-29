@@ -44,6 +44,7 @@ from hog_noise import (
     FractalType,
     NoiseParams,
     NoiseType,
+    Rotation3D,
     conformance,
     parse_cellular_distance,
     parse_cellular_return,
@@ -51,6 +52,7 @@ from hog_noise import (
     parse_fractal_type,
     parse_noise_type,
     parse_perturb,
+    vectorized,
 )
 from hog_noise.samplers import grid_points
 from hog_noise_tools.repo import APP_ROOT
@@ -101,6 +103,46 @@ HOG_ONLY_GRIDS = (
     ("fns", NoiseType.SIMPLEX_CLASSIC, "genasgrid_simplex_fbm_scales_0.7_1.0_1.3"),
     ("fnl", NoiseType.OPEN_SIMPLEX2, "genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3"),
 )
+
+
+def _gradient_cases() -> tuple[tuple[str, str, NoiseParams], ...]:
+    """The derivatives' stage 1 cases (its spec, *The vectors*), each (feature, point set, parameters)."""
+    smooth = (
+        NoiseType.OPEN_SIMPLEX2,
+        NoiseType.OPEN_SIMPLEX2S,
+        NoiseType.PERLIN,
+        NoiseType.VALUE,
+        NoiseType.VALUE_CUBIC,
+        NoiseType.SIMPLEX_CLASSIC,
+    )
+    fractals = (FractalType.NONE, FractalType.FBM, FractalType.BILLOW, FractalType.RIDGED)
+
+    def params(noise_type, fractal_type, **more) -> NoiseParams:
+        return NoiseParams(
+            seed=SEED, frequency=0.01, noise_type=noise_type, fractal_type=fractal_type, octaves=4, **more
+        )
+
+    cases = []
+    for point_set in ("scatter_2d", "scatter_3d"):
+        for nt in smooth:
+            for ft in fractals:
+                cases.append((f"{nt.name.lower()}_{ft.name.lower()}", point_set, params(nt, ft)))
+            if nt in (NoiseType.OPEN_SIMPLEX2, NoiseType.PERLIN):
+                for ft in fractals[1:]:
+                    feature = f"{nt.name.lower()}_{ft.name.lower()}_weighted"
+                    cases.append((feature, point_set, params(nt, ft, weighted_strength=0.5)))
+    for rotation in (Rotation3D.IMPROVE_XY_PLANES, Rotation3D.IMPROVE_XZ_PLANES):
+        for nt in (NoiseType.PERLIN, NoiseType.OPEN_SIMPLEX2S):
+            feature = f"{nt.name.lower()}_fbm_{rotation.name.lower()}"
+            cases.append((feature, "scatter_3d", params(nt, FractalType.FBM, rotation_3d=rotation)))
+    return tuple(cases)
+
+
+#: Hog-only, the derivatives' stage 1 (Docs/superpowers/specs/2026-11-28-derivatives-stage-1.md): the gradient cases.
+#: No original library has derivatives, so each is proven against the float64 reference before it is written, and
+#: its library is ``hog``.
+GRADIENT_CASES = _gradient_cases()
+GRADIENT_LIBRARY = "hog"
 
 
 def _genasgrid_name(scales) -> str:
@@ -239,13 +281,13 @@ def _where(array: str, record: dict) -> tuple[str, str]:
 
 
 def case_id(set_: str, library: str, feature: str, point_set: str, output: str, variant: str | None = None) -> str:
-    warp = "/warp" if output == "warp" else ""
-    return f"{set_}/{library}/{feature}/{point_set}{warp}" + (f"#{variant}" if variant else "")
+    suffix = f"/{output}" if output in ("warp", "gradient") else ""
+    return f"{set_}/{library}/{feature}/{point_set}{suffix}" + (f"#{variant}" if variant else "")
 
 
 def case_file(set_: str, library: str, feature: str, point_set: str, output: str, variant: str | None = None) -> str:
-    warp = ".warp" if output == "warp" else ""
-    return f"{set_}/{library}/{feature}.{point_set}{warp}" + (f"#{variant}" if variant else "") + ".f32"
+    suffix = f".{output}" if output in ("warp", "gradient") else ""
+    return f"{set_}/{library}/{feature}.{point_set}{suffix}" + (f"#{variant}" if variant else "") + ".f32"
 
 
 def original_cases(library: str, feature: str, record: dict, arrays: list[str]) -> list[dict[str, object]]:
@@ -409,6 +451,59 @@ def _swap_in(root: Path, stage: Path, point_sets: dict[str, dict[str, object]], 
     _LOGGER.info(f"manifest: {len(cases)} cases, {len(manifest['files'])} files -> {root / 'manifest.json'}")
 
 
+class GradientProofError(ValueError):
+    """A gradient case whose gradient is not its value's: the generator refuses to write it."""
+
+
+def _gradient_hog_cases(vectors: conformance.Vectors, stage: Path) -> list[dict[str, object]]:
+    """
+    Render, prove and write every `GRADIENT_CASES` case into ``stage``.
+
+    :raises GradientProofError: For the first case past `vectorized.PROOF_BOUND`, or with more than
+        `vectorized.PROOF_MAX_NOT_JUDGED` of its points not judged, naming both numbers.
+    """
+    gradient = conformance.gradient_rendering("numpy")
+    cases = []
+    worst_seen, most_unjudged = 0.0, 0
+    for feature, point_set, params in GRADIENT_CASES:
+        ps = vectors.point_sets[point_set]
+        values = gradient(params, ps.axes[0], ps.axes[1], ps.axes[2] if ps.dims == 3 else None)
+        worst, not_judged = vectorized.prove_gradient(params, ps.axes, values)
+        if worst > vectorized.PROOF_BOUND or not_judged > vectorized.PROOF_MAX_NOT_JUDGED * ps.count:
+            raise GradientProofError(
+                f"{feature} on {point_set}: its gradient is not its value's: worst relative error {worst:.2e} against "
+                f"a bound of {vectorized.PROOF_BOUND:.0e}, {not_judged} of {ps.count} points not judged against at "
+                f"most {vectorized.PROOF_MAX_NOT_JUDGED:.2%}"
+            )
+        worst_seen, most_unjudged = max(worst_seen, worst), max(most_unjudged, not_judged)
+        file = case_file("hog", GRADIENT_LIBRARY, feature, point_set, "gradient")
+        write_f32(stage, file, values)
+        cases.append(
+            {
+                "id": case_id("hog", GRADIENT_LIBRARY, feature, point_set, "gradient"),
+                "set": "hog",
+                "source": {
+                    "library": GRADIENT_LIBRARY,
+                    "feature": feature,
+                    "array": point_set,
+                    "hog_only": True,
+                    "proof": {"worst": float(f"{worst:.3g}"), "not_judged": not_judged},
+                },
+                "params": params.to_dict(),
+                "point_set": point_set,
+                "output": "gradient",
+                "file": file,
+                "compare": _points(0.0),
+            }
+        )
+    if cases:
+        _LOGGER.info(
+            f"gradients: {len(cases)} cases proven, worst relative error {worst_seen:.2e} (bound "
+            f"{vectorized.PROOF_BOUND:.0e}), at most {most_unjudged} points of a case not judged"
+        )
+    return cases
+
+
 def generate_hog(root: Path = OUT) -> list[str]:
     """
     The hog set: for every distinct (parameters, point set, output) among the original cases, the numpy rendering's
@@ -514,6 +609,9 @@ def generate_hog(root: Path = OUT) -> list[str]:
                     "compare": _points(0.0),
                 }
             )
+        # Hog-only, 3: the gradient cases (the derivatives' stage 1). No original has derivatives, so each is proven
+        # against the float64 reference before it is written; one that fails stops the run with the folder as it was
+        hog.extend(_gradient_hog_cases(vectors, stage))
         _swap_in(root, stage, point_sets, originals + hog)
         published = True
     finally:

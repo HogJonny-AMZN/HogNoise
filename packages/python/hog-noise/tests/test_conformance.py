@@ -502,15 +502,18 @@ def real():
     return conformance.load(REAL)
 
 
-def test_the_hog_set_has_the_48_hog_only_cases(real):
-    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice."""
-    hog_only = [c for c in real.cases if c.source.get("hog_only")]
+def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(real):
+    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; and the
+    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives)."""
+    hog_only = [c for c in real.cases if c.source.get("hog_only") and c.output != "gradient"]
     assert sum(c.point_set == "scatter_2d" and c.id.startswith("hog/fns/") for c in hog_only) == 46
     assert sorted(c.id for c in hog_only if c.point_set == "genasgrid_0.7_1.0_1.3") == [
         "hog/fnl/genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",
         "hog/fns/genasgrid_simplex_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",
     ]
     assert len(hog_only) == 48
+    gradients = [c for c in real.cases if c.output == "gradient"]
+    assert len(gradients) == 64 and all(c.source.get("hog_only") and c.set == "hog" for c in gradients)
 
 
 def test_a_seed_off_by_one_fails_hog(real):
