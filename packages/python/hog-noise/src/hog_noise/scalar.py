@@ -25,7 +25,7 @@ from hog_noise.tables import GRADIENTS_2D, GRADIENTS_3D, RAND_VECS_2D, RAND_VECS
 
 _MODULE_NAME = "hog_noise.scalar"
 __version__ = "0.1.0"
-__updated__ = "2026-09-13"
+__updated__ = "2026-11-29"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 try:

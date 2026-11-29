@@ -28,7 +28,7 @@ from hog_noise.samplers import CAPABILITY
 
 _MODULE_NAME = "hog_noise.gpu"
 __version__ = "0.1.0"
-__updated__ = "2026-11-25"
+__updated__ = "2026-11-29"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: Part of an adapter's name: the first adapter whose name contains it is used instead of wgpu's default.

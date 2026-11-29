@@ -188,6 +188,34 @@ def test_a_gradient_case_that_differs_fails(tmp_path):
     assert not report.ok
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "says"),
+    [
+        ("output", "gradiant", "unknown output 'gradiant'"),
+        ("output", None, "unknown output None"),
+        ("output", ["noise"], r"unknown output \['noise'\]"),
+        ("set", 7, "its 'set' is 7, not a string"),
+        ("set", None, "its 'set' is None, not a string"),
+    ],
+)
+@pytest.mark.parametrize(
+    "filters",
+    [{}, {"sets": "hog"}, {"sets": "original"}, {"outputs": conformance.TOLERANCE_OUTPUTS}, {"outputs": ("gradient",)}],
+    ids=["no filter", "sets=hog", "sets=original", "outputs=tolerance", "outputs=gradient"],
+)
+def test_a_malformed_case_is_refused_by_a_filtered_load_as_by_a_full_one(tmp_path, field, value, says, filters):
+    """The build's review: a filter read a case's set or output before anything checked it, and skipped what it was."""
+    root = _gradient_folder(tmp_path)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if value is None:
+        del manifest["cases"][1][field]
+    else:
+        manifest["cases"][1][field] = value
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(conformance.ConformanceError, match=f"hog/t/f/p3/gradient: {says}"):
+        conformance.load(root, **filters)
+
+
 def test_a_tolerance_meeting_a_gradient_case_says_to_load_the_tolerance_outputs(tmp_path):
     vectors = conformance.load(_gradient_folder(tmp_path))
     tolerance = conformance.Tolerance("numpy", {}, {})

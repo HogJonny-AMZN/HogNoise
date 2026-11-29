@@ -414,6 +414,22 @@ same status fix also appended a 26th entry to the 25th's journal file. Copilot's
 general rule, and this is its case for a date only a merge can know. Not mechanised: a check would read the forge,
 which the gate does not.
 
+### P-32 · "Bit for bit", tested only on the points the vectors happen to hold
+
+**Trigger:** claiming two renderings agree exactly (bit for bit, `np.array_equal`), or that a value is unchanged, from
+tests whose only inputs are the committed vectors' points and parameters.
+**Do:** also test the claim off those points: other seeds, frequencies, octave counts, lacunarities, and coordinates far
+past the vectors' range, with a sample large enough to meet a last-bit difference. Where a claim holds only on the
+vectors, say so in the claim.
+**Because:** numpy's 3D rotations computed `(x + s2) - z` where FastNoiseLite, numba and the WGSL compute
+`x + (s2 - z)`, since the rotations landed. Every "numba and numpy agree exactly" test read the vectors' points, at
+frequency 0.01, lacunarity 2 and within 4,096 units, where the two orders round alike; the deliberate review of
+[PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71) probed 400,000 points at ±60,000 units, frequency 0.0031,
+lacunarity 3.1 and six octaves, and found 17 and 27 values that differed, and the gradients after them. numpy now
+follows FastNoiseLite's order; the hog set's values did not move. Mechanised for the rotations by
+`test_the_rungs_agree_bit_for_bit_under_the_rotations_off_the_vectors_points`, which failed against the old order; not
+for the rest, since which inputs reach a last-bit difference is a reading of each kernel.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and

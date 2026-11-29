@@ -70,7 +70,7 @@ from hog_noise.tables import GRADIENTS_2D, GRADIENTS_3D, RAND_VECS_2D, RAND_VECS
 
 _MODULE_NAME = "hog_noise.vectorized"
 __version__ = "0.1.0"
-__updated__ = "2026-09-13"
+__updated__ = "2026-11-29"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 _I64 = np.int64
@@ -1271,12 +1271,14 @@ def _transform3(transform: int, x, y, z):
         xy = x + y
         s2 = xy * -0.211324865405187
         z = z * 0.577350269189626
-        return x + s2 - z, y + s2 - z, z + xy * 0.577350269189626
+        # FastNoiseLite's ``x += s2 - z`` (and scalar's and the WGSL's): x + (s2 - z), not (x + s2) - z, which differs
+        # in the last bit at some points (the derivatives' build review); y's is ``y = y + s2 - z``, left to right
+        return x + (s2 - z), y + s2 - z, z + xy * 0.577350269189626
     if transform == TRANSFORM_IMPROVE_XZ:
         xz = x + z
         s2 = xz * -0.211324865405187
         y = y * 0.577350269189626
-        return x + s2 - y, y + xz * 0.577350269189626, z + s2 - y
+        return x + (s2 - y), y + xz * 0.577350269189626, z + (s2 - y)
     if transform == TRANSFORM_DEFAULT_OS2:
         r = (x + y + z) * _R3
         return r - x, r - y, r - z
@@ -1611,9 +1613,9 @@ def sample_grid(
 
 # -------------------------------------------------------------------------
 # gradients (derivatives, stage 1: Docs/superpowers/specs/2026-11-28-derivatives-stage-1.md). Each smooth noise has a
-# `<name>_gradient` twin giving its derivative with respect to the kernel's input; `<name>_with_gradient` pairs it
-# with the value kernel itself, so a value is always the value kernel's. scalar's gradients are these line for line,
-# so the two rungs agree bit for bit.
+# `<name>_gradient` twin giving its derivative alone, with respect to the kernel's input; `_fractal_with_gradient` and
+# the drivers take a value from the value kernel itself, so a value is always the value kernel's. scalar's gradients
+# are these line for line, so the two rungs agree bit for bit.
 _GRADIENT_DESIGN = "Docs/design/2026-11-28-analytic-derivatives.md"
 _GRADIENT_NOISES = (
     NOISE_OPEN_SIMPLEX2,
@@ -1649,6 +1651,11 @@ def gradient_refusal(noise_type: int, fractal_type: int, warp_type: int, perturb
     if int(noise_type) not in _GRADIENT_NOISES:
         return f"noise type {int(noise_type)} has no gradient"
     return None
+
+
+def gradient_refusal_for(params) -> str | None:
+    """`gradient_refusal` for a parameter record, by its fields' names (the fractal the noise itself accumulates)."""
+    return gradient_refusal(params.noise_type, params.noise_fractal_type, params.domain_warp, params.perturb)
 
 
 def _grad_vec2(seed, xp, yp):
@@ -2511,24 +2518,40 @@ def sample_points_float64(params, xs, ys, zs=None) -> NDArray[np.float64]:
     :return: The values, float64.
     :raises NotImplementedError: For a configuration the reference does not yet cover.
     """
-    k = params.kernel_args()
-    noise_type, fractal_type = int(k[2]), int(k[3])
-    _refuse_gradient(noise_type, fractal_type, k[14], k[20])
-    seed = _wrap32_scalar(int(k[0]))
+    reason = gradient_refusal_for(params)
+    if reason is not None:
+        raise NotImplementedError(reason)
+    noise_type, fractal_type = int(params.noise_type), int(params.noise_fractal_type)
     frequency = float(params.frequency)
     coords = [np.asarray(c, dtype=np.float64) * frequency for c in ((xs, ys) if zs is None else (xs, ys, zs))]
     if zs is None:
         coords = _transform2(noise_type, *coords)
         single = _SINGLE2[noise_type]
     else:
-        coords = _transform3(int(k[13]), *coords)
+        coords = _transform3(int(params.transform_3d), *coords)
         single = _SINGLE3[noise_type]
-    return _fractal(single, coords, fractal_type, seed, int(k[4]), k[5], k[6], k[7], k[8], k[9], zs is not None)
+    return _fractal(
+        single,
+        coords,
+        fractal_type,
+        _wrap32_scalar(int(params.seed)),
+        int(params.octaves),
+        float(params.lacunarity),
+        float(params.gain),
+        float(params.weighted_strength),
+        float(params.ping_pong_strength),
+        params.fractal_bounding,
+        zs is not None,
+    )
 
 
 #: The gradient proof's numbers, measured in the stage 1 plan's trial on two independent samples of 64 configurations:
 #: the step in noise units, the kink threshold (two differences that disagree by more are not judged), the bound on a
-#: judged point's relative error, and the most points a case may leave unjudged.
+#: judged point's relative error, and the most points a case may leave unjudged. **Their measured domain** is the
+#: vectors' gradient cases': frequency 0.01, four octaves at lacunarity 2, coordinates within 4,096. The step is in base
+#: noise units, not scaled to the finest octave, so a configuration far outside that (more octaves at a larger
+#: lacunarity, or far coordinates) can fail with a correct gradient: there the instrument is to be measured again first.
+PROOF_DOMAIN = "frequency 0.01, four octaves at lacunarity 2, coordinates within 4,096"
 PROOF_STEP = 1e-6
 PROOF_KINK = 1e-6
 PROOF_BOUND = 2e-6
@@ -2546,12 +2569,16 @@ def prove_gradient(params, axes, gradient) -> tuple[float, int]:
     :param params: The parameter record the gradient was sampled with.
     :param axes: The caller's coordinates, two or three float32 arrays.
     :param gradient: The rung's gradient, (N, dims).
-    :return: The worst relative error over the judged points, and how many points were not judged.
+    :return: The worst relative error over the judged points, and how many points were not judged. A point whose error
+        is not finite (a NaN or infinite gradient) counts as infinitely wrong, never as right.
+    :raises ValueError: When ``gradient`` is not (N, dims) for the axes given.
     """
     f32 = np.float32(params.frequency)
     base = [(np.asarray(a, dtype=np.float32) * f32).astype(np.float64) for a in axes]
     unit = dataclasses.replace(params, frequency=1.0)
     noise_gradient = np.asarray(gradient, dtype=np.float64) / float(f32)
+    if noise_gradient.shape != (base[0].shape[0], len(base)):
+        raise ValueError(f"prove_gradient: gradient {noise_gradient.shape}, expected {(base[0].shape[0], len(base))}")
 
     def central(axis: int, h: float) -> NDArray[np.float64]:
         plus = [b.copy() for b in base]
@@ -2571,7 +2598,9 @@ def prove_gradient(params, axes, gradient) -> tuple[float, int]:
         not_judged |= kink
         judged = ~kink
         if judged.any():
-            worst = max(worst, float((np.abs(noise_gradient[:, axis] - estimate) / scale)[judged].max()))
+            error = np.abs(noise_gradient[:, axis] - estimate) / scale
+            error[~np.isfinite(error)] = np.inf  # Python's max(0.0, nan) is 0.0: a NaN would pass as right
+            worst = max(worst, float(error[judged].max()))
     return worst, int(not_judged.sum())
 
 

@@ -110,14 +110,24 @@ def test_the_numpy_gradient_matches_the_float64_reference_s_difference(dims, par
         pytest.param(lambda g: g * 1.001, id="a gradient 0.1 percent long"),
         pytest.param(lambda g: g[:, ::-1].copy(), id="two axes swapped"),
         pytest.param(lambda g: g * np.array([1.0, 0.0, 1.0])[: g.shape[1]], id="one axis dropped"),
+        pytest.param(lambda g: np.full_like(g, np.nan), id="every point NaN"),
+        pytest.param(lambda g: np.where(np.arange(len(g))[:, None] % 2 == 0, np.nan, g), id="every other point NaN"),
+        pytest.param(lambda g: np.where(np.arange(len(g))[:, None] == 7, np.inf, g), id="one point infinite"),
     ],
 )
 def test_the_proof_fails_a_gradient_that_is_slightly_wrong(broken):
-    """The instrument, proven: the proof gives the other answer for a gradient that is not the value's."""
+    """The instrument, proven: the proof gives the other answer for a gradient that is not the value's, NaN included."""
     params = NoiseParams(noise_type=NoiseType.PERLIN, fractal_type=FractalType.FBM, octaves=4)
     _values, gradient = numpy_with_gradient(params, 3)
     worst, _not_judged = vectorized.prove_gradient(params, AXES, broken(gradient))
     assert worst > vectorized.PROOF_BOUND
+
+
+@pytest.mark.parametrize("shape", [(N - 1, 3), (N, 2), (N,)], ids=str)
+def test_the_proof_refuses_a_gradient_of_the_wrong_shape(shape):
+    params = NoiseParams(noise_type=NoiseType.PERLIN, fractal_type=FractalType.FBM, octaves=4)
+    with pytest.raises(ValueError, match=r"prove_gradient: gradient .* expected \(512, 3\)"):
+        vectorized.prove_gradient(params, AXES, np.zeros(shape, np.float32))
 
 
 def test_the_float64_reference_computes_the_same_noise_as_the_float32_rung():
@@ -143,8 +153,7 @@ def test_the_float64_reference_computes_the_same_noise_as_the_float32_rung():
     ],
 )
 def test_a_configuration_without_a_gradient_is_refused_naming_why(params, says):
-    k = params.kernel_args()
-    reason = vectorized.gradient_refusal(k[2], k[3], k[14], k[20])
+    reason = vectorized.gradient_refusal_for(params)
     assert reason is not None and says in reason
     with pytest.raises(NotImplementedError, match=says):
         numpy_with_gradient(params, 3)
@@ -273,6 +282,48 @@ def test_a_gradient_call_with_mismatched_arrays_is_refused_naming_the_shapes(cal
     values = np.empty(N, np.float32)
     with pytest.raises(ValueError, match=says):
         call(sampler, values, np.empty((N, 3), np.float32), np.empty((N, 2), np.float32))
+
+
+@pytest.mark.parametrize("which", ["out", "out_gradient"])
+def test_a_read_only_array_is_refused_the_same_on_every_rung(which):
+    """numba raised a TypingError for a read-only out_gradient where numpy said what was wrong (the build's review)."""
+    for rung in _RUNGS:
+        sampler = make_sampler(NoiseParams(fractal_type=FractalType.FBM), backend=rung)[0]
+        values = np.empty(N, np.float32)
+        gradient = np.empty((N, 3), np.float32)
+        (values if which == "out" else gradient).flags.writeable = False
+        with pytest.raises(ValueError, match=f"{which} is read-only"):
+            sampler.sample_points_with_gradient(*AXES, values, gradient)
+
+
+@pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed; the tight test needs both rungs")
+@pytest.mark.parametrize("rotation", [Rotation3D.IMPROVE_XY_PLANES, Rotation3D.IMPROVE_XZ_PLANES], ids=str)
+def test_the_rungs_agree_bit_for_bit_under_the_rotations_off_the_vectors_points(rotation):
+    """
+    The build's review found numpy's rotation adding (x + s2) - z where FastNoiseLite, numba and the WGSL add
+    x + (s2 - z): 17 and 27 values in 400,000 differed here, and none on the vectors' own points.
+    """
+    rng = np.random.RandomState(31)
+    axes = tuple(rng.uniform(-60000, 60000, 20000).astype(np.float32) for _ in range(3))
+    params = NoiseParams(
+        seed=99,
+        frequency=0.0031,
+        noise_type=NoiseType.PERLIN,
+        fractal_type=FractalType.FBM,
+        octaves=6,
+        lacunarity=3.1,
+        rotation_3d=rotation,
+    )
+    results = []
+    for rung in ("numpy", "numba"):
+        sampler = make_sampler(params, backend=rung)[0]
+        values = np.empty(len(axes[0]), np.float32)
+        gradient = np.empty((len(axes[0]), 3), np.float32)
+        sampler.sample_points_with_gradient(*axes, values, gradient)
+        plain = sampler.sample_points(*axes, np.empty(len(axes[0]), np.float32))
+        results.append((values, gradient, plain))
+    (v0, g0, p0), (v1, g1, p1) = results
+    assert np.array_equal(p0, p1) and np.array_equal(v0, v1) and np.array_equal(g0, g1)
 
 
 @pytest.mark.parametrize("method", ["sample_points_with_gradient", "sample_points_with_gradient_2d"])

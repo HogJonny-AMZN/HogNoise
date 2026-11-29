@@ -27,7 +27,7 @@ from hog_noise.params import NoiseParams
 
 _MODULE_NAME = "hog_noise.conformance"
 __version__ = "0.1.0"
-__updated__ = "2026-11-14"
+__updated__ = "2026-11-29"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The manifest format this module reads. Format 2 (2026-11-28, the derivatives' stage 1) added the ``gradient`` output;
@@ -247,9 +247,17 @@ def load(
     cases: list[Case] = []
     for c in manifest["cases"]:
         case_id = c.get("id", "<no id>") if isinstance(c, dict) else "<not an object>"
-        if sets is not None and isinstance(c, dict) and c.get("set") not in sets:
+        if not isinstance(c, dict):
+            raise ConformanceError(f"{case_id}: a case is a JSON object")
+        # What the filters below read is checked first, so a filtered load refuses a malformed case as a full one does
+        # rather than skipping it (the derivatives' build review)
+        if not isinstance(c.get("set"), str):
+            raise ConformanceError(f"{case_id}: its 'set' is {c.get('set')!r}, not a string")
+        if c.get("output") not in OUTPUTS:
+            raise ConformanceError(f"{case_id}: unknown output {c.get('output')!r}")
+        if sets is not None and c["set"] not in sets:
             continue
-        if outputs is not None and isinstance(c, dict) and c.get("output") not in outputs:
+        if outputs is not None and c["output"] not in outputs:
             continue
         try:
             cases.append(_case(c, point_sets, read))

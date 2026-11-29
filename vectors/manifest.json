@@ -22872,7 +22872,7 @@
         "array": "scatter_3d",
         "hog_only": true,
         "proof": {
-          "worst": 5.98e-08,
+          "worst": 5.97e-08,
           "not_judged": 0
         }
       },

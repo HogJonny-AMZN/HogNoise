@@ -42,7 +42,7 @@ from hog_noise.params import (
 
 _MODULE_NAME = "hog_noise.samplers"
 __version__ = "0.1.0"
-__updated__ = "2026-09-13"
+__updated__ = "2026-11-29"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 CAPABILITY = "noise"
@@ -57,8 +57,7 @@ def refuse_gradient(params: NoiseParams, rung: str) -> None:
     :param rung: The rung's name, for the message.
     :raises NotImplementedError: Naming the feature and the stage of the derivatives design that adds it.
     """
-    k = params.kernel_args()
-    reason = vectorized.gradient_refusal(k[2], k[3], k[14], k[20])
+    reason = vectorized.gradient_refusal_for(params)
     if reason is not None:
         raise NotImplementedError(f"{rung}: no gradient for this configuration: {reason}")
 
@@ -82,6 +81,9 @@ def _gradient_axes(method: str, axes: tuple, out: NDArray, out_gradient: NDArray
             f"{np.shape(out_gradient)} {getattr(out_gradient, 'dtype', None)}; it takes N coordinates each, out "
             f"float32 ({n},) and out_gradient float32 {want}"
         )
+    for name, array in (("out", out), ("out_gradient", out_gradient)):
+        if not array.flags.writeable:  # numba would raise a TypingError where numpy says this
+            raise ValueError(f"{method}: {name} is read-only")
     return arrays
 
 
@@ -546,8 +548,7 @@ def warm_up() -> float:
     for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
         for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
             params = NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2)
-            k = params.kernel_args()
-            if vectorized.gradient_refusal(k[2], k[3], k[14], k[20]) is None:
+            if vectorized.gradient_refusal_for(params) is None:
                 sampler = NumbaSampler(params)
                 sampler.sample_points_with_gradient(xs, xs, xs, out, gradient_3d)
                 sampler.sample_points_with_gradient_2d(xs, xs, out, gradient_2d)
