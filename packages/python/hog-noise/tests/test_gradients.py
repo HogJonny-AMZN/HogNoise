@@ -9,7 +9,17 @@ by its own value: against a Richardson-extrapolated central difference of the fl
 import numpy as np
 import pytest
 
-from hog_noise import DomainWarpType, FractalType, NoiseParams, NoiseType, PerturbType, Rotation3D, vectorized
+from hog_noise import (
+    HAVE_NUMBA,
+    DomainWarpType,
+    FractalType,
+    NoiseParams,
+    NoiseType,
+    PerturbType,
+    Rotation3D,
+    scalar,
+    vectorized,
+)
 
 N = 512
 _RNG = np.random.RandomState(20261128)
@@ -143,3 +153,30 @@ def test_every_smooth_noise_and_stage_1_fractal_has_a_gradient():
     for nt in SMOOTH:
         for ft in FRACTALS:
             assert vectorized.gradient_refusal(int(nt), int(ft), 0, 0) is None
+
+
+def numba_with_gradient(params: NoiseParams, dims: int):
+    values = np.empty(N, np.float32)
+    gradient = np.empty((N, dims), np.float32)
+    driver = scalar.sample_2d_with_gradient if dims == 2 else scalar.sample_3d_with_gradient
+    driver(*AXES[:dims], values, gradient, *driver_args(params, dims))
+    return values, gradient
+
+
+@pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed; the tight test needs both rungs")
+@pytest.mark.parametrize(("dims", "params"), CONFIGS)
+def test_the_numba_and_numpy_gradients_agree_bit_for_bit(dims, params):
+    numba_values, numba_gradient = numba_with_gradient(params, dims)
+    numpy_values_, numpy_gradient = numpy_with_gradient(params, dims)
+    assert np.array_equal(numba_values, numpy_values_)
+    assert np.array_equal(numba_gradient, numpy_gradient)
+
+
+@pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed")
+@pytest.mark.parametrize(("dims", "params"), CONFIGS)
+def test_the_numba_gradient_call_returns_sample_points_values_bit_for_bit(dims, params):
+    values, _gradient = numba_with_gradient(params, dims)
+    expected = np.empty(N, np.float32)
+    driver = scalar.sample_2d if dims == 2 else scalar.sample_3d
+    driver(*AXES[:dims], expected, *driver_args(params, dims))
+    assert np.array_equal(values, expected)

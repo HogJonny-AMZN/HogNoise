@@ -743,7 +743,15 @@ def test_a_failing_child_shows_its_stderr():
 def test_scalar_and_vectorized_expose_the_same_driver_signatures():
     import inspect
 
-    for name in ("sample_2d", "sample_3d", "warp_2d", "warp_3d", "sample_grid"):
+    for name in (
+        "sample_2d",
+        "sample_3d",
+        "warp_2d",
+        "warp_3d",
+        "sample_grid",
+        "sample_2d_with_gradient",
+        "sample_3d_with_gradient",
+    ):
         s = inspect.signature(getattr(vectorized, name))
         k = getattr(scalar, name)
         k_params = (
