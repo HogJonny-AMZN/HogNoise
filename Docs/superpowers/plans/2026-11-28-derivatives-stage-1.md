@@ -1,6 +1,6 @@
 # Derivatives, stage 1: the gradient call on the CPU
 
-**Status:** Proposed 2026-11-29. Written from [the spec](../specs/2026-11-28-derivatives-stage-1.md), Accepted
+**Status:** Accepted 2026-11-29 by the owner's merge of [PR #70](https://github.com/HogJonny-AMZN/HogNoise/pull/70) (`3bdb19a`, 00:51 UTC), with G1 to G7 as recommended; built in [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71). Proposed 2026-11-29. Written from [the spec](../specs/2026-11-28-derivatives-stage-1.md), Accepted
 2026-11-28 by the owner's merge of [PR #69](https://github.com/HogJonny-AMZN/HogNoise/pull/69), with S1 to S4 as
 recommended. Trial-run before it was proposed: its code is the branch
 [`trial/derivatives-stage-1`](https://github.com/HogJonny-AMZN/HogNoise/tree/trial/derivatives-stage-1), one commit
@@ -90,38 +90,38 @@ command, then a commit. The code is read and reviewed there, where it ran (decis
 
 **Files:** `vectorized.py`; create `tests/test_gradients.py`.
 
-- [ ] **Step 1:** take the two files from `dbac88c`. `gradient_refusal` names the feature and the stage of the design
+- [x] **Step 1:** take the two files from `dbac88c`. `gradient_refusal` names the feature and the stage of the design
   that adds it, in the order white noise, warp, perturb, cellular, the fractal; the twins follow their value kernels'
   vertices and masks line for line (*Facts*); `prove_gradient` differences `sample_points_float64` at `h` and `h / 2`
   at the rendering's own noise coordinate and extrapolates.
-- [ ] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_gradients.py -q -n 0`, with `scalar.py` at
+- [x] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_gradients.py -q -n 0`, with `scalar.py` at
   `main`'s. Expected: 141 passed.
-- [ ] **Step 3: the mutant.** In `perlin2_gradient`, drop `+ (gb - ga) * dxs` from `dx0`; Step 2's command. Expected:
+- [x] **Step 3: the mutant.** In `perlin2_gradient`, drop `+ (gb - ga) * dxs` from `dx0`; Step 2's command. Expected:
   the seven 2D Perlin configurations fail the proof. Restore from a copy and compare byte for byte.
 
 ### Task 2: the numba rung's gradients, bit for bit with numpy
 
 **Files:** `scalar.py`; `tests/test_gradients.py`, `tests/test_kernels.py`.
 
-- [ ] **Step 1:** take the three files from `6102ae7`: the twins, `noise_gradient2/3`, the transposes,
+- [x] **Step 1:** take the three files from `6102ae7`: the twins, `noise_gradient2/3`, the transposes,
   `fractal2/3_with_gradient`, the parallel drivers; the driver-signature test names the two new drivers.
-- [ ] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_gradients.py
+- [x] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_gradients.py
   "packages/python/hog-noise/tests/test_kernels.py::test_scalar_and_vectorized_expose_the_same_driver_signatures" -q
   -n 0`. Expected: 270 passed.
-- [ ] **Step 3: the mutant.** In `scalar._kernel_term3`, make the z component's `8.0` `8.000001`; Step 2's command with
+- [x] **Step 3: the mutant.** In `scalar._kernel_term3`, make the z component's `8.0` `8.000001`; Step 2's command with
   `-k numba`. Expected: 17 failed, the 3D configurations of the three noises that use the term. Restore from a copy.
 
 ### Task 3: the call on every sampler
 
 **Files:** `samplers.py`, `gpu.py`; `tests/test_gradients.py`.
 
-- [ ] **Step 1:** take the three files from `2b1c5d2`. The calls refuse before any work, then check the arrays' shapes
+- [x] **Step 1:** take the three files from `2b1c5d2`. The calls refuse before any work, then check the arrays' shapes
   and dtypes, naming them in a `ValueError`. The binding's call fills the numpy rung's gradient and then its own values,
   so its values are its `sample_points`' (decision G3). `warm_up` runs the gradient drivers over every configuration
   that has a gradient.
-- [ ] **Step 2:** `uv run pytest packages/python/hog-noise/tests -q`. Expected: 686 passed, 30 skipped (the trial had
+- [x] **Step 2:** `uv run pytest packages/python/hog-noise/tests -q`. Expected: 686 passed, 30 skipped (the trial had
   no `[gpu]` extra; the wgpu refusal is tested without a device).
-- [ ] **Step 3: the mutant.** In `FastNoiseLiteSampler.sample_points_with_gradient`, drop the line that writes the
+- [x] **Step 3: the mutant.** In `FastNoiseLiteSampler.sample_points_with_gradient`, drop the line that writes the
   binding's own values; `-k own_values`. Expected: the binding's FBm 3D test fails (its Billow is the numpy rung's
   either way, so it cannot). Restore from a copy.
 
@@ -130,14 +130,14 @@ command, then a commit. The code is read and reviewed there, where it ran (decis
 **Files:** `conformance.py`, `measure_gpu.py`, `vectors/manifest.json`; `test_conformance.py`, `test_gpu.py`,
 `test_measure_gpu.py`, `hosts/test_hosts.py`.
 
-- [ ] **Step 1:** take the eight files from `8f3af61`. The manifest's change is its `format` line alone: the generator
+- [x] **Step 1:** take the eight files from `8f3af61`. The manifest's change is its `format` line alone: the generator
   reads the manifest before it writes one, so it cannot make the step itself. A run judged by a tolerance loads
   `outputs=TOLERANCE_OUTPUTS`, and one that does not, meeting a gradient case, is a `ValueError` saying so (decision
   G5).
-- [ ] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 368 hog cases, and the manifest byte for byte what
+- [x] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 368 hog cases, and the manifest byte for byte what
   Step 1 wrote.
-- [ ] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,651 passed, 177 skipped.
-- [ ] **Step 4: the mutant.** In `_case`, make a gradient's width 1 again; `test_conformance.py -k gradient`. Expected:
+- [x] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,651 passed, 177 skipped.
+- [x] **Step 4: the mutant.** In `_case`, make a gradient's width 1 again; `test_conformance.py -k gradient`. Expected:
   4 failed. Restore from a copy.
 
 ### Task 5: the 64 gradient cases, proven when generated
@@ -145,48 +145,56 @@ command, then a commit. The code is read and reviewed there, where it ran (decis
 **Files:** `gen_noise_vectors.py`; `vectors/manifest.json`, `vectors/hog/hog/`; `test_gen_noise_vectors.py`,
 `test_measure_gpu.py`, `test_conformance.py`, `test_kernels.py`.
 
-- [ ] **Step 1:** take the generator and the four test files from `a072529`. The cases are library `hog` (decision
+- [x] **Step 1:** take the generator and the four test files from `a072529`. The cases are library `hog` (decision
   G4); each records its proof in its `source` (decision G6); the generator's tests turn the cases off in an autouse
   fixture and test two of them, and a failed proof, apart (decision G7).
-- [ ] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 432 hog cases, in about 7 s; the manifest and the 64
+- [x] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 432 hog cases, in about 7 s; the manifest and the 64
   files equal `a072529`'s byte for byte.
-- [ ] **Step 3:** count by command: the manifest's cases by set and output, and the recorded proofs' worst error and
+- [x] **Step 3:** count by command: the manifest's cases by set and output, and the recorded proofs' worst error and
   most points not judged. Expected: hog gradient 64, hog noise 341, hog warp 27, original noise 299, original warp 27;
   worst 4.56e-7; at most 1 point not judged.
-- [ ] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,654 passed, 177 skipped.
+- [x] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,654 passed, 177 skipped.
 
 ### Task 6: the documents
 
 **Files:** `README.md`, `vectors/README.md`, `Docs/glossary.md`, `hog_noise/__init__.py`.
 
-- [ ] **Step 1:** take them from `f8f69b3`: the README's *Gradients* section, its features, limits and checks; the
+- [x] **Step 1:** take them from `f8f69b3`: the README's *Gradients* section, its features, limits and checks; the
   vectors' format 2, the gradient output and a *Gradient cases* section with the proof's numbers; the glossary's
   *Case* and *Hog-only case* rows; the ladder sentence (the spec's F2).
-- [ ] **Step 2:** P-27: search `Docs/`, the READMEs and `llms.txt` for the outputs ("noise or warp"), the formats,
+- [x] **Step 2:** P-27: search `Docs/`, the READMEs and `llms.txt` for the outputs ("noise or warp"), the formats,
   "derivatives", the hog-only count and "every hog case", and fix what the build made untrue. The trial's search also
   found the README's limit "the SPIR-V only through naga, not yet a Vulkan driver", untrue since
   [PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65); Step 1's commit fixes it.
-- [ ] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,654 passed, 177 skipped. With
+- [x] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,654 passed, 177 skipped. With
   `uv run --all-extras pytest -q` on a machine with a GPU, 3,686 passed and 145 skipped: the wgpu tests, which load the
   tolerance outputs, run and pass.
 
 ### Task 7: the board, the handoff, the journal
 
-- [ ] **Step 1:** the row: stage 1 built, this pull request, what ran, and that the merge's date is written on `main`
+- [x] **Step 1:** the row: stage 1 built, this pull request, what ran, and that the merge's date is written on `main`
   after it (P-31, P-11).
-- [ ] **Step 2:** the handoff's *Last updated*, and the journal. Tick this plan's steps and fill *Built*.
+- [x] **Step 2:** the handoff's *Last updated*, and the journal. Tick this plan's steps and fill *Built*.
 
 ### Task 8: review, then out of draft
 
-- [ ] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
-- [ ] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
-- [ ] **Step 3:** `gh pr ready`, read CI on every leg: `hosts.yml`'s jobs are the first run of the host tests with the
+- [x] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
+- [x] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
+- [x] **Step 3:** `gh pr ready`, read CI on every leg: `hosts.yml`'s jobs are the first run of the host tests with the
   tolerance outputs (they skip on a machine without the built harnesses). Assess the automated review. The owner
   merges.
 
 ## Built
 
-Filled by the build.
+In [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71), on a branch from `3bdb19a` (the plan's merge).
+
+| Task | Commit | What ran |
+| --- | --- | --- |
+| 1 to 6 | `502bf4f`, `1c4d628`, `e9936fe`, `f20edb7`, `79fef47`, `5e3217d` | The trial's six commits, cherry-picked in order; the tree under `packages/`, `apps/`, `vectors/` and `README.md` byte for byte the trial's head, `f8f69b3` |
+| 5 | the branch | `hog-noise-vectors --set hog`: 432 hog cases, and `git diff` empty |
+| 6 | the branch | `make check` 9 of 9, 3,654 passed, 177 skipped; with every extra and the RTX 5090, 3,686 passed, 145 skipped |
+| 7 | this commit | the row, the handoff, the journal; this plan's ticks |
+| 8 | `950a13c` | the deliberate review: two hard findings (a NaN gradient passed the proof; `load`'s filters skipped malformed cases) and, beside them, numpy's rotations disagreeing with numba in the last bit off the vectors' points (ledger P-32); each fixed with a test that failed against the code before it. `make check` 9 of 9, 3,721 passed, 145 skipped (every extra installed); CI 18 of 18 at `33e164b`, the host jobs (HLSL on WARP, SPIR-V on lavapipe, GLSL on llvmpipe) among them, the first run of the host tests with the tolerance outputs |
 
 ## The trial
 

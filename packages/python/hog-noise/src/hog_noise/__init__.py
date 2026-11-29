@@ -7,8 +7,8 @@ feature, rendered three ways and compared with the same tooling:
 
 - `vectorized.py`: the numpy base. Always present, exact, allocates.
 - `scalar.py`: the same algorithms compiled by numba when it is installed; the fast rung.
-- the `pyfastnoiselite` binding: the reference the port was validated against, and the fallback
-  on a machine without numba.
+- the `pyfastnoiselite` binding: the reference the port was validated against; override only, chosen
+  by name and never by the ladder.
 - `gpu.py` and `wgsl/noise.wgsl`: the same algorithms in WGSL on wgpu, override only, chosen by name.
 
 `samplers.py` registers those as the ``"noise"`` capability with `hog_noise.backends`, and
@@ -17,7 +17,7 @@ the phase plan: Docs/PYTHON_UPGRADE_AND_FASTNOISE.md, section 4.
 
 Importing this package imports numba when it is installed (about 0.3 s, once per process) and
 registers the ladder. Compilation is deferred to first use or to `warm_up`; without numba the
-package imports with no extra cost and the ladder resolves to `pyfastnoiselite` or numpy.
+package imports with no extra cost and the ladder resolves to numpy.
 """
 
 import logging as _logging

@@ -21,6 +21,48 @@ def coords():
     return {"xs": xs, "ys": ys, "zs": zs, "grid_x": gx.ravel(), "grid_z": gz.ravel()}
 
 
+@pytest.fixture(autouse=True)
+def no_gradient_cases(monkeypatch):
+    """The value cases' tests count and name every hog case; the gradient cases have tests of their own, below."""
+    monkeypatch.setattr(gen, "GRADIENT_CASES", ())
+
+
+def _two_gradient_cases(monkeypatch):
+    two = tuple(c for c in gen._gradient_cases() if c[0] in ("perlin_fbm", "open_simplex2_ridged_weighted"))[:2]
+    monkeypatch.setattr(gen, "GRADIENT_CASES", two)
+    return two
+
+
+def test_the_gradient_cases_are_the_spec_s_64():
+    cases = gen._gradient_cases()
+    assert len(cases) == 64 and len({(f, ps) for f, ps, _ in cases}) == 64
+    assert sum(ps == "scatter_3d" for _f, ps, _p in cases) == 34
+
+
+def test_the_gradient_cases_are_proven_written_and_pass_through_the_harness(tmp_path, monkeypatch):
+    _two_features(tmp_path)
+    two = _two_gradient_cases(monkeypatch)
+    gen.generate_hog(tmp_path)
+    v = conformance.load(tmp_path)
+    gradients = [c for c in v.cases if c.output == "gradient"]
+    assert [c.id for c in gradients] == sorted(f"hog/hog/{f}/{ps}/gradient" for f, ps, _ in two)
+    assert all(c.source["hog_only"] and c.source["proof"]["worst"] <= 2e-6 for c in gradients)
+    sample, warp = conformance.renderings("numpy")
+    report = conformance.check(sample, v, warp=warp, gradient=conformance.gradient_rendering("numpy"))
+    assert report.ok and report.complete, report.table()
+
+
+def test_a_gradient_that_fails_its_proof_is_not_written_and_the_folder_is_as_it_was(tmp_path, monkeypatch):
+    _two_features(tmp_path)
+    before = (tmp_path / "manifest.json").read_bytes()
+    _two_gradient_cases(monkeypatch)
+    monkeypatch.setattr(gen.vectorized, "prove_gradient", lambda params, axes, gradient: (1e-3, 0))
+    with pytest.raises(gen.GradientProofError, match="worst relative error 1.00e-03 against a bound of 2e-06"):
+        gen.generate_hog(tmp_path)
+    assert (tmp_path / "manifest.json").read_bytes() == before
+    assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "no staging folder left behind"
+
+
 def test_fns_simplex_is_classic_except_in_the_billow_shape_variant():
     record = {"noise_type": "simplex", "fractal_type": "billow", "seed": 12345, "frequency": 0.01, "octaves": 4}
     assert gen.params_for("fns", "simplex_billow", record).noise_type is NoiseType.SIMPLEX_CLASSIC
@@ -206,6 +248,7 @@ def test_a_regeneration_that_fails_part_way_leaves_the_folder_as_it_was(tmp_path
     assert len(conformance.load(tmp_path).cases) == 8, "the folder still loads, hog set and all"
     assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "no staging folder left behind"
     monkeypatch.undo()
+    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
     assert len(gen.generate_hog(tmp_path)) == 6
 
 
@@ -259,6 +302,7 @@ def test_a_swap_that_fails_raises_and_leaves_the_folder_loadable(tmp_path, monke
     with pytest.raises(OSError):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
+    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
     assert (tmp_path / "manifest.json").read_bytes() == before
     assert len(conformance.load(tmp_path).cases) == 8, "the old hog set is back and the folder loads"
     assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "nothing left beside the folder"
@@ -283,6 +327,7 @@ def test_once_the_manifest_is_published_a_later_error_does_not_roll_back(tmp_pat
     with pytest.raises(RuntimeError):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
+    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
     conformance.load(tmp_path)  # the new manifest and the new files agree
 
 
@@ -306,6 +351,7 @@ def test_a_failed_rollback_keeps_the_backup_and_says_where(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="previous hog set is in"):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
+    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
     kept = list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*"))
     assert len(kept) == 1 and (kept[0] / "old-hog").is_dir(), "the backup survives"
     assert str(kept[0]) in caplog.text

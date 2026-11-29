@@ -471,7 +471,14 @@ def test_the_renderings_pass_every_gating_case_and_the_hog_set(rendering, vector
     """Every hog case at Bound(0) and every gating original, through the harness. Passing hog on numpy is also the
     staleness check: a kernel change that moves a value fails here until `gen_noise_vectors.py --set hog` is rerun."""
     sample, warp = conformance.renderings(rendering)
-    report = conformance.check(sample, vectors, reference="both", warp=warp, grid=conformance.grid_rendering(rendering))
+    report = conformance.check(
+        sample,
+        vectors,
+        reference="both",
+        warp=warp,
+        grid=conformance.grid_rendering(rendering),
+        gradient=conformance.gradient_rendering(rendering),
+    )
     assert report.ok and report.complete, report.table()
 
 
@@ -743,7 +750,15 @@ def test_a_failing_child_shows_its_stderr():
 def test_scalar_and_vectorized_expose_the_same_driver_signatures():
     import inspect
 
-    for name in ("sample_2d", "sample_3d", "warp_2d", "warp_3d", "sample_grid"):
+    for name in (
+        "sample_2d",
+        "sample_3d",
+        "warp_2d",
+        "warp_3d",
+        "sample_grid",
+        "sample_2d_with_gradient",
+        "sample_3d_with_gradient",
+    ):
         s = inspect.signature(getattr(vectorized, name))
         k = getattr(scalar, name)
         k_params = (

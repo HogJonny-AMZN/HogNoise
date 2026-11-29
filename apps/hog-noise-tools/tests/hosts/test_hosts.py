@@ -37,7 +37,7 @@ def host(request):
 
 @pytest.fixture(scope="module")
 def judged():
-    vectors = conformance.load(VECTORS)
+    vectors = conformance.load(VECTORS, outputs=conformance.TOLERANCE_OUTPUTS)
     return vectors, conformance.Tolerance.load(TOLERANCE, vectors)
 
 

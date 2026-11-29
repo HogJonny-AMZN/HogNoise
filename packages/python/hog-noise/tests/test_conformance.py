@@ -32,7 +32,7 @@ def make_vectors(root: Path, cases: list[dict], values: dict[str, np.ndarray], *
         (root / rel).write_bytes(data)
         digests[rel] = hashlib.sha256(data).hexdigest()
     manifest = {
-        "format": 1,
+        "format": conformance.FORMAT,
         "point_sets": {
             "p3": {"dims": 3, "count": len(xs), "axes": ["points/x.f32", "points/y.f32", "points/z.f32"]},
             "p2": {"dims": 2, "count": len(xs), "axes": ["points/x.f32", "points/z.f32"]},
@@ -112,6 +112,115 @@ def test_a_warp_file_holds_count_times_dims_values(tmp_path):
     case = a_case("hog/t/w/p2/warp", "hog/w.f32", point_set="p2", output="warp")
     root = make_vectors(tmp_path, [case], {"hog/w.f32": np.arange(8, dtype=np.float32)})
     assert conformance.load(root).case("hog/t/w/p2/warp").values.shape == (4, 2)
+
+
+# -------------------------------------------------------------------------
+# format 2: the gradient output (Docs/superpowers/specs/2026-11-28-derivatives-stage-1.md)
+_SMOOTH = {"seed": 1, "frequency": 0.01, "noise_type": "PERLIN", "fractal_type": "FBM", "octaves": 3}
+
+
+def _gradient_folder(root: Path) -> Path:
+    """A noise case and a gradient case on ``p3``, the gradient the numpy rung's own."""
+    from hog_noise import NoiseParams, make_sampler
+
+    xs, ys, zs = (
+        np.array([10.0, -1000.0, 0.0, 5.0], np.float32),
+        np.array([0.0, 2.0, 300.0, -1.0], np.float32),
+        np.array([-3.0, 4.0, 0.5, 2000.0], np.float32),
+    )
+    sampler = make_sampler(NoiseParams.from_dict(_SMOOTH), backend="numpy")[0]
+    values, gradient = sampler.sample_points_with_gradient(
+        xs, ys, zs, np.empty(4, np.float32), np.empty((4, 3), np.float32)
+    )
+    cases = [
+        a_case("hog/t/f/p3", "hog/f.f32", params=_SMOOTH),
+        a_case("hog/t/f/p3/gradient", "hog/f.gradient.f32", output="gradient", params=_SMOOTH),
+    ]
+    return make_vectors(root, cases, {"hog/f.f32": values, "hog/f.gradient.f32": gradient.ravel()})
+
+
+def test_a_gradient_file_holds_count_times_dims_values(tmp_path):
+    case = conformance.load(_gradient_folder(tmp_path)).case("hog/t/f/p3/gradient")
+    assert case.output == "gradient" and case.values.shape == (4, 3)
+
+
+def test_a_format_1_manifest_is_refused_at_once_naming_both_formats(tmp_path):
+    root = _gradient_folder(tmp_path)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    manifest["format"] = 1
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(conformance.ConformanceError, match="manifest format 1, this reads 2"):
+        conformance.load(root)
+
+
+def test_an_output_of_no_known_kind_is_still_refused(tmp_path):
+    case = a_case("hog/t/f/p3/curl", "hog/f.f32", output="curl")
+    root = make_vectors(tmp_path, [case], {"hog/f.f32": np.zeros(4, np.float32)})
+    with pytest.raises(conformance.ConformanceError, match="unknown output 'curl'"):
+        conformance.load(root)
+
+
+def test_outputs_loads_only_those_cases(tmp_path):
+    root = _gradient_folder(tmp_path)
+    assert [c.id for c in conformance.load(root, outputs=conformance.TOLERANCE_OUTPUTS).cases] == ["hog/t/f/p3"]
+    assert [c.id for c in conformance.load(root, outputs=("gradient",)).cases] == ["hog/t/f/p3/gradient"]
+    with pytest.raises(ValueError, match="outputs="):
+        conformance.load(root, outputs="noise")
+    with pytest.raises(ValueError, match="outputs="):
+        conformance.load(root, outputs=("noise", "curl"))
+
+
+def test_a_gradient_case_passes_through_the_gradient_rendering_and_is_skipped_without_one(tmp_path):
+    vectors = conformance.load(_gradient_folder(tmp_path))
+    sample, warp = conformance.renderings("numpy")
+    judged = conformance.check(sample, vectors, warp=warp, gradient=conformance.gradient_rendering("numpy"))
+    assert judged.ok and judged.complete, judged.table()
+    unjudged = conformance.check(sample, vectors, warp=warp)
+    result = next(r for r in unjudged.results if r.id == "hog/t/f/p3/gradient")
+    assert result.status == "skipped" and result.detail == "no gradient entry point"
+
+
+def test_a_gradient_case_that_differs_fails(tmp_path):
+    root = _gradient_folder(tmp_path)
+    vectors = conformance.load(root)
+    off = lambda params, xs, ys, zs: conformance.gradient_rendering("numpy")(params, xs, ys, zs) * 1.0001  # noqa: E731
+    report = conformance.check(conformance.renderings("numpy")[0], vectors, gradient=off)
+    assert not report.ok
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "says"),
+    [
+        ("output", "gradiant", "unknown output 'gradiant'"),
+        ("output", None, "unknown output None"),
+        ("output", ["noise"], r"unknown output \['noise'\]"),
+        ("set", 7, "its 'set' is 7, not a string"),
+        ("set", None, "its 'set' is None, not a string"),
+    ],
+)
+@pytest.mark.parametrize(
+    "filters",
+    [{}, {"sets": "hog"}, {"sets": "original"}, {"outputs": conformance.TOLERANCE_OUTPUTS}, {"outputs": ("gradient",)}],
+    ids=["no filter", "sets=hog", "sets=original", "outputs=tolerance", "outputs=gradient"],
+)
+def test_a_malformed_case_is_refused_by_a_filtered_load_as_by_a_full_one(tmp_path, field, value, says, filters):
+    """The build's review: a filter read a case's set or output before anything checked it, and skipped what it was."""
+    root = _gradient_folder(tmp_path)
+    manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+    if value is None:
+        del manifest["cases"][1][field]
+    else:
+        manifest["cases"][1][field] = value
+    (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(conformance.ConformanceError, match=f"hog/t/f/p3/gradient: {says}"):
+        conformance.load(root, **filters)
+
+
+def test_a_tolerance_meeting_a_gradient_case_says_to_load_the_tolerance_outputs(tmp_path):
+    vectors = conformance.load(_gradient_folder(tmp_path))
+    tolerance = conformance.Tolerance("numpy", {}, {})
+    with pytest.raises(ValueError, match="outputs=TOLERANCE_OUTPUTS"):
+        conformance.check(conformance.renderings("numpy")[0], vectors, tolerance=tolerance)
 
 
 def _name_outside(root: Path, rel: str, outside: Path) -> None:
@@ -421,15 +530,18 @@ def real():
     return conformance.load(REAL)
 
 
-def test_the_hog_set_has_the_48_hog_only_cases(real):
-    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice."""
-    hog_only = [c for c in real.cases if c.source.get("hog_only")]
+def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(real):
+    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; and the
+    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives)."""
+    hog_only = [c for c in real.cases if c.source.get("hog_only") and c.output != "gradient"]
     assert sum(c.point_set == "scatter_2d" and c.id.startswith("hog/fns/") for c in hog_only) == 46
     assert sorted(c.id for c in hog_only if c.point_set == "genasgrid_0.7_1.0_1.3") == [
         "hog/fnl/genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",
         "hog/fns/genasgrid_simplex_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",
     ]
     assert len(hog_only) == 48
+    gradients = [c for c in real.cases if c.output == "gradient"]
+    assert len(gradients) == 64 and all(c.source.get("hog_only") and c.set == "hog" for c in gradients)
 
 
 def test_a_seed_off_by_one_fails_hog(real):
