@@ -178,8 +178,8 @@ command, then a commit. The code is read and reviewed there, where it ran (decis
 
 ### Task 8: review, then out of draft
 
-- [ ] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
-- [ ] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
+- [x] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
+- [x] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
 - [ ] **Step 3:** `gh pr ready`, read CI on every leg: `hosts.yml`'s jobs are the first run of the host tests with the
   tolerance outputs (they skip on a machine without the built harnesses). Assess the automated review. The owner
   merges.
@@ -194,7 +194,7 @@ In [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71), on a branch from
 | 5 | the branch | `hog-noise-vectors --set hog`: 432 hog cases, and `git diff` empty |
 | 6 | the branch | `make check` 9 of 9, 3,654 passed, 177 skipped; with every extra and the RTX 5090, 3,686 passed, 145 skipped |
 | 7 | this commit | the row, the handoff, the journal; this plan's ticks |
-| 8 | | the review and CI, below |
+| 8 | `950a13c` | the deliberate review: two hard findings (a NaN gradient passed the proof; `load`'s filters skipped malformed cases) and, beside them, numpy's rotations disagreeing with numba in the last bit off the vectors' points (ledger P-32); each fixed with a test that failed against the code before it. `make check` 9 of 9, 3,721 passed, 145 skipped (every extra installed) |
 
 ## The trial
 
