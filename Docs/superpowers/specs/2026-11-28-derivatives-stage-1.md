@@ -1,7 +1,8 @@
 # Spec: derivatives, stage 1: the gradient call on the CPU
 
-**Status:** Proposed 2026-11-28. Accepted when the owner accepts its decisions (*Decisions*, below) and merges it.
-Written from [the derivatives design](../../design/2026-11-28-analytic-derivatives.md), Accepted 2026-11-28, its stage 1.
+**Status:** Accepted 2026-11-28 by the owner's merge of [PR #69](https://github.com/HogJonny-AMZN/HogNoise/pull/69)
+(`bbd06e9`, 23:46 UTC) and their "Looks good", with S1 to S4 as recommended. The proof's numbers below are the
+plan's trial's, as this page said they would be ([the plan](../plans/2026-11-28-derivatives-stage-1.md)). Written from [the derivatives design](../../design/2026-11-28-analytic-derivatives.md), Accepted 2026-11-28, its stage 1.
 **Board:** [`2026-11-01-derivatives-4d-tileable`](../../plan/board/2026-11-01-derivatives-4d-tileable.md)
 
 What gets built, exactly enough that a plan is a list of tasks and a reviewer can check the result against this page.
@@ -116,12 +117,15 @@ S3 is where it lives.
   - the 3D rotations IMPROVE_XY and IMPROVE_XZ, with FBm, on Perlin and OpenSimplex2S.
 
   The count is the generator's, read from the manifest by a command after generation, not this page's arithmetic.
-- **Proven when generated (decision S2).** Each gradient case's every point is compared with a central difference of
-  the float64 reference, step `h = 1e-4` in the caller's coordinates. A point passes if each component is within
-  `1e-4 * max(1, |difference|)`. A point within a kink's reach (its two one-sided differences disagree by more than the
-  bound) is not judged and is counted; a case fails if more than 0.1% of its points are not judged. The generator
-  refuses to write a case that fails. The bound and the fraction are trial values: the plan's trial measures both on
-  the real cases and the spec's numbers change to what is measured, before the build.
+- **Proven when generated (decision S2).** Each gradient case's every point is compared with a Richardson-extrapolated
+  central difference of the float64 reference, taken at the rendering's own noise coordinate (the float32 product of
+  coordinate and frequency), with step `h = 1e-6` in noise units. A point passes if each component is within
+  `2e-6 * max(1, |difference|)`. A point within a kink's reach (its differences at `h` and `h / 2` disagree by more
+  than `1e-6 * max(1, |difference|)`) is not judged and is counted; a case fails if more than 0.25% of its points are
+  not judged. The generator refuses to write a case that fails. These are the plan's trial's numbers, measured on two
+  independent samples of the 64 configurations; this page's first values (a step of 1e-4 in the caller's coordinates,
+  a bound of 1e-4, 0.1%) were trial values, and the trial found the step truncation-limited and the 0.1% within one
+  point of a measured case (the plan, *The trial*).
 - **The checks that would break** are each changed to name what they mean:
   - the hog-only count counts noise and warp cases (48) and gradient cases separately;
   - `load` gains `outputs=` to read only some output kinds, and the wgpu run, `Tolerance.load` and `measure_gpu` read
