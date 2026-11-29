@@ -21,6 +21,7 @@ manifest.json             every point set, every case, and a sha256 for every .f
 points/                   the coordinates
 original/fnl/  fns/       what FastNoiseLite and FastNoiseSIMD produced (see NOTICE for their sources)
 hog/fnl/  hog/fns/        what HogNoise's numpy rendering produces; every CPU rendering must match it bit for bit
+hog/hog/                  the gradient cases, HogNoise's own: no original library has derivatives
 tolerance/wgpu.json       the GPU rendering's bounds against the hog set (see Tolerance files)
 accepted.json             a person's verdict on an advisory mismatch, by feature name
 portability.md            how closely each pair of renderings agreed, rewritten by a full test run in one process
@@ -30,15 +31,18 @@ reports/gpu/<commit>/     the measurement records the tolerance file was derived
 ```
 
 Every `.f32` file is raw little-endian IEEE 754 float32 with no header. A noise output holds one value per point. A warp
-output holds `dims` values per point, row-major: x, y (and z) for the first point, then the next. Nothing here is edited
+or a gradient output holds `dims` values per point, row-major: x, y (and z) for the first point, then the next; a
+gradient's are d/dx, d/dy (and d/dz) of the noise at that point. Nothing here is edited
 by hand: `hog-noise-vectors` writes the files and the manifest, and `hog-noise-measure-gpu` the tolerance file,
 `portability-gpu.md` and the GPU records.
 
 ## The manifest
 
+Format 2 (2026-11-28) added the `gradient` output; a reader of format 1 refuses it at once, naming both formats.
+
 ```json
 {
-  "format": 1,
+  "format": 2,
   "point_sets": {"scatter_3d": {"dims": 3, "count": 4096, "axes": ["points/scatter_x.f32", "..."]}},
   "cases": [{"id": "...", "set": "original", "params": {"...": "..."}, "point_set": "scatter_3d",
              "output": "noise", "file": "original/fns/simplex_fbm.scatter_3d.f32",
@@ -53,15 +57,16 @@ by hand: `hog-noise-vectors` writes the files and the manifest, and `hog-noise-m
   coordinates are in the files all the same.
 - **`cases`**, sorted by id. `params` is every field of HogNoise's `NoiseParams` by name, enums as member names
   (`"OPEN_SIMPLEX2"`). `source.params` is the original library's own record, kept for the record and never read.
-  `output` is `noise` or `warp`. Two cases may share a `file`.
+  `output` is `noise`, `warp` or `gradient`. Two cases may share a `file`.
 - **`files`** maps every `.f32` file in the folder, and only those a point set or case uses, to its sha256. Check it
   before reading a file: a reader that skips the check cannot tell an edited coordinate from a failing port.
 - **Numbers are read as written.** `dims` and `count` are positive integers; an integer parameter is an integer, never
   `3.9` or `"3"`; a float parameter is a number; `true` and `false` are not numbers.
 - Every path is relative to this folder, uses `/`, and stays inside it. Refuse any other.
 
-**A case id** is `<set>/<library>/<feature>/<point set>`, with `/warp` for a warp output and `#<variant>` when two
-cases would otherwise share an id: `original/fns/simplex_billow/scatter_3d#shape` is FastNoiseSIMD's Billow compared by
+**A case id** is `<set>/<library>/<feature>/<point set>`, with `/warp` for a warp output, `/gradient` for a gradient
+output and `#<variant>` when two cases would otherwise share an id: `original/fns/simplex_billow/scatter_3d#shape` is
+FastNoiseSIMD's Billow compared by
 shape, as OpenSimplex2, beside the same file compared point by point as classic Simplex.
 
 ## How a case is compared
@@ -83,7 +88,7 @@ A port that does not cover a case yet reports it as unsupported, not failed; `re
 
 Most hog cases repeat an original case's parameters, point set and output with HogNoise's own values. A **hog-only
 case** has no original behind it: it is generated to cover what the originals do not, and carries `"hog_only": true`
-in its `source`. There are 48:
+in its `source`. There are 48 value cases, and the 64 [gradient cases](#gradient-cases) besides:
 
 - **46 on `scatter_2d`**, one for every FastNoiseSIMD feature with a `scatter_3d` case. FastNoiseSIMD is 3D only, so its
   originals have no 2D case; these compare HogNoise's 2D path for white noise, classic Simplex, the perturbs, Natural,
@@ -96,11 +101,35 @@ in its `source`. There are 48:
 `hog-noise-vectors --set hog` writes them with the rest of the hog set, and they are compared like every hog
 case.
 
+## Gradient cases
+
+The 64 gradient cases (`hog/hog/<feature>/<point set>/gradient`) are the derivatives' stage 1
+([its spec](../Docs/superpowers/specs/2026-11-28-derivatives-stage-1.md)): each of the six smooth noises with fractal
+none, FBm, Billow and Ridged on `scatter_2d` and `scatter_3d`, weighted strength 0.5 on OpenSimplex2 and Perlin, and the
+two 3D rotations on Perlin and OpenSimplex2S FBm. They are hog-only and HogNoise's own, library `hog`: no original
+library has derivatives. Like every hog case they are compared bit for bit, and the numba rendering matches the numpy
+one exactly.
+
+With no original to capture, **each is proven when it is written**: `hog-noise-vectors` compares its gradient with a
+Richardson-extrapolated central difference of the float64 reference (`vectorized.prove_gradient`), taken at the
+rendering's own noise coordinate, and refuses to write a case past the bound. The numbers, measured on two independent
+samples of the 64 configurations before they were set:
+
+- the step is 1e-6 in noise units; two differences, at the step and half of it, that disagree by more than 1e-6 have a
+  kink or a jump in reach (Ridged's and Billow's `abs`, or classic Simplex's own discontinuities) and are not judged;
+- a judged point's relative error is at most 2e-6;
+- at most 0.25% of a case's points go unjudged.
+
+Each case's `source.proof` records its own: on these vectors the worst relative error is 4.56e-7, and no case left more
+than 1 of its 4,096 points unjudged.
+
 ## Tolerance files
 
 A rendering that cannot match the hog set bit for bit is judged by a tolerance file, `tolerance/<rendering>.json`, and
 not by the manifest's bounds. There is one, `tolerance/wgpu.json`, for the GPU's float32 shader. It applies to the hog
-set only; the original cases keep their own rules for every rendering.
+set's noise and warp cases only; the original cases keep their own rules for every rendering, and the gradient cases
+have no GPU rendering until the derivatives' stage 5, so a run judged by a tolerance loads the vectors with
+`outputs=conformance.TOLERANCE_OUTPUTS`.
 
 ```json
 {
