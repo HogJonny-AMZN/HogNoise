@@ -121,6 +121,11 @@ def is_available() -> bool:
 PRIORITY = -20
 #: The longest octave loop the shader is given; a longer one can stall the device until the driver resets it.
 MAX_OCTAVES = 32
+#: Why the wgpu rung refuses both gradient calls, until the derivatives design's stage 5.
+GRADIENT_REFUSAL = (
+    "wgpu: no gradient on the GPU yet: it comes in stage 5 of Docs/design/2026-11-28-analytic-derivatives.md; "
+    "the numba and numpy rungs have it"
+)
 WORKGROUP = 64
 _MAX_GROUPS = 65535
 #: The shader's ``Params`` struct, field for field in `NoiseParams.kernel_args()` order: ``i`` an i32, ``f`` an f32.
@@ -361,6 +366,14 @@ class GpuSampler:
         """
         n = _point_count((xs, ys))
         return self._gpu.run("warp_points_2d", self._params, (xs, ys), n, 2).reshape(n, 2)
+
+    def sample_points_with_gradient(self, xs, ys, zs, out, out_gradient):
+        """Refused: the GPU's gradients are stage 5 of the derivatives design."""
+        raise NotImplementedError(GRADIENT_REFUSAL)
+
+    def sample_points_with_gradient_2d(self, xs, ys, out, out_gradient):
+        """Refused, as `sample_points_with_gradient`."""
+        raise NotImplementedError(GRADIENT_REFUSAL)
 
     def sample(self, x: float, y: float, z: float = 0.0) -> float:
         """`sample_points` on one point: correct, and slow on purpose (a dispatch per value)."""
