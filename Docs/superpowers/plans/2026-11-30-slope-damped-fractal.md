@@ -1,6 +1,6 @@
 # Derivatives, stage 2: the slope-damped fractal
 
-**Status:** Proposed 2026-11-30, with H1 to H7 for the owner. Written from [the spec](../specs/2026-11-30-slope-damped-fractal.md),
+**Status:** Accepted 2026-11-30 by the owner's merge of [PR #77](https://github.com/HogJonny-AMZN/HogNoise/pull/77) (`7256c9e`, 19:58 UTC), with H1 to H7 as recommended; built in [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78). Proposed 2026-11-30. Written from [the spec](../specs/2026-11-30-slope-damped-fractal.md),
 Accepted 2026-11-30 by the owner's merge of [PR #75](https://github.com/HogJonny-AMZN/HogNoise/pull/75), with T1 to T5
 as recommended. Trial-run before it was proposed: its code is the branch
 [`trial/derivatives-stage-2`](https://github.com/HogJonny-AMZN/HogNoise/tree/trial/derivatives-stage-2), one commit
@@ -96,31 +96,31 @@ commands, then a commit. The code is read and reviewed there, where it ran (deci
 **Files:** `params.py`, `scalar.py`, `vectorized.py`, `samplers.py`, `gpu.py`, `wgsl/noise.wgsl`, `shaders/*`;
 `test_kernels.py`, `test_gradients.py`, `test_gpu.py`; `vectors/manifest.json`.
 
-- [ ] **Step 1:** take the files from `c2959e8`. `slope_damping: float = 1.0` is the last field and `kernel_args()`'s
+- [x] **Step 1:** take the files from `c2959e8`. `slope_damping: float = 1.0` is the last field and `kernel_args()`'s
   28th value; every value driver on both rungs (`sample_one_2d/3d` on numba, `sample_2d`, `sample_3d`, `sample_grid`)
   takes it last, and `fractal2/3` and `_fractal` take it last; the gradient drivers do not. `PARAM_KINDS` gains an `f`
   and the WGSL `Params` the field: 28 four-byte fields, 112 bytes with no padding.
-- [ ] **Step 2:** `HOG_NOISE_NAGA=<folder>/bin/naga make shaders`. Expected: the HLSL and the five `.comp` files gain
+- [x] **Step 2:** `HOG_NOISE_NAGA=<folder>/bin/naga make shaders`. Expected: the HLSL and the five `.comp` files gain
   one line each, `noise.spv` goes from 113,180 to 113,204 bytes, the shaders' manifest the new hashes; the tables do
   not change.
-- [ ] **Step 3:** `uv run hog-noise-vectors --set hog`. Expected: 432 hog cases, no `.f32` changed, 66 cases gain
+- [x] **Step 3:** `uv run hog-noise-vectors --set hog`. Expected: 432 hog cases, no `.f32` changed, 66 cases gain
   `"slope_damping": 1.0` in the manifest (Facts, F5).
-- [ ] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,691 passed, 177 skipped.
+- [x] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 3,691 passed, 177 skipped.
 
 ### Task 2: the type, its refusals, the numpy loop and its proof
 
 **Files:** `params.py`, `scalar.py` (the constant only), `vectorized.py`, `samplers.py`; create
 `tests/test_slope_damped.py`; `Docs/noise/GALLERY.md`, `Docs/noise/gallery/fractals.png`.
 
-- [ ] **Step 1:** take the files from `12afe17`. Construction refuses this type with white noise (`ValueError`,
+- [x] **Step 1:** take the files from `12afe17`. Construction refuses this type with white noise (`ValueError`,
   never), a warp or a perturb (stage 3) and cellular (stage 4), in that order, before anything is computed;
   `gradient_refusal` names second derivatives. The branch computes the octave's gradient with the octave's own seed,
   before `seed += 1`, and the order of operations is the spec's, so `k = 0` is FBm bit for bit. `warm_up` skips what
   construction refuses.
-- [ ] **Step 2:** `uv run hog-noise-gallery`: the gallery's fractal family gains the type (Facts).
-- [ ] **Step 3:** `uv run pytest packages/python/hog-noise/tests/test_slope_damped.py -q -n 0`. Expected: 182
+- [x] **Step 2:** `uv run hog-noise-gallery`: the gallery's fractal family gains the type (Facts).
+- [x] **Step 3:** `uv run pytest packages/python/hog-noise/tests/test_slope_damped.py -q -n 0`. Expected: 182
   passed, on the numpy rung.
-- [ ] **Step 4: the mutants** (acceptance 3). (a) In `_fractal`'s branch, stop updating `d`; `-k within_its_bound`.
+- [x] **Step 4: the mutants** (acceptance 3). (a) In `_fractal`'s branch, stop updating `d`; `-k within_its_bound`.
   Expected: 24 of 24 fail. (b) In `_slope_gradient2`, drop `_transform2_gradient`. Expected: exactly the five
   OpenSimplex2 and 2S 2D configurations fail. Each restored from a copy and compared byte for byte.
 
@@ -128,78 +128,78 @@ commands, then a commit. The code is read and reviewed there, where it ran (deci
 
 **Files:** `scalar.py`; `tests/test_slope_damped.py`.
 
-- [ ] **Step 1:** take the two files from `74fd914`: the branch in `fractal2` and `fractal3`, expression for
+- [x] **Step 1:** take the two files from `74fd914`: the branch in `fractal2` and `fractal3`, expression for
   expression numpy's, the squared length associated as numpy's sum is.
-- [ ] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_slope_damped.py -q -n 0`. Expected: 430
+- [x] **Step 2:** `uv run pytest packages/python/hog-noise/tests/test_slope_damped.py -q -n 0`. Expected: 430
   passed: numba equals numpy `np.array_equal` on the 24 configurations, on the vectors' points and on the second
   sample (P-32).
-- [ ] **Step 3: the mutants,** as Task 2's in `fractal2/3`, with `-k "numba and within_its_bound"`. Expected: 24 of
+- [x] **Step 3: the mutants,** as Task 2's in `fractal2/3`, with `-k "numba and within_its_bound"`. Expected: 24 of
   24; then exactly the five numba 2D OpenSimplex2 and 2S configurations. Restore from a copy.
-- [ ] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,121 passed, 177 skipped.
+- [x] **Step 4:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,121 passed, 177 skipped.
 
 ### Task 4: the binding hands the type to numpy; the GPU and `pack_params` refuse it
 
 **Files:** `samplers.py`, `gpu.py`, `shaders/README.md`; `tests/test_slope_damped.py`.
 
-- [ ] **Step 1:** take the files from `6a5c915`. The binding's hand-off condition, `lacks_feature`, includes the type
+- [x] **Step 1:** take the files from `6a5c915`. The binding's hand-off condition, `lacks_feature`, includes the type
   and its log line no longer says FastNoiseSIMD. `SLOPE_DAMPED_REFUSAL` is raised first in `GpuSampler.__init__`,
   before any device, and in `pack_params` before packing (T4). The shader README gives the 28th field and what a host
   that packs the uniform itself gets for type 8: PingPong.
-- [ ] **Step 2: the mutant.** Drop the type from the hand-off condition. Expected: 24 failed: 22 of the binding's 24
+- [x] **Step 2: the mutant.** Drop the type from the hand-off condition. Expected: 24 failed: 22 of the binding's 24
   value tests (the classic Simplex two pass, Facts) and its 2 grid tests. Restore from a copy.
-- [ ] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,149 passed, 177 skipped.
+- [x] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,149 passed, 177 skipped.
 
 ### Task 5: `gpu_deferred`, and every GPU run leaves the cases out
 
 **Files:** `conformance.py`, `measure_gpu.py`; `test_conformance.py`, `test_gpu.py`, `test_measure_gpu.py`.
 
-- [ ] **Step 1:** take the files from `d5697ac`. `gpu_deferred(case)` is the one test; `check(..., tolerance=)` leaves
+- [x] **Step 1:** take the files from `d5697ac`. `gpu_deferred(case)` is the one test; `check(..., tolerance=)` leaves
   the deferred cases out of the report and counts them in its log line (decision H3); `Tolerance.load` builds its
   features without them; `measure_gpu._hog()` filters, and `measured_range` and `derive_files` read through it.
-- [ ] **Step 2: the mutant.** `gpu_deferred` always False. Expected: 4 failed (the type's row of the truth table, the
+- [x] **Step 2: the mutant.** `gpu_deferred` always False. Expected: 4 failed (the type's row of the truth table, the
   tolerance run, the tolerance rule, `measure_gpu`); the count over the committed vectors is 0 = 0 until Task 6.
   Restore from a copy.
-- [ ] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,162 passed, 177 skipped.
+- [x] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,162 passed, 177 skipped.
 
 ### Task 6: the 24 cases, proven when generated
 
 **Files:** `gen_noise_vectors.py`; `test_gen_noise_vectors.py`, `test_conformance.py`; `vectors/manifest.json`,
 `vectors/hog/slope_damped/`.
 
-- [ ] **Step 1:** take the files from `9e5c8a2`. The cases are library `slope_damped`, `hog_only`, output `noise`,
+- [x] **Step 1:** take the files from `9e5c8a2`. The cases are library `slope_damped`, `hog_only`, output `noise`,
   compared at points scale 0 as every numpy-made hog case is; each records `source.proof.worst` (decision H4); the
   generator's tests turn them off in the autouse fixture, beside the gradient cases, and test two of them, a failed
   proof and a NaN proof apart.
-- [ ] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 456 hog cases, in about 8 s, the log line
+- [x] **Step 2:** `uv run hog-noise-vectors --set hog`. Expected: 456 hog cases, in about 8 s, the log line
   "slope-damped: 24 cases proven, worst relative error 2.94e-08 (bound 1.2e-07)"; the manifest and the 24 files equal
   `9e5c8a2`'s byte for byte, and `git diff --name-only -- '*.f32'` is empty.
-- [ ] **Step 3:** count by command: the manifest's cases by set, output and library. Expected: hog gradient 64, hog
+- [x] **Step 3:** count by command: the manifest's cases by set, output and library. Expected: hog gradient 64, hog
   noise 199 `fnl`, 142 `fns`, 24 `slope_damped`, hog warp 27; original noise 299, original warp 27; hog-only 136.
-- [ ] **Step 4: the mutant.** `gpu_deferred` always False, over the conformance, GPU, `measure_gpu` and generator
+- [x] **Step 4: the mutant.** `gpu_deferred` always False, over the conformance, GPU, `measure_gpu` and generator
   tests. Expected: 8 failed, among them the count over the committed vectors (24 against 0). Restore from a copy.
-- [ ] **Step 5:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,166 passed, 177 skipped.
+- [x] **Step 5:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,166 passed, 177 skipped.
 
 ### Task 7: the documents
 
 **Files:** `README.md`, `vectors/README.md`, `Docs/glossary.md`, `llms.txt`, `shaders/README.md`, `vectorized.py`
 (the bound's comment).
 
-- [ ] **Step 1:** take them from `9acdf0f`: the README's *The slope-damped fractal* section (the type, `k = 0` is FBm,
+- [x] **Step 1:** take them from `9acdf0f`: the README's *The slope-damped fractal* section (the type, `k = 0` is FBm,
   the range it shrinks to, the refusals by stage, no original library, about twice FBm's cost); the vectors' *Slope-
   damped cases*; the glossary's *Slope damping* "built", *Slope-damped fractal*, *Hog-only case* and *Measurement
   record*; the bound's comment quoting what the committed tests measure.
-- [ ] **Step 2:** P-27: search `Docs/`, the READMEs and `llms.txt` for the fractal list, the uniform's size and field
+- [x] **Step 2:** P-27: search `Docs/`, the READMEs and `llms.txt` for the fractal list, the uniform's size and field
   count, the hog case counts, "every hog case" and "every noise" on the GPU, and the type "not yet built". The trial's
   search changed three README sentences, the shader README's "pass every hog case", `llms.txt` (which also lacked
   stage 1's gradients) and the *Measurement record* row; journals, plans and accepted specs and designs keep their
   words.
-- [ ] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,166 passed, 177 skipped.
+- [x] **Step 3:** `timeout 900 make check`, unpiped. Expected: 9 of 9, 4,166 passed, 177 skipped.
 
 ### Task 8: the board, the handoff, the journal
 
-- [ ] **Step 1:** the row: stage 2 built, this pull request, what ran, and that the merge's date is written on `main`
+- [x] **Step 1:** the row: stage 2 built, this pull request, what ran, and that the merge's date is written on `main`
   after it (P-31, P-11).
-- [ ] **Step 2:** the handoff's *Last updated*, and the journal. Tick this plan's steps and fill *Built*.
+- [x] **Step 2:** the handoff's *Last updated*, and the journal. Tick this plan's steps and fill *Built*.
 
 ### Task 9: review, then out of draft
 
@@ -211,7 +211,15 @@ commands, then a commit. The code is read and reviewed there, where it ran (deci
 
 ## Built
 
-Filled by the build.
+In [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78), on a branch from `7256c9e` (the plan's merge).
+
+| Task | Commit | What ran |
+| --- | --- | --- |
+| 1 to 7 | `ee57aea`, `41e2add`, `c3d0e87`, `562b072`, `0caa3cd`, `b5c7a46`, `583e310` | The trial's seven commits, cherry-picked in order and titled without "Trial"; the tree differs from the trial's head, `9acdf0f`, only in the five documents `main` gained in #76 and #77. The mutants ran on the trial's commits, whose code this is |
+| 1, 6 | the branch | `make shaders` with naga 29.0.2 and `hog-noise-vectors --set hog` (456 hog cases, the slope-damped 24 proven, worst 2.94e-8): both manifests byte for byte the committed ones, no other file written |
+| 7 | the branch | `make check` 9 of 9, 4,166 passed, 177 skipped. With every extra and the RTX 5090, 4,197 passed, 145 skipped, and `test_warm_start_from_cache_is_fast` failed once at 7.37 s against its 5 s bound, then passed alone twice (2.8 s, 2.1 s): [the warm-start row](../../plan/board/2026-11-21-warm-start-test-crashes-blind-under-xdist.md)'s load sensitivity, its second day |
+| Not covered | `86de1e2` | The warning at `test_gradients.py:274` is stage 1's test: `np.empty` arrays cast to float64, whose uninitialised bits can be a signalling NaN. Zeros instead; the five cases pass under `-W error` |
+| 8 | this commit | The row, the handoff, the journal, the warm-start row; this plan's ticks |
 
 ## The trial
 
