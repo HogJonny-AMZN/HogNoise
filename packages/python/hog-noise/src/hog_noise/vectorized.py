@@ -2688,9 +2688,11 @@ def prove_gradient(params, axes, gradient) -> tuple[float, int]:
     return worst, int(not_judged.sum())
 
 
-#: The slope-damped fractal's proof (acceptance 2), measured in the stage 2 plan's trial on two independent samples
-#: of its 24 configurations: worst relative error 2.94e-8 and 2.92e-8, the float32 output's rounding, in 2D and 3D
-#: alike.
+#: The slope-damped fractal's proof (acceptance 2), measured on the two independent samples of its 24 configurations
+#: that ``tests/test_slope_damped.py`` checks, on numpy and numba alike: the vectors' points, worst relative error
+#: 2.94e-8 (2D and 3D); and the second sample, 8,192 points to +-60,000 at seed 777 and five octaves, frequency and
+#: lacunarity 0.003 and 1.7 and 0.02 and 2.3, worst 2.98e-8 (2D; 3D 2.76e-8). That is the float32 output's
+#: rounding; the bound is about four times it.
 SLOPE_DAMPED_BOUND = 1.2e-7
 
 

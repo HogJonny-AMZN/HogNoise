@@ -110,7 +110,8 @@ Proven on every push: each file is what the pinned naga writes from the current 
 validates in its own language's tools. All three also run, each in a host written from this page alone
 (`hog_noise_tools.hosts` in `apps/hog-noise-tools`), and pass every hog case of the
 [reference vectors](https://github.com/HogJonny-AMZN/HogNoise/tree/main/vectors) within the wgpu rung's tolerance,
-`vectors/tolerance/wgpu.json`, unmodified:
+`vectors/tolerance/wgpu.json`, unmodified, but the slope-damped cases, which every GPU run leaves out until stage 5
+(above):
 
 | File | Host | Adapters, on every push |
 | --- | --- | --- |
