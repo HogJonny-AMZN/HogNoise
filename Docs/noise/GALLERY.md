@@ -36,6 +36,7 @@ where it came from is in [PYTHON_UPGRADE_AND_FASTNOISE.md](../PYTHON_UPGRADE_AND
 | 3 | `pingpong` | `frequency=0.03, fractal_type=ping_pong, octaves=4` |
 | 4 | `billow` | `frequency=0.03, fractal_type=billow, octaves=4` |
 | 5 | `rigidmulti` | `frequency=0.03, fractal_type=rigid_multi, octaves=4` |
+| 6 | `slope_damped` | `frequency=0.03, fractal_type=slope_damped, octaves=4` |
 
 ## Cellular: every distance (rows) against every return (columns)
 

@@ -84,7 +84,7 @@ def test_without_wgpu_or_an_adapter_the_reason_is_named(monkeypatch):
 def test_param_kinds_follow_kernel_args_types():
     for params in (NoiseParams(), NoiseParams(fractal_type=FractalType.DOMAIN_WARP_PROGRESSIVE)):
         args = params.kernel_args()
-        assert len(gpu.PARAM_KINDS) == len(args) == 27
+        assert len(gpu.PARAM_KINDS) == len(args) == 28
         for kind, value in zip(gpu.PARAM_KINDS, args, strict=True):
             assert (kind == "i") == (isinstance(value, int) and not isinstance(value, bool)), (kind, value)
 
@@ -92,8 +92,8 @@ def test_param_kinds_follow_kernel_args_types():
 def test_the_uniform_packs_every_kernel_arg_in_order_with_the_seed_wrapped():
     params = NoiseParams(seed=2**40 + 5, frequency=0.02, octaves=3, lacunarity=2.5, gain=0.4)
     data = gpu.pack_params(params)
-    assert len(data) == 112  # 27 four-byte fields, padded to 16
-    values = struct.unpack("<" + gpu.PARAM_KINDS, data[:108])
+    assert len(data) == 112  # 28 four-byte fields, no padding needed
+    values = struct.unpack("<" + gpu.PARAM_KINDS, data)
     assert values[0] == 5
     for kind, got, want in zip(gpu.PARAM_KINDS[1:], values[1:], params.kernel_args()[1:], strict=True):
         assert got == (int(want) if kind == "i" else float(np.float32(want)))
@@ -228,10 +228,16 @@ def test_more_than_32_octaves_reports_unsupported_and_the_run_continues(judged):
 
 
 def test_every_feature_builds_a_sampler(device):
-    """No feature is left unported: every hog case's parameters build a GpuSampler."""
+    """
+    No feature is left unported: every hog case's parameters build a GpuSampler, but those `conformance.gpu_deferred`
+    leaves out until stage 5, which are refused naming it.
+    """
     vectors = conformance.load(VECTORS, sets="hog")
-    for params in {case.params for case in vectors.cases}:
+    for params in {case.params for case in vectors.cases if not conformance.gpu_deferred(case)}:
         gpu.GpuSampler(params)
+    for params in {case.params for case in vectors.cases if conformance.gpu_deferred(case)}:
+        with pytest.raises(NotImplementedError, match="stage 5"):
+            gpu.GpuSampler(params)
 
 
 def test_every_pipeline_builds(device):

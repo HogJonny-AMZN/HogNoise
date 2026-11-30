@@ -21,3 +21,8 @@ before on another worktree, so the machine was loaded. Run alone, twice, it pass
 14.5 s. The child did not crash, so the first step's stderr had nothing to show. This is the class of LargeWorlds' P-4:
 a time bound that fails at one load is load-sensitive at all of them. Not fixed here; the fix is the owner's call
 (the bound measured under `-n auto`, the test run serially, or the assertion turned into a logged measurement).
+
+**Again the same day, in [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78)'s build:** 7.37 s against 5 s, in
+a full `pytest` with every extra installed (4,197 passed beside it), straight after `uv sync --all-extras`; the
+CPU-only gate before it had passed. Alone, twice: 2.8 s and 2.1 s. Two failures in one day, both under load and
+neither in a kernel the test times.

@@ -34,15 +34,17 @@ from hog_noise.params import (
     IMPLEMENTED_NOISE_TYPES,
     CellularDistance,
     CellularReturn,
+    DomainWarpType,
     FractalType,
     NoiseParams,
     NoiseType,
     PerturbType,
+    slope_damped_refusal,
 )
 
 _MODULE_NAME = "hog_noise.samplers"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 CAPABILITY = "noise"
@@ -104,6 +106,7 @@ class _KernelSampler:
         self._warp_3d = args[14:18]  # ... and the warp's own 3D transform
         self._lookup = args[18:20]  # the NoiseLookup return's noise type and frequency
         self._perturb = args[20:27]  # FastNoiseSIMD's gradient perturb
+        self._slope_damping = args[27]  # the value drivers' last; the gradient drivers do not take it
         self._octaves, self._lacunarity, self._gain = args[4], args[5], args[6]
         self._scratch = np.empty(1, dtype=np.float32)
 
@@ -120,6 +123,7 @@ class _KernelSampler:
             *self._warp_3d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -134,6 +138,7 @@ class _KernelSampler:
             *self._warp_2d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -219,6 +224,7 @@ class _KernelSampler:
             *self._warp_3d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -280,6 +286,7 @@ class _KernelSampler:
                 *self._warp_3d,
                 *self._lookup,
                 *self._perturb,
+                self._slope_damping,
             )
         )
 
@@ -404,10 +411,11 @@ class FastNoiseLiteSampler:
         self._warp: NumpySampler | None = NumpySampler(params) if params.domain_warp else None
         if self._warp is not None:
             _LOGGER.info("pyfastnoiselite exposes no DomainWarp; the numpy base warps, the binding samples")
-        # FastNoiseLite has no Billow and no white noise (FastNoiseSIMD's, Phase C): the numpy base
-        # answers for the binding on those
-        fns_only = (
-            params.fractal_type in (FractalType.BILLOW, FractalType.RIGID_MULTI)
+        # FastNoiseLite has no Billow and no white noise (FastNoiseSIMD's, Phase C), and no original
+        # library has the slope-damped fractal (HogNoise's own): the numpy base answers for the binding
+        # on those
+        lacks_feature = (
+            params.fractal_type in (FractalType.BILLOW, FractalType.RIGID_MULTI, FractalType.SLOPE_DAMPED)
             or params.noise_type in (NoiseType.WHITE_NOISE, NoiseType.SIMPLEX_CLASSIC)
             or (
                 params.noise_type == NoiseType.CELLULAR  # cellular settings are ignored by other types
@@ -418,9 +426,9 @@ class FastNoiseLiteSampler:
             )
             or params.perturb != PerturbType.NONE
         )
-        self._delegate: NumpySampler | None = NumpySampler(params) if fns_only else None
+        self._delegate: NumpySampler | None = NumpySampler(params) if lacks_feature else None
         if self._delegate is not None:
-            _LOGGER.info("pyfastnoiselite lacks this FastNoiseSIMD feature; the numpy base answers on this rung")
+            _LOGGER.info("pyfastnoiselite lacks this feature; the numpy base answers on this rung")
 
     def sample_points(self, xs: NDArray, ys: NDArray, zs: NDArray, out: NDArray[np.float32]) -> NDArray[np.float32]:
         if self._delegate is not None:
@@ -518,6 +526,14 @@ def make_sampler(params: NoiseParams, backend: str | None = None):
     return selection.backend.factory(params), selection
 
 
+def _refused_at_construction(noise_type: NoiseType, fractal_type: FractalType) -> bool:
+    """True for a pairing `NoiseParams` refuses: the slope-damped fractal over a noise without a gradient (T2)."""
+    return (
+        fractal_type == FractalType.SLOPE_DAMPED
+        and slope_damped_refusal(noise_type, DomainWarpType.NONE, PerturbType.NONE) is not None
+    )
+
+
 def warm_up() -> float:
     """
     Trigger the numba compile (or cache load) so it never lands inside a frame.
@@ -536,6 +552,8 @@ def warm_up() -> float:
     # every branch once at setup, where a runtime error belongs, not in a frame
     for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
         for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
+            if _refused_at_construction(noise_type, fractal_type):
+                continue
             sampler = NumbaSampler(NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2))
             sampler.sample_points(xs, xs, xs, out)
             sampler.sample(0.0, 0.0, 0.0)  # the scalar entry compiles separately from the batch drivers
@@ -547,6 +565,8 @@ def warm_up() -> float:
     gradient_2d = np.empty((8, 2), np.float32)
     for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
         for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
+            if _refused_at_construction(noise_type, fractal_type):
+                continue
             params = NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2)
             if vectorized.gradient_refusal_for(params) is None:
                 sampler = NumbaSampler(params)

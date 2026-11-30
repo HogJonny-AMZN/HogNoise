@@ -40,6 +40,7 @@ from hog_noise.scalar import (
     FRACTAL_NONE,
     FRACTAL_RIDGED,
     FRACTAL_RIGID_MULTI,
+    FRACTAL_SLOPE_DAMPED,
     NOISE_CELLULAR,
     NOISE_OPEN_SIMPLEX2,
     NOISE_OPEN_SIMPLEX2S,
@@ -70,7 +71,7 @@ from hog_noise.tables import GRADIENTS_2D, GRADIENTS_3D, RAND_VECS_2D, RAND_VECS
 
 _MODULE_NAME = "hog_noise.vectorized"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 _I64 = np.int64
@@ -1285,16 +1286,45 @@ def _transform3(transform: int, x, y, z):
     return x, y, z
 
 
-def _fractal(single, coords, fractal_type, seed, octaves, lacunarity, gain, weighted, ping_pong, bounding, is_3d):
+def _fractal(
+    single,
+    coords,
+    fractal_type,
+    seed,
+    octaves,
+    lacunarity,
+    gain,
+    weighted,
+    ping_pong,
+    bounding,
+    is_3d,
+    slope_damping,
+    gradient,
+):
+    """
+    The octave loop over a noise's own coordinates.
+
+    :param gradient: ``(seed, *coords) -> tuple``, the octave's gradient in the caller's axes (`_slope_gradient2`,
+        `_slope_gradient3`), read only by the slope-damped fractal; None for a noise without one.
+    """
     if fractal_type == FRACTAL_NONE:
         return single(seed, *coords)
     total = np.zeros(coords[0].shape, dtype=np.float64)
     amp = np.full(coords[0].shape, 1.0 if fractal_type == FRACTAL_RIGID_MULTI else bounding, dtype=np.float64)
     coords = [c.copy() for c in coords]
+    if fractal_type == FRACTAL_SLOPE_DAMPED:
+        d = [np.zeros(coords[0].shape, dtype=np.float64) for _ in coords]  # the octaves' gradients summed, float64
     for octave in range(octaves):
         n = single(seed, *coords)
+        if fractal_type == FRACTAL_SLOPE_DAMPED:
+            g = gradient(seed, *coords)  # the same seed as n's
         seed += 1
-        if fractal_type == FRACTAL_FBM:
+        if fractal_type == FRACTAL_SLOPE_DAMPED:  # Quilez's: each octave over 1 + k |d|^2, d the octaves' own gradients
+            d = [di + gi for di, gi in zip(d, g, strict=True)]
+            total += amp * n / (1.0 + slope_damping * sum(di * di for di in d))
+            weight = (n + 1.0) * 0.5 if is_3d else np.minimum(n + 1.0, 2.0) * 0.5  # FBm's, from the undamped n
+            amp *= _lerp(1.0, weight, weighted)
+        elif fractal_type == FRACTAL_FBM:
             total += n * amp
             weight = (n + 1.0) * 0.5 if is_3d else np.minimum(n + 1.0, 2.0) * 0.5
             amp *= _lerp(1.0, weight, weighted)
@@ -1352,6 +1382,7 @@ def sample_2d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """Fill ``out`` with 2D noise; same contract as `scalar.sample_2d`."""
     seed = _wrap32_scalar(int(seed))
@@ -1391,7 +1422,19 @@ def sample_2d(
     x, y = _transform2(int(noise_type), x, y)
     single = _single2(int(noise_type), cd, cr, cj, lookup_type, lookup_freq)
     out[...] = _fractal(
-        single, (x, y), int(fractal_type), seed, int(octaves), lacunarity, gain, weighted, ping_pong, bounding, False
+        single,
+        (x, y),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        ping_pong,
+        bounding,
+        False,
+        slope_damping,
+        _slope_gradient2(int(noise_type)),
     )
     return out
 
@@ -1428,6 +1471,7 @@ def sample_3d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """Fill ``out`` with 3D noise; same contract as `scalar.sample_3d`."""
     seed = _wrap32_scalar(int(seed))
@@ -1472,7 +1516,19 @@ def sample_3d(
     x, y, z = _transform3(int(transform), x, y, z)
     single = _single3(int(noise_type), cd, cr, cj, lookup_type, lookup_freq)
     out[...] = _fractal(
-        single, (x, y, z), int(fractal_type), seed, int(octaves), lacunarity, gain, weighted, ping_pong, bounding, True
+        single,
+        (x, y, z),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        ping_pong,
+        bounding,
+        True,
+        slope_damping,
+        _slope_gradient3(int(noise_type)),
     )
     return out
 
@@ -1567,6 +1623,7 @@ def sample_grid(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """The grid driver over materialised coordinates; same contract as `scalar.sample_grid`."""
     nx, ny, nz = out.shape
@@ -1607,6 +1664,7 @@ def sample_grid(
         perturb_lacunarity,
         perturb_gain,
         perturb_normalise,
+        slope_damping,
     )
     return out
 
@@ -1646,6 +1704,11 @@ def gradient_refusal(noise_type: int, fractal_type: int, warp_type: int, perturb
         return f"the gradient through a perturb comes in stage 3 of {_GRADIENT_DESIGN}"
     if int(noise_type) == NOISE_CELLULAR:
         return f"the gradient of cellular noise comes in stage 4 of {_GRADIENT_DESIGN}"
+    if int(fractal_type) == FRACTAL_SLOPE_DAMPED:
+        return (
+            "the gradient of the slope-damped fractal needs second derivatives, "
+            f"which no stage of {_GRADIENT_DESIGN} plans"
+        )
     if int(fractal_type) not in _GRADIENT_FRACTALS:
         return f"the gradient of PingPong and RigidMulti is not yet planned ({_GRADIENT_DESIGN})"
     if int(noise_type) not in _GRADIENT_NOISES:
@@ -2321,6 +2384,25 @@ def _transform3_gradient(transform: int, gx, gy, gz):
     return gx, gy, gz
 
 
+def _slope_gradient2(noise_type: int):
+    """
+    The slope-damped fractal's per-octave gradient in 2D, ``(seed, x, y) -> (gx, gy)``, in the caller's axes: the skew
+    of OpenSimplex2 and 2S is not a rotation, so its transpose is applied (the spec's F2). None without a gradient.
+    """
+    if noise_type not in _GRADIENT2:
+        return None
+    twin = _GRADIENT2[noise_type]
+    return lambda seed, x, y: _transform2_gradient(noise_type, *twin(seed, x, y))
+
+
+def _slope_gradient3(noise_type: int):
+    """
+    The slope-damped fractal's per-octave gradient in 3D, in the noise's own axes: the three 3D transforms are
+    rotations, so a sum of gradients has the same length in either (the spec's F2). None without a gradient.
+    """
+    return _GRADIENT3.get(noise_type)
+
+
 def _fractal_with_gradient(single, gradient, coords, fractal_type, seed, octaves, lacunarity, gain, weighted, bounding):
     """`_fractal`'s value, operation for operation, with its gradient by the chain rule; None, FBm, Billow, Ridged."""
     is_3d = len(coords) == 3
@@ -2542,6 +2624,8 @@ def sample_points_float64(params, xs, ys, zs=None) -> NDArray[np.float64]:
         float(params.ping_pong_strength),
         params.fractal_bounding,
         zs is not None,
+        float(params.slope_damping),
+        _slope_gradient2(noise_type) if zs is None else _slope_gradient3(noise_type),
     )
 
 
@@ -2602,6 +2686,73 @@ def prove_gradient(params, axes, gradient) -> tuple[float, int]:
             error[~np.isfinite(error)] = np.inf  # Python's max(0.0, nan) is 0.0: a NaN would pass as right
             worst = max(worst, float(error[judged].max()))
     return worst, int(not_judged.sum())
+
+
+#: The slope-damped fractal's proof (acceptance 2), measured on the two independent samples of its 24 configurations
+#: that ``tests/test_slope_damped.py`` checks, on numpy and numba alike: the vectors' points, worst relative error
+#: 2.94e-8 (2D and 3D); and the second sample, 8,192 points to +-60,000 at seed 777 and five octaves, frequency and
+#: lacunarity 0.003 and 1.7 and 0.02 and 2.3, worst 2.98e-8 (2D; 3D 2.76e-8). That is the float32 output's
+#: rounding; the bound is about four times it.
+SLOPE_DAMPED_BOUND = 1.2e-7
+
+
+def prove_slope_damped(params, axes, values) -> float:
+    """
+    Judge a rung's slope-damped values against a float64 composition made apart from the kernel.
+
+    The composition builds each octave from the per-octave value and gradient twins at the rung's own noise coordinate
+    (the float32 product of coordinate and frequency, then the transform), takes every octave's gradient back to the
+    caller's axes in 2D and 3D alike, and combines them by the design's formula. The 3D kernel sums its gradients in
+    the noise's own axes and this sums them in the caller's: the transforms are rotations, so the two agree up to
+    rounding, and a kernel that summed in skewed axes would not. So it holds the spec's F2 as well as the loop.
+
+    :param params: The parameter record the values were sampled with; its fractal must be the slope-damped one.
+    :param axes: The caller's coordinates, two or three float32 arrays.
+    :param values: The rung's values, (N,).
+    :return: The worst of ``|values - composition| / max(1, |composition|)`` over the points. A point whose error is
+        not finite counts as infinitely wrong, never as right.
+    :raises ValueError: For another fractal type, or when ``values`` is not (N,) for the axes given.
+    """
+    if params.fractal_type != FRACTAL_SLOPE_DAMPED:
+        raise ValueError(f"prove_slope_damped: fractal type {params.fractal_type!r}, expected the slope-damped one")
+    f32 = np.float32(params.frequency)
+    base = [(np.asarray(a, dtype=np.float32) * f32).astype(np.float64) for a in axes]
+    values = np.asarray(values, dtype=np.float64)
+    if values.shape != base[0].shape:
+        raise ValueError(f"prove_slope_damped: values {values.shape}, expected {base[0].shape}")
+    nt = int(params.noise_type)
+    is_3d = len(base) == 3
+    if is_3d:
+        transform = int(params.transform_3d)
+        base = list(_transform3(transform, *base))
+        single, twin = _SINGLE3[nt], _GRADIENT3[nt]
+
+        def back(g):
+            return _transform3_gradient(transform, *g)
+    else:
+        base = list(_transform2(nt, *base))
+        single, twin = _SINGLE2[nt], _GRADIENT2[nt]
+
+        def back(g):
+            return _transform2_gradient(nt, *g)
+
+    k = float(params.slope_damping)
+    lacunarity, gain, weighted = float(params.lacunarity), float(params.gain), float(params.weighted_strength)
+    seed0 = _wrap32_scalar(int(params.seed))
+    total = np.zeros(values.shape, dtype=np.float64)
+    amp = np.full(values.shape, params.fractal_bounding, dtype=np.float64)
+    d = np.zeros((values.shape[0], len(base)), dtype=np.float64)
+    for i in range(int(params.octaves)):
+        point = [b * lacunarity**i for b in base]
+        seed = seed0 + i
+        n = single(seed, *point)
+        d += np.stack(back(twin(seed, *point)), axis=1)
+        total += amp * n / (1.0 + k * np.einsum("ij,ij->i", d, d))
+        weight = (n + 1.0) * 0.5 if is_3d else np.minimum(n + 1.0, 2.0) * 0.5
+        amp = amp * _lerp(1.0, weight, weighted) * gain
+    error = np.abs(values - total) / np.maximum(1.0, np.abs(total))
+    error[~np.isfinite(error)] = np.inf  # Python's max(0.0, nan) is 0.0: a NaN would pass as right
+    return float(error.max())
 
 
 if __name__ == "__main__":

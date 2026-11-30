@@ -636,6 +636,29 @@ def test_kernel_args_order_is_stable():
     assert warped[14:18] == (1, 20.0 * NoiseParams(octaves=3).fractal_bounding, 2, 3), (
         "OpenSimplex2 warp, amplitude scaled by bounding, independent, the warp's default rotation"
     )
+    assert len(args) == 28 and args[27] == 1.0, "slope_damping is last, default 1.0"
+    assert NoiseParams(perturb_normalise_length=3.0, slope_damping=0.25).kernel_args()[26:] == (3.0, 0.25), (
+        "slope_damping follows perturb_normalise_length"
+    )
+
+
+@pytest.mark.parametrize("rung", ["numpy", "numba"])
+def test_slope_damping_changes_nothing_for_an_existing_fractal(rung, coords):
+    """Until the slope-damped fractal reads it, the field reaches every value driver and moves no value."""
+    if rung == "numba" and not HAVE_NUMBA:
+        pytest.skip("numba not installed")
+    xs, ys, zs = coords["xs"][:256], coords["ys"][:256], coords["zs"][:256]
+    base = NoiseParams(seed=7, frequency=0.02, noise_type=NoiseType.PERLIN, fractal_type=FractalType.FBM, octaves=4)
+    damped = base.replace(slope_damping=0.0)
+    a, b = (make_sampler(p, backend=rung)[0] for p in (base, damped))
+    assert np.array_equal(
+        a.sample_points(xs, ys, zs, np.empty(256, np.float32)), b.sample_points(xs, ys, zs, np.empty(256, np.float32))
+    )
+    assert np.array_equal(
+        a.sample_points_2d(xs, ys, np.empty(256, np.float32)), b.sample_points_2d(xs, ys, np.empty(256, np.float32))
+    )
+    assert np.array_equal(a.sample_grid((-4, 0, -4), (8, 1, 8)), b.sample_grid((-4, 0, -4), (8, 1, 8)))
+    assert a.sample(12.5, -3.25, 7.0) == b.sample(12.5, -3.25, 7.0)
 
 
 def test_fractal_bounding_matches_the_reference_formula():

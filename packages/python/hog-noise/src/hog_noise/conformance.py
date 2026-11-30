@@ -23,11 +23,11 @@ import numpy as np
 from numpy.typing import NDArray
 
 from hog_noise import compare
-from hog_noise.params import NoiseParams
+from hog_noise.params import FractalType, NoiseParams
 
 _MODULE_NAME = "hog_noise.conformance"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The manifest format this module reads. Format 2 (2026-11-28, the derivatives' stage 1) added the ``gradient`` output;
@@ -118,6 +118,18 @@ class Vectors:
             if case.id == case_id:
                 return case
         raise KeyError(f"no case {case_id!r} in {self.root}")
+
+
+def gpu_deferred(case: Case) -> bool:
+    """
+    True for a case no GPU rendering runs until stage 5 of the derivatives design
+    (Docs/design/2026-11-28-analytic-derivatives.md): one of the slope-damped fractal, which the WGSL and the shaders
+    emitted from it have no branch for (the slope-damped fractal's spec, decision T5).
+
+    The one place a GPU or emitted-shader run leaves a case out: `check` under a tolerance (the wgpu run and the host
+    runs), `Tolerance.load`, and ``hog_noise_tools.measure_gpu`` read it, so stage 5 removes the deferral here alone.
+    """
+    return case.params.fractal_type == FractalType.SLOPE_DAMPED
 
 
 _COMPARE_KINDS = ("points", "shape", "advisory")
@@ -263,7 +275,8 @@ def load(
             cases.append(_case(c, point_sets, read))
         except ConformanceError as e:
             raise ConformanceError(f"{case_id}: {e}") from e
-        except (AttributeError, KeyError, TypeError, ValueError) as e:
+        except (AttributeError, KeyError, NotImplementedError, TypeError, ValueError) as e:
+            # NotImplementedError: parameters construction refuses as not built yet (the build's review on #78)
             raise ConformanceError(f"{case_id}: malformed ({type(e).__name__}: {e})") from e
     ids = [case.id for case in cases]
     if len(set(ids)) != len(ids):
@@ -488,12 +501,13 @@ class Tolerance:
     @classmethod
     def load(cls, path: str | Path, vectors: Vectors) -> "Tolerance":
         """
-        Read a tolerance file and check it against ``vectors``' hog features.
+        Read a tolerance file and check it against ``vectors``' hog features. A tolerance judges a GPU rendering, so a
+        feature whose every case is `gpu_deferred` is not one a rule may name: such a rule would judge nothing.
 
         :param path: The tolerance file.
         :param vectors: The loaded vectors whose hog features the rules must name.
-        :raises ConformanceError: An unreadable or malformed file, a rule naming no hog feature, two rules covering one
-            case, or a malformed rule. Every message names the part that is wrong.
+        :raises ConformanceError: An unreadable or malformed file, a rule naming no hog feature the GPU runs, two rules
+            covering one case, or a malformed rule. Every message names the part that is wrong.
         """
         path = Path(path)
         try:
@@ -509,7 +523,11 @@ class Tolerance:
             and isinstance(data.get("rules"), list)
         ):
             raise ConformanceError(f"{path}: needs a 'rendering' string, a 'range' object and a 'rules' list")
-        features = {_feature(c) for c in vectors.cases if c.set == "hog" and c.output in TOLERANCE_OUTPUTS}
+        features = {
+            _feature(c)
+            for c in vectors.cases
+            if c.set == "hog" and c.output in TOLERANCE_OUTPUTS and not gpu_deferred(c)
+        }
         rules: dict[tuple[str, str | None], Mapping[str, object]] = {}
         covered: dict[str, set[str]] = {}
         for i, rule in enumerate(data["rules"]):
@@ -518,7 +536,9 @@ class Tolerance:
                 raise ConformanceError(f"{where}: {rule!r}, not an object")
             feature = rule.get("feature")
             if feature not in features:
-                raise ConformanceError(f"{where}: feature {feature!r} names no hog feature in {vectors.root}")
+                raise ConformanceError(
+                    f"{where}: feature {feature!r} names no hog feature the GPU runs in {vectors.root}"
+                )
             output = rule.get("output")
             if output not in (None, "noise", "warp"):
                 raise ConformanceError(f"{where}: output {output!r}, not 'noise' or 'warp'")
@@ -561,7 +581,8 @@ def check(
         so ``sample_grid`` is checked.
     :param tolerance: Judges every hog case by its feature's rule instead of the manifest's; with ``bound``, or a
         reference other than ``"hog"``, a ValueError, and with a case whose output is not in `TOLERANCE_OUTPUTS`, a
-        ValueError naming the fix (load with ``outputs=TOLERANCE_OUTPUTS``).
+        ValueError naming the fix (load with ``outputs=TOLERANCE_OUTPUTS``). A tolerance judges a GPU rendering, so a
+        case `gpu_deferred` holds for is left out of the report, and counted in the log line.
     :param gradient: The rendering's gradient entry point (`gradient_rendering`); without it, gradient cases are
         skipped.
     """
@@ -572,8 +593,12 @@ def check(
     verdicts = compare.Verdicts(data.root / "accepted.json")
     entry = {"warp": warp, "gradient": gradient}
     results = []
+    deferred = 0
     for case in data.cases:
         if case.set not in sets or (select is not None and not fnmatch.fnmatchcase(case.id, select)):
+            continue
+        if tolerance is not None and gpu_deferred(case):
+            deferred += 1
             continue
         if tolerance is not None and case.output not in TOLERANCE_OUTPUTS:
             raise ValueError(
@@ -587,9 +612,10 @@ def check(
             else CaseResult(case.id, str(case.compare["kind"]), "skipped", detail=f"no {case.output} entry point")
         )
     report = Report(tuple(results))
+    left_out = f"; {deferred} left out, deferred on the GPU until stage 5 (gpu_deferred)" if deferred else ""
     _LOGGER.info(
         f"checked {len(results)} cases against {reference}: {report.count('fail')} failed, "
-        f"{report.count('unsupported')} unsupported, {report.count('skipped')} skipped"
+        f"{report.count('unsupported')} unsupported, {report.count('skipped')} skipped{left_out}"
     )
     return report
 

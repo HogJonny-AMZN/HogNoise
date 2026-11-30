@@ -23,12 +23,12 @@ from numpy.typing import NDArray
 
 from hog_noise import tables
 from hog_noise.backends import Backend, register
-from hog_noise.params import NoiseParams
+from hog_noise.params import FractalType, NoiseParams
 from hog_noise.samplers import CAPABILITY
 
 _MODULE_NAME = "hog_noise.gpu"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: Part of an adapter's name: the first adapter whose name contains it is used instead of wgpu's default.
@@ -126,10 +126,16 @@ GRADIENT_REFUSAL = (
     "wgpu: no gradient on the GPU yet: it comes in stage 5 of Docs/design/2026-11-28-analytic-derivatives.md; "
     "the numba and numpy rungs have it"
 )
+#: Why the wgpu rung and `pack_params` refuse the slope-damped fractal until the derivatives design's stage 5: the
+#: WGSL has no branch for it, and its fractal loops end in a bare ``else`` that would run PingPong (decision T4).
+SLOPE_DAMPED_REFUSAL = (
+    "wgpu: no slope-damped fractal on the GPU yet: it comes in stage 5 of "
+    "Docs/design/2026-11-28-analytic-derivatives.md; the numba and numpy rungs have it"
+)
 WORKGROUP = 64
 _MAX_GROUPS = 65535
 #: The shader's ``Params`` struct, field for field in `NoiseParams.kernel_args()` order: ``i`` an i32, ``f`` an f32.
-PARAM_KINDS = "ifiiifffffiifiifiiififfifff"
+PARAM_KINDS = "ifiiifffffiifiifiiififfiffff"
 ENTRY_POINTS = ("sample_points_3d", "sample_points_2d", "sample_grid", "warp_points_3d", "warp_points_2d")
 #: The `GpuSampler` method that dispatches each entry point: a refusal names the call its caller made.
 _METHODS = {
@@ -141,11 +147,21 @@ _METHODS = {
 }
 
 
+def _refuse_slope_damped(params: NoiseParams) -> None:
+    """`SLOPE_DAMPED_REFUSAL` as a NotImplementedError for the slope-damped fractal; nothing for any other type."""
+    if params.fractal_type == FractalType.SLOPE_DAMPED:
+        raise NotImplementedError(SLOPE_DAMPED_REFUSAL)
+
+
 def pack_params(params: NoiseParams) -> bytes:
     """The ``Params`` uniform: `kernel_args()` with the seed wrapped to i32, little-endian, padded to 16 bytes.
 
     The documented way a host running the emitted shaders fills binding 0; needs no ``wgpu`` (``shaders/README.md``).
+
+    :raises NotImplementedError: For the slope-damped fractal, `SLOPE_DAMPED_REFUSAL`: the shader has no branch for
+        it and would run PingPong (decision T4 of the slope-damped fractal's spec).
     """
+    _refuse_slope_damped(params)
     args = list(params.kernel_args())
     args[0] = ((int(args[0]) + 0x80000000) & 0xFFFFFFFF) - 0x80000000
     values = [int(a) if kind == "i" else float(a) for kind, a in zip(PARAM_KINDS, args, strict=True)]
@@ -293,6 +309,7 @@ class GpuSampler:
     name = "wgpu"
 
     def __init__(self, params: NoiseParams) -> None:
+        _refuse_slope_damped(params)  # before any device, so the refusal needs no wgpu
         for field in ("octaves", "perturb_octaves"):
             value = getattr(params, field)
             if value > MAX_OCTAVES:

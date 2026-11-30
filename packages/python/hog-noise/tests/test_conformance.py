@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from hog_noise_repo import VECTORS as VECTORS_ROOT
 
-from hog_noise import conformance
+from hog_noise import FractalType, NoiseParams, conformance, vectorized
 from hog_noise.conformance import Bound
 
 
@@ -214,6 +214,24 @@ def test_a_malformed_case_is_refused_by_a_filtered_load_as_by_a_full_one(tmp_pat
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(conformance.ConformanceError, match=f"hog/t/f/p3/gradient: {says}"):
         conformance.load(root, **filters)
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"noise_type": "CELLULAR"}, "NotImplementedError: .*cellular"),
+        ({"domain_warp": "OPEN_SIMPLEX2"}, "NotImplementedError: .*domain warp"),
+        ({"noise_type": "WHITE_NOISE"}, "ValueError: .*white noise"),
+        ({"slope_damping": -1.0}, "ValueError: slope_damping"),
+    ],
+    ids=["cellular", "warp", "white noise", "negative k"],
+)
+def test_a_slope_damped_record_construction_refuses_is_a_conformance_error_naming_the_case(tmp_path, changes, error):
+    """The build's review on #78: a NotImplementedError escaped `load` bare, naming no case."""
+    params = {"seed": 1, "frequency": 0.01, "fractal_type": "SLOPE_DAMPED", **changes}
+    root = make_vectors(tmp_path, [a_case("hog/t/sd/p3", "hog/sd.f32", params=params)], {"hog/sd.f32": np.zeros(4)})
+    with pytest.raises(conformance.ConformanceError, match=f"hog/t/sd/p3: malformed \\({error}"):
+        conformance.load(root)
 
 
 def test_a_tolerance_meeting_a_gradient_case_says_to_load_the_tolerance_outputs(tmp_path):
@@ -530,10 +548,21 @@ def real():
     return conformance.load(REAL)
 
 
-def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(real):
-    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; and the
-    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives)."""
-    hog_only = [c for c in real.cases if c.source.get("hog_only") and c.output != "gradient"]
+def test_the_hog_set_has_the_48_hog_only_value_cases_the_64_gradient_cases_and_the_24_slope_damped(real):
+    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; the
+    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives); and stage 2's
+    slope-damped cases, counted apart, every one hog-only noise under the library ``slope_damped`` (no original has
+    the fractal), each proven within its bound when it was generated."""
+    damped = [c for c in real.cases if c.params.fractal_type == FractalType.SLOPE_DAMPED]
+    assert len(damped) == 24 and sum(c.point_set == "scatter_3d" for c in damped) == 14
+    assert all(c.set == "hog" and c.output == "noise" and c.source.get("hog_only") for c in damped)
+    assert {c.source["library"] for c in damped} == {"slope_damped"}
+    assert all(c.source["proof"]["worst"] <= vectorized.SLOPE_DAMPED_BOUND for c in damped)
+    hog_only = [
+        c
+        for c in real.cases
+        if c.source.get("hog_only") and c.output != "gradient" and c.params.fractal_type != FractalType.SLOPE_DAMPED
+    ]
     assert sum(c.point_set == "scatter_2d" and c.id.startswith("hog/fns/") for c in hog_only) == 46
     assert sorted(c.id for c in hog_only if c.point_set == "genasgrid_0.7_1.0_1.3") == [
         "hog/fnl/genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",
@@ -542,6 +571,20 @@ def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(r
     assert len(hog_only) == 48
     gradients = [c for c in real.cases if c.output == "gradient"]
     assert len(gradients) == 64 and all(c.source.get("hog_only") and c.set == "hog" for c in gradients)
+
+
+def test_the_cases_a_gpu_run_leaves_out_are_exactly_the_slope_damped_ones(real):
+    """
+    The slope-damped fractal's T5, by count and by id: the cases `gpu_deferred` holds for are the ones whose manifest
+    record names the slope-damped fractal, read from the JSON and not through `gpu_deferred`, and every one is a hog
+    case (no original has the fractal).
+    """
+    manifest = json.loads((REAL / "manifest.json").read_text(encoding="utf-8"))
+    slope_damped = sorted(c["id"] for c in manifest["cases"] if c["params"].get("fractal_type") == "SLOPE_DAMPED")
+    deferred = sorted(c.id for c in real.cases if conformance.gpu_deferred(c))
+    assert len(deferred) == len(slope_damped)
+    assert deferred == slope_damped
+    assert all(real.case(case_id).set == "hog" for case_id in deferred)
 
 
 def test_a_seed_off_by_one_fails_hog(real):
@@ -942,6 +985,54 @@ def test_a_malformed_tolerance_fails_at_load_naming_the_part(tmp_path, rules, to
     v = conformance.load(root)
     with pytest.raises(conformance.ConformanceError, match=says):
         conformance.Tolerance.load(write_tolerance(root, rules, **top), v)
+
+
+# -------------------------------------------------------------------------
+# the slope-damped fractal's T5: one function says which cases a GPU run leaves out until stage 5
+SLOPE_DAMPED = {"seed": 1, "frequency": 0.01, "noise_type": "PERLIN", "fractal_type": "SLOPE_DAMPED"}
+
+
+@pytest.mark.parametrize("fractal_type", list(FractalType), ids=lambda t: t.name)
+def test_gpu_deferred_is_true_for_the_slope_damped_fractal_alone(fractal_type):
+    case = conformance.Case(
+        id="hog/t/f/p3",
+        set="hog",
+        source={},
+        params=NoiseParams(fractal_type=fractal_type),
+        point_set="p3",
+        output="noise",
+        file="h/f.f32",
+        compare={"kind": "points"},
+        values=np.zeros(4, np.float32),
+    )
+    assert conformance.gpu_deferred(case) is (fractal_type == FractalType.SLOPE_DAMPED)
+
+
+def _with_a_deferred_case(tmp_path):
+    """A hog set of one feature the GPU runs, ``t/f``, and one slope-damped feature it defers, ``slope_damped/s``."""
+    cases = [a_case("hog/t/f/p3", "h/f.f32"), a_case("hog/slope_damped/s/p3", "h/s.f32", params=SLOPE_DAMPED)]
+    root = make_vectors(tmp_path, cases, {"h/f.f32": np.zeros(4, np.float32), "h/s.f32": np.zeros(4, np.float32)})
+    return root, conformance.load(root, outputs=conformance.TOLERANCE_OUTPUTS)
+
+
+def test_a_run_judged_by_a_tolerance_leaves_the_deferred_cases_out(tmp_path):
+    """The wgpu run and the host runs: no rule is needed for a deferred case, and the report is complete without it."""
+    root, v = _with_a_deferred_case(tmp_path)
+    tol = conformance.Tolerance.load(write_tolerance(root, [CONTINUOUS]), v)
+    report = conformance.check(_values(np.zeros(4, np.float32)), v, tolerance=tol)
+    assert [r.id for r in report.results] == ["hog/t/f/p3"]
+    assert report.ok and report.complete, report.table()
+    # without a tolerance, a CPU run judges it by its own bound
+    assert [r.id for r in conformance.check(_values(np.zeros(4, np.float32)), v).results] == [
+        "hog/slope_damped/s/p3",
+        "hog/t/f/p3",
+    ]
+
+
+def test_a_tolerance_rule_cannot_name_a_feature_the_gpu_defers(tmp_path):
+    root, v = _with_a_deferred_case(tmp_path)
+    with pytest.raises(conformance.ConformanceError, match="'slope_damped/s' names no hog feature the GPU runs"):
+        conformance.Tolerance.load(write_tolerance(root, [CONTINUOUS, dict(CONTINUOUS, feature="slope_damped/s")]), v)
 
 
 def test_a_tolerance_judges_the_hog_set_alone_and_takes_no_bound(tmp_path):

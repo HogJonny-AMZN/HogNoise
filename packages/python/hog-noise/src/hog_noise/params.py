@@ -18,7 +18,7 @@ from enum import Enum, IntEnum
 
 _MODULE_NAME = "hog_noise.params"
 __version__ = "0.1.0"
-__updated__ = "2026-11-13"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 
@@ -46,6 +46,7 @@ class FractalType(IntEnum):
     DOMAIN_WARP_INDEPENDENT = 5
     BILLOW = 6  # FastNoiseSIMD's (Phase C); past FastNoiseLite's range, which has no billow
     RIGID_MULTI = 7  # FastNoiseSIMD's RigidMulti (Phase C): 1 - |n|, later octaves subtracted, unnormalised; not Ridged
+    SLOPE_DAMPED = 8  # HogNoise's own, no FastNoise original: Quilez's FBm damped by its slope (derivatives, stage 2)
 
 
 class Rotation3D(IntEnum):
@@ -170,6 +171,8 @@ FRACTAL_TYPE_NAMES: dict[str, FractalType] = {
     "billow": FractalType.BILLOW,  # Phase C, 2026-09-28
     "domain_warp_progressive": FractalType.DOMAIN_WARP_PROGRESSIVE,  # Phase B, next after OpenSimplex2S
     "domain_warp_independent": FractalType.DOMAIN_WARP_INDEPENDENT,
+    "slope_damped": FractalType.SLOPE_DAMPED,  # derivatives, stage 2: HogNoise's own
+    "slopedamped": FractalType.SLOPE_DAMPED,
 }
 
 CELLULAR_DISTANCE_NAMES: dict[str, CellularDistance] = {
@@ -218,8 +221,41 @@ IMPLEMENTED_FRACTAL_TYPES = frozenset(
         FractalType.DOMAIN_WARP_INDEPENDENT,
         FractalType.BILLOW,  # Phase C, 2026-09-28
         FractalType.RIGID_MULTI,
+        FractalType.SLOPE_DAMPED,  # derivatives, stage 2, 2026-11-30
     }
 )
+
+#: The derivatives design, whose stages lift the slope-damped fractal's refusals.
+_DERIVATIVES_DESIGN = "Docs/design/2026-11-28-analytic-derivatives.md"
+
+
+def slope_damped_refusal(
+    noise_type: NoiseType, domain_warp: DomainWarpType, perturb: PerturbType
+) -> NotImplementedError | ValueError | None:
+    """
+    Why the slope-damped fractal cannot run with these, as the exception construction raises, or None when it can.
+
+    It damps by the octaves' gradients, so it refuses what has no gradient yet, in `gradient_refusal`'s order: white
+    noise (never), a domain warp and a perturb (stage 3), cellular noise (stage 4).
+    """
+    if noise_type == NoiseType.WHITE_NOISE:
+        return ValueError(
+            "the slope-damped fractal cannot take white noise, and never will: white noise has no derivative"
+        )
+    if domain_warp != DomainWarpType.NONE:
+        return NotImplementedError(
+            f"the slope-damped fractal under a domain warp comes in stage 3 of {_DERIVATIVES_DESIGN}"
+        )
+    if perturb != PerturbType.NONE:
+        return NotImplementedError(
+            f"the slope-damped fractal under a perturb comes in stage 3 of {_DERIVATIVES_DESIGN}"
+        )
+    if noise_type == NoiseType.CELLULAR:
+        return NotImplementedError(
+            f"the slope-damped fractal over cellular noise comes in stage 4 of {_DERIVATIVES_DESIGN}"
+        )
+    return None
+
 
 #: Known names whose kernel has not been ported yet, by the phase that ports them (pre-ADR 4.2).
 #: Empty since Phase C began; the machinery stays for Phase D.
@@ -326,6 +362,10 @@ class NoiseParams:
     :param perturb_frequency: The perturb lattice's frequency relative to the noise's; 0.5 is FNS's default.
     :param perturb_octaves: Octaves for the fractal perturb modes; with `perturb_lacunarity` and `perturb_gain`.
     :param perturb_normalise_length: For the normalise modes, the point's length in coordinate units after.
+    :param slope_damping: The slope-damped fractal's strength ``k`` in ``amp * n / (1 + k |d|^2)``, where ``d`` is the
+        sum of the octaves' own gradients so far; 0 is FBm. Read only by that fractal; see
+        ``Docs/design/2026-11-30-slope-damped-fractal.md``. Finite and at least 0, whatever the fractal: a negative
+        ``k`` would make an octave larger and NaN every value NaN, so either is refused with a ``ValueError``.
     """
 
     seed: int = 1337
@@ -354,13 +394,20 @@ class NoiseParams:
         NoiseType.OPEN_SIMPLEX2
     )  # after the fields that predate it: positional callers keep their order
     cellular_lookup_frequency: float = 0.2
+    slope_damping: float = 1.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "noise_type", NoiseType(self.noise_type))
         object.__setattr__(self, "fractal_type", FractalType(self.fractal_type))
-        object.__setattr__(self, "rotation_3d", Rotation3D(self.rotation_3d))
         object.__setattr__(self, "domain_warp", DomainWarpType(self.domain_warp))
         object.__setattr__(self, "perturb", PerturbType(self.perturb))
+        if not 0.0 <= float(self.slope_damping) < float("inf"):  # NaN fails the comparison too (the build's review)
+            raise ValueError(f"slope_damping must be finite and at least 0; got {self.slope_damping!r}")
+        if self.fractal_type == FractalType.SLOPE_DAMPED:  # refused before anything else is computed (T2, T3)
+            refusal = slope_damped_refusal(self.noise_type, self.domain_warp, self.perturb)
+            if refusal is not None:
+                raise refusal
+        object.__setattr__(self, "rotation_3d", Rotation3D(self.rotation_3d))
         object.__setattr__(self, "perturb_octaves", max(1, int(self.perturb_octaves)))
         object.__setattr__(self, "cellular_distance", CellularDistance(self.cellular_distance))
         object.__setattr__(self, "cellular_return", CellularReturn(self.cellular_return))
@@ -437,7 +484,8 @@ class NoiseParams:
         weighted_strength, ping_pong_strength, fractal_bounding, cellular_distance,
         cellular_return, cellular_jitter, transform_3d, domain_warp, warp_amp, warp_fractal,
         warp_transform_3d, cellular_lookup_type, cellular_lookup_frequency, perturb, perturb_amp,
-        perturb_frequency, perturb_octaves, perturb_lacunarity, perturb_gain, perturb_normalise_length``.
+        perturb_frequency, perturb_octaves, perturb_lacunarity, perturb_gain, perturb_normalise_length,
+        slope_damping``.
         ``fractal_type`` here is
         `noise_fractal_type`; ``warp_amp`` is the
         amplitude already scaled by `fractal_bounding`. The 2D kernels take everything but the two
@@ -471,6 +519,7 @@ class NoiseParams:
             float(self.perturb_lacunarity),
             float(self.perturb_gain),
             float(self.perturb_normalise_length),
+            float(self.slope_damping),
         )
 
     def replace(self, **changes: object) -> "NoiseParams":
@@ -498,7 +547,9 @@ class NoiseParams:
         integer field takes an ``int``, a float field an ``int`` or ``float``, and a ``bool`` is neither.
 
         :raises ValueError: An unknown key, a value that is not a member name of its enum, or a value of the wrong
-            type; the message names the field.
+            type; the message names the field. Also whatever construction refuses as a value, as `NoiseParams` does.
+        :raises NotImplementedError: A combination construction refuses as not built yet, such as the slope-damped
+            fractal over cellular noise, a warp or a perturb.
         """
         fields = {field.name: field for field in dataclasses.fields(cls)}
         unknown = sorted(set(data) - set(fields))

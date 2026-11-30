@@ -60,14 +60,14 @@ def _configs():
 CONFIGS = list(_configs())
 
 
-def driver_args(params: NoiseParams, dims: int) -> list:
-    """The drivers' scalars, frequency as float32; the 2D drivers take no transforms."""
+def driver_args(params: NoiseParams, dims: int, value: bool = False) -> list:
+    """The drivers' scalars, frequency as float32; 2D takes no transforms; only value drivers take slope_damping."""
     k = params.kernel_args()
-    args = [k[0], np.float32(k[1]), *k[2:]]
+    args = [k[0], np.float32(k[1]), *k[2:27]]  # the gradient drivers take no slope_damping
     if dims == 2:
         del args[13]  # transform_3d
         del args[16]  # warp_transform_3d, after the first delete
-    return args
+    return [*args, k[27]] if value else args
 
 
 def numpy_with_gradient(params: NoiseParams, dims: int):
@@ -81,7 +81,7 @@ def numpy_with_gradient(params: NoiseParams, dims: int):
 def numpy_values(params: NoiseParams, dims: int):
     values = np.empty(N, np.float32)
     driver = vectorized.sample_2d if dims == 2 else vectorized.sample_3d
-    driver(*AXES[:dims], values, *driver_args(params, dims))
+    driver(*AXES[:dims], values, *driver_args(params, dims, value=True))
     return values
 
 
@@ -190,7 +190,7 @@ def test_the_numba_gradient_call_returns_sample_points_values_bit_for_bit(dims, 
     values, _gradient = numba_with_gradient(params, dims)
     expected = np.empty(N, np.float32)
     driver = scalar.sample_2d if dims == 2 else scalar.sample_3d
-    driver(*AXES[:dims], expected, *driver_args(params, dims))
+    driver(*AXES[:dims], expected, *driver_args(params, dims, value=True))
     assert np.array_equal(values, expected)
 
 
@@ -278,10 +278,11 @@ def test_a_sampler_refuses_a_configuration_without_a_gradient_before_any_work(ru
     ],
 )
 def test_a_gradient_call_with_mismatched_arrays_is_refused_naming_the_shapes(call, says):
+    # Zeros, not np.empty: two cases cast an array, and uninitialised bits can be a signalling NaN that warns.
     sampler = make_sampler(NoiseParams(), backend="numpy")[0]
-    values = np.empty(N, np.float32)
+    values = np.zeros(N, np.float32)
     with pytest.raises(ValueError, match=says):
-        call(sampler, values, np.empty((N, 3), np.float32), np.empty((N, 2), np.float32))
+        call(sampler, values, np.zeros((N, 3), np.float32), np.zeros((N, 2), np.float32))
 
 
 @pytest.mark.parametrize("which", ["out", "out_gradient"])
