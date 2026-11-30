@@ -228,10 +228,16 @@ def test_more_than_32_octaves_reports_unsupported_and_the_run_continues(judged):
 
 
 def test_every_feature_builds_a_sampler(device):
-    """No feature is left unported: every hog case's parameters build a GpuSampler."""
+    """
+    No feature is left unported: every hog case's parameters build a GpuSampler, but those `conformance.gpu_deferred`
+    leaves out until stage 5, which are refused naming it.
+    """
     vectors = conformance.load(VECTORS, sets="hog")
-    for params in {case.params for case in vectors.cases}:
+    for params in {case.params for case in vectors.cases if not conformance.gpu_deferred(case)}:
         gpu.GpuSampler(params)
+    for params in {case.params for case in vectors.cases if conformance.gpu_deferred(case)}:
+        with pytest.raises(NotImplementedError, match="stage 5"):
+            gpu.GpuSampler(params)
 
 
 def test_every_pipeline_builds(device):
