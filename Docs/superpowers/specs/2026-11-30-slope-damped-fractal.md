@@ -1,6 +1,6 @@
 # Spec: derivatives, stage 2: the slope-damped fractal
 
-**Status:** Proposed 2026-11-30, with five decisions for the owner, each with a recommendation. Written from
+**Status:** Accepted 2026-11-30 by the owner's merge of [PR #75](https://github.com/HogJonny-AMZN/HogNoise/pull/75), T1 to T5 as recommended. Written from
 [the slope-damped fractal's design](../../design/2026-11-30-slope-damped-fractal.md), Accepted 2026-11-30 with SD1 to
 SD5 as recommended, stage 2 of [the derivatives design](../../design/2026-11-28-analytic-derivatives.md).
 **Board:** [`2026-11-01-derivatives-4d-tileable`](../../plan/board/2026-11-01-derivatives-4d-tileable.md)
@@ -136,7 +136,7 @@ for each octave:
 
 ## Decisions
 
-Five, each with a recommendation. They are the owner's.
+Five, each with a recommendation, accepted as recommended by the owner's merge of [PR #75](https://github.com/HogJonny-AMZN/HogNoise/pull/75).
 
 | # | Question | Recommended | The alternative |
 | --- | --- | --- | --- |
