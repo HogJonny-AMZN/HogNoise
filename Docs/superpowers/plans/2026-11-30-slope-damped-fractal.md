@@ -203,8 +203,8 @@ commands, then a commit. The code is read and reviewed there, where it ran (deci
 
 ### Task 9: review, then out of draft
 
-- [ ] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
-- [ ] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
+- [x] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
+- [x] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
 - [ ] **Step 3:** `gh pr ready`, read CI on every leg: the wgpu run and the three host jobs are the first runs of the
   deferral on a real GPU and real shader hosts (the trial's machine had no `[gpu]` extra and no built harnesses).
   Assess the automated review. The owner merges.
@@ -219,7 +219,8 @@ In [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78), on a branch from
 | 1, 6 | the branch | `make shaders` with naga 29.0.2 and `hog-noise-vectors --set hog` (456 hog cases, the slope-damped 24 proven, worst 2.94e-8): both manifests byte for byte the committed ones, no other file written |
 | 7 | the branch | `make check` 9 of 9, 4,166 passed, 177 skipped. With every extra and the RTX 5090, 4,197 passed, 145 skipped, and `test_warm_start_from_cache_is_fast` failed once at 7.37 s against its 5 s bound, then passed alone twice (2.8 s, 2.1 s): [the warm-start row](../../plan/board/2026-11-21-warm-start-test-crashes-blind-under-xdist.md)'s load sensitivity, its second day |
 | Not covered | `86de1e2` | The warning at `test_gradients.py:274` is stage 1's test: `np.empty` arrays cast to float64, whose uninitialised bits can be a signalling NaN. Zeros instead; the five cases pass under `-W error` |
-| 8 | this commit | The row, the handoff, the journal, the warm-start row; this plan's ticks |
+| 8 | `722613a` | The row, the handoff, the journal, the warm-start row; this plan's ticks |
+| 9 | `53195e7` | The deliberate review, lowest metric 5 (error handling), two findings, each probed by the reviewer: `conformance.load` let construction's `NotImplementedError` escape bare (a slope-damped record over cellular, a warp or a perturb), and `slope_damping` took any value (`k = -1` gave -1269, NaN every value NaN). Caught as malformed naming the case; a negative or non-finite `k` refused under any fractal (a decision in the pull request). Each test fails against the code before its fix (2 of 4, 11 of 16). `make check` 9 of 9, 4,216 passed, 145 skipped, every extra installed |
 
 ## The trial
 
