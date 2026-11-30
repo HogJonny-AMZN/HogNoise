@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 
 from hog_noise import (
+    HAVE_NUMBA,
     DomainWarpType,
     FractalType,
     NoiseParams,
@@ -21,9 +22,12 @@ from hog_noise import (
     parse_fractal_type,
     vectorized,
 )
+from hog_noise.samplers import grid_points
 
-#: The rungs that have the type. numba joins in the trial's Task 3.
-RUNGS = ["numpy"]
+_NEEDS_NUMBA = pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed; this is the compiled rung's test")
+
+#: The rungs that have the type.
+RUNGS = ["numpy", pytest.param("numba", marks=_NEEDS_NUMBA)]
 
 #: The vectors' scatter points (`gen_noise_vectors.coordinates`): RandomState(7), x and z within 4,096, y within 256.
 _RNG = np.random.RandomState(7)
@@ -137,6 +141,57 @@ def test_the_damping_is_live(rung, dims, params):
     axes = VECTOR_POINTS[dims]
     damped = sample(params.replace(slope_damping=1.0), axes, rung)
     assert not np.array_equal(damped, sample(params.replace(slope_damping=0.0), axes, rung))
+
+
+# -------------------------------------------------------------------------
+# acceptance 4: the numba rung equals the numpy base, bit for bit (fastmath off, the same float64 expressions)
+@_NEEDS_NUMBA
+@pytest.mark.parametrize(("dims", "params"), CONFIGS)
+def test_numba_equals_numpy_bit_for_bit_on_the_vectors_points(dims, params):
+    axes = VECTOR_POINTS[dims]
+    assert np.array_equal(sample(params, axes, "numba"), sample(params, axes, "numpy"))
+
+
+@_NEEDS_NUMBA
+@pytest.mark.parametrize("variant", FAR_VARIANTS)
+@pytest.mark.parametrize(("dims", "params"), CONFIGS)
+def test_numba_equals_numpy_bit_for_bit_on_a_second_sample_far_from_them(dims, params, variant):
+    axes = FAR_POINTS[dims]
+    params = params.replace(**variant)
+    assert np.array_equal(sample(params, axes, "numba"), sample(params, axes, "numpy"))
+
+
+#: The grid's and the single point's configurations: 3D, where both reach `scalar.fractal3`, one per transform kind.
+GRID_CONFIGS = [
+    pytest.param(_params(NoiseType.OPEN_SIMPLEX2), id="OPEN_SIMPLEX2"),
+    pytest.param(_params(NoiseType.PERLIN, rotation_3d=Rotation3D.IMPROVE_XZ_PLANES), id="PERLIN-IMPROVE_XZ_PLANES"),
+]
+
+
+@pytest.mark.parametrize("rung", RUNGS)
+@pytest.mark.parametrize("params", GRID_CONFIGS)
+def test_sample_grid_equals_the_points_it_stands_for(rung, params):
+    """`sample_grid`'s contract (test_kernels): exact against `sample_points` over the same float32 coordinates."""
+    start, shape, scales = (-64, 3, -64), (40, 2, 48), (1.0, 0.5, 2.0)
+    sampler = make_sampler(params, backend=rung)[0]
+    grid = sampler.sample_grid(start, shape, scales)
+    xs, ys, zs = grid_points(start, shape, scales)
+    assert np.array_equal(grid.ravel(), sampler.sample_points(xs, ys, zs, np.empty(len(xs), np.float32)))
+    assert np.array_equal(grid, make_sampler(params, backend="numpy")[0].sample_grid(start, shape, scales))
+
+
+@pytest.mark.parametrize("rung", RUNGS)
+@pytest.mark.parametrize("params", GRID_CONFIGS)
+def test_the_single_point_sample_rounds_to_the_numpy_base(rung, params):
+    """
+    The scalar entry, `sample_one_3d` on both rungs (compiled when numba is installed), at points float32 holds
+    exactly: its float64, rounded to float32 as the batch drivers store it, is the numpy base's value.
+    """
+    xs, ys, zs = (np.array(v, np.float32) for v in ((12.5, -300.25, 4000.0), (-3.25, 0.0, 77.5), (7.0, -2048.0, 0.5)))
+    base = sample(params, (xs, ys, zs), "numpy")
+    sampler = make_sampler(params, backend=rung)[0]
+    single = np.array([sampler.sample(float(x), float(y), float(z)) for x, y, z in zip(xs, ys, zs, strict=True)])
+    assert np.array_equal(single.astype(np.float32), base)
 
 
 @pytest.mark.parametrize(

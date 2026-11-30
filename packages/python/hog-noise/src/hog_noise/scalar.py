@@ -1758,11 +1758,23 @@ def fractal2(
         return noise_single2(noise_type, seed, x, y, cd, cr, cj, cl, cf)
     total = 0.0
     amp = 1.0 if fractal_type == FRACTAL_RIGID_MULTI else bounding
+    dx = 0.0  # the slope-damped fractal's octave gradients summed, float64 (vectorized._fractal's d)
+    dy = 0.0
+    gx = 0.0
+    gy = 0.0
     for octave in range(octaves):
         n = noise_single2(noise_type, seed, x, y, cd, cr, cj, cl, cf)
+        if fractal_type == FRACTAL_SLOPE_DAMPED:  # the same seed as n's, in the caller's axes (the spec's F2)
+            gx, gy = noise_gradient2(noise_type, seed, x, y)
+            gx, gy = _transform2_gradient(noise_type, gx, gy)
         seed += 1
         if fractal_type == FRACTAL_FBM:
             total += n * amp
+            amp *= _lerp(1.0, min(n + 1.0, 2.0) * 0.5, weighted)
+        elif fractal_type == FRACTAL_SLOPE_DAMPED:  # Quilez's: each octave over 1 + k |d|^2; FBm's weight from n
+            dx += gx
+            dy += gy
+            total += amp * n / (1.0 + slope_damping * (dx * dx + dy * dy))
             amp *= _lerp(1.0, min(n + 1.0, 2.0) * 0.5, weighted)
         elif fractal_type == FRACTAL_RIDGED:
             n = abs(n)
@@ -1812,11 +1824,25 @@ def fractal3(
         return noise_single3(noise_type, seed, x, y, z, cd, cr, cj, cl, cf)
     total = 0.0
     amp = 1.0 if fractal_type == FRACTAL_RIGID_MULTI else bounding
+    dx = 0.0  # the slope-damped fractal's octave gradients summed, float64 (vectorized._fractal's d)
+    dy = 0.0
+    dz = 0.0
+    gx = 0.0
+    gy = 0.0
+    gz = 0.0
     for octave in range(octaves):
         n = noise_single3(noise_type, seed, x, y, z, cd, cr, cj, cl, cf)
+        if fractal_type == FRACTAL_SLOPE_DAMPED:  # the same seed as n's, in the noise's own axes: rotations (F2)
+            gx, gy, gz = noise_gradient3(noise_type, seed, x, y, z)
         seed += 1
         if fractal_type == FRACTAL_FBM:
             total += n * amp
+            amp *= _lerp(1.0, (n + 1.0) * 0.5, weighted)
+        elif fractal_type == FRACTAL_SLOPE_DAMPED:  # Quilez's: each octave over 1 + k |d|^2; FBm's weight from n
+            dx += gx
+            dy += gy
+            dz += gz
+            total += amp * n / (1.0 + slope_damping * ((dx * dx + dy * dy) + dz * dz))
             amp *= _lerp(1.0, (n + 1.0) * 0.5, weighted)
         elif fractal_type == FRACTAL_RIDGED:
             n = abs(n)
