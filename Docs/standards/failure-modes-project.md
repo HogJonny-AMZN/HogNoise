@@ -69,6 +69,12 @@ one gets a comment pointing there.
 second pass was pushed to its branch at 03:36Z, and four resolved threads said "fixed in 2895e40" about text that was not
 on `main`. It was caught only because the "deleted" branch still showed on the remote, and landed in
 [PR #13](https://github.com/HogJonny-AMZN/HogNoise/pull/13). Not mechanised: the state check is one command, run by hand.
+**Recurred** 2026-11-30: [PR #73](https://github.com/HogJonny-AMZN/HogNoise/pull/73) merged at 06:36:23 UTC, and the
+commit boarding Inigo Quilez's noise was made at 06:37:20 on its branch without reading the state. The remote branch
+still ends at the merged commit, so it never reached GitHub, yet the agent told the owner it was in #73 with its checks
+green. It was caught at the next session step, which read the state first, and it lands in the status fix after #73. A
+second miss makes this worth mechanising: a pre-push check that asks the forge whether the branch's pull request is
+still open, proposed to the owner.
 
 ### P-6 · A spec describes today's code from memory
 

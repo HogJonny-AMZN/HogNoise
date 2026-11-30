@@ -1,6 +1,6 @@
 # The slope-damped fractal: its formula and its parameter
 
-**Status:** Proposed 2026-11-30, with five decisions for the owner, each with a recommendation. Stage 2 of
+**Status:** Accepted 2026-11-30 by the owner's merge of [PR #73](https://github.com/HogJonny-AMZN/HogNoise/pull/73), SD1 to SD5 as recommended. Stage 2 of
 [the derivatives design](2026-11-28-analytic-derivatives.md), Accepted 2026-11-28, which left this fractal's "formula
 and parameters" to "its own short design". This is that design; its spec and plan follow it.
 **Board:** [`2026-11-01-derivatives-4d-tileable`](../plan/board/2026-11-01-derivatives-4d-tileable.md)
