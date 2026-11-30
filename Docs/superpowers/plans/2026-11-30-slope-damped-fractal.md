@@ -205,7 +205,7 @@ commands, then a commit. The code is read and reviewed there, where it ran (deci
 
 - [x] **Step 1:** the `local-review` skill on the diff; its table in the pull request's *Review*.
 - [x] **Step 2:** fix every finding below 7 or say why not; re-run the gate.
-- [ ] **Step 3:** `gh pr ready`, read CI on every leg: the wgpu run and the three host jobs are the first runs of the
+- [x] **Step 3:** `gh pr ready`, read CI on every leg: the wgpu run and the three host jobs are the first runs of the
   deferral on a real GPU and real shader hosts (the trial's machine had no `[gpu]` extra and no built harnesses).
   Assess the automated review. The owner merges.
 
@@ -221,6 +221,7 @@ In [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78), on a branch from
 | Not covered | `86de1e2` | The warning at `test_gradients.py:274` is stage 1's test: `np.empty` arrays cast to float64, whose uninitialised bits can be a signalling NaN. Zeros instead; the five cases pass under `-W error` |
 | 8 | `722613a` | The row, the handoff, the journal, the warm-start row; this plan's ticks |
 | 9 | `53195e7` | The deliberate review, lowest metric 5 (error handling), two findings, each probed by the reviewer: `conformance.load` let construction's `NotImplementedError` escape bare (a slope-damped record over cellular, a warp or a perturb), and `slope_damping` took any value (`k = -1` gave -1269, NaN every value NaN). Caught as malformed naming the case; a negative or non-finite `k` refused under any fractal (a decision in the pull request). Each test fails against the code before its fix (2 of 4, 11 of 16). `make check` 9 of 9, 4,216 passed, 145 skipped, every extra installed |
+| 9 | `11614a0` | Out of draft; CI 18 of 18, the first runs of the deferral on a real GPU (wgpu on llvmpipe, WARP and Metal) and on the shader hosts (HLSL on WARP, SPIR-V on lavapipe, GLSL on llvmpipe). No automated review was posted |
 
 ## The trial
 
