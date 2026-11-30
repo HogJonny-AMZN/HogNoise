@@ -1285,7 +1285,9 @@ def _transform3(transform: int, x, y, z):
     return x, y, z
 
 
-def _fractal(single, coords, fractal_type, seed, octaves, lacunarity, gain, weighted, ping_pong, bounding, is_3d):
+def _fractal(
+    single, coords, fractal_type, seed, octaves, lacunarity, gain, weighted, ping_pong, bounding, is_3d, slope_damping
+):
     if fractal_type == FRACTAL_NONE:
         return single(seed, *coords)
     total = np.zeros(coords[0].shape, dtype=np.float64)
@@ -1352,6 +1354,7 @@ def sample_2d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """Fill ``out`` with 2D noise; same contract as `scalar.sample_2d`."""
     seed = _wrap32_scalar(int(seed))
@@ -1391,7 +1394,18 @@ def sample_2d(
     x, y = _transform2(int(noise_type), x, y)
     single = _single2(int(noise_type), cd, cr, cj, lookup_type, lookup_freq)
     out[...] = _fractal(
-        single, (x, y), int(fractal_type), seed, int(octaves), lacunarity, gain, weighted, ping_pong, bounding, False
+        single,
+        (x, y),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        ping_pong,
+        bounding,
+        False,
+        slope_damping,
     )
     return out
 
@@ -1428,6 +1442,7 @@ def sample_3d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """Fill ``out`` with 3D noise; same contract as `scalar.sample_3d`."""
     seed = _wrap32_scalar(int(seed))
@@ -1472,7 +1487,18 @@ def sample_3d(
     x, y, z = _transform3(int(transform), x, y, z)
     single = _single3(int(noise_type), cd, cr, cj, lookup_type, lookup_freq)
     out[...] = _fractal(
-        single, (x, y, z), int(fractal_type), seed, int(octaves), lacunarity, gain, weighted, ping_pong, bounding, True
+        single,
+        (x, y, z),
+        int(fractal_type),
+        seed,
+        int(octaves),
+        lacunarity,
+        gain,
+        weighted,
+        ping_pong,
+        bounding,
+        True,
+        slope_damping,
     )
     return out
 
@@ -1567,6 +1593,7 @@ def sample_grid(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """The grid driver over materialised coordinates; same contract as `scalar.sample_grid`."""
     nx, ny, nz = out.shape
@@ -1607,6 +1634,7 @@ def sample_grid(
         perturb_lacunarity,
         perturb_gain,
         perturb_normalise,
+        slope_damping,
     )
     return out
 
@@ -2542,6 +2570,7 @@ def sample_points_float64(params, xs, ys, zs=None) -> NDArray[np.float64]:
         float(params.ping_pong_strength),
         params.fractal_bounding,
         zs is not None,
+        float(params.slope_damping),
     )
 
 

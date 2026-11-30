@@ -31,6 +31,7 @@ struct Params {
     perturb_lacunarity : f32,
     perturb_gain : f32,
     perturb_normalise_length : f32,
+    slope_damping : f32,
 };
 
 struct Grid {

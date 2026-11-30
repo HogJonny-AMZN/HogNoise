@@ -128,45 +128,45 @@
   "dispatch": "point_index = gid.x + gid.y * 65535 * 64",
   "files": {
     "noise.hlsl": {
-      "bytes": 133502,
+      "bytes": 133527,
       "command": "naga noise.wgsl noise.hlsl",
-      "sha256": "acc401fc4388d28bbb865cf2a443e2b15aad48300f819b583d1d636e6c32ec63",
+      "sha256": "4cedbb401c8d7262e66768611ea4e3062b706722d6b10228520e5d140d555af3",
       "text": true
     },
     "noise.sample_grid.comp": {
-      "bytes": 118993,
+      "bytes": 119018,
       "command": "naga --profile core430 --entry-point sample_grid --shader-stage compute noise.wgsl noise.sample_grid.comp",
-      "sha256": "e3d6145e68fe88ac06e58aff5c4f80508dc58c5100264da4e13fc8933d4f4e5b",
+      "sha256": "84b99a1a45ec8a9d330fdf2647f4ae2a27d990487c461f72492b59db853e663d",
       "text": true
     },
     "noise.sample_points_2d.comp": {
-      "bytes": 118460,
+      "bytes": 118485,
       "command": "naga --profile core430 --entry-point sample_points_2d --shader-stage compute noise.wgsl noise.sample_points_2d.comp",
-      "sha256": "7afb0dc556bd73bfc3e8904d72a8f95fe00a925fb4da7df5f9c9e5eba8e1fda9",
+      "sha256": "957c666b2ac93ddf4dcfd2ec58e849a63c3ff68e3d0f4d5f2d62e440c1d30b77",
       "text": true
     },
     "noise.sample_points_3d.comp": {
-      "bytes": 118597,
+      "bytes": 118622,
       "command": "naga --profile core430 --entry-point sample_points_3d --shader-stage compute noise.wgsl noise.sample_points_3d.comp",
-      "sha256": "62bbe66ad0893f9b9c664e535797c995bd5ccc2636ec2ca148d4cf88810b4a93",
+      "sha256": "545e61f20417c55610abd260e68b46e4b3c4df35e597fec5ee3d1cbf9785eddf",
       "text": true
     },
     "noise.spv": {
-      "bytes": 113180,
+      "bytes": 113204,
       "command": "naga noise.wgsl noise.spv",
-      "sha256": "bd08ccab94d229cfd68ee246be0aa9e2ff22a72e599991b6c24e123d959b50a2",
+      "sha256": "8b5f8872857d76aa3fd3d9460048ba64012144f0dcb2786400a3255a0585a491",
       "text": false
     },
     "noise.warp_points_2d.comp": {
-      "bytes": 118956,
+      "bytes": 118981,
       "command": "naga --profile core430 --entry-point warp_points_2d --shader-stage compute noise.wgsl noise.warp_points_2d.comp",
-      "sha256": "ea11305a6b3cd35622013d6caf7a0ee88ea037b3e27054fc5ad9354c0c5b2b8f",
+      "sha256": "26de19a4e2c8c872d89f51df118e3166ee0d1490fe463ba18e03f5c4eed35311",
       "text": true
     },
     "noise.warp_points_3d.comp": {
-      "bytes": 119214,
+      "bytes": 119239,
       "command": "naga --profile core430 --entry-point warp_points_3d --shader-stage compute noise.wgsl noise.warp_points_3d.comp",
-      "sha256": "d4897e8600a8ba0b8f0c865949ccda70a127f7b2e6f2b4816353dd079dd13a19",
+      "sha256": "55804467a6ab3daf2e7e1fb448d6b236dd84a0427baf5dbb944dcbe63e29161c",
       "text": true
     },
     "tables.f32": {
@@ -181,7 +181,7 @@
   "naga": "29.0.2",
   "wgsl": {
     "path": "packages/python/hog-noise/src/hog_noise/wgsl/noise.wgsl",
-    "sha256": "b8a212a133a51da235df38ee3b932b1fbefa56e2f305bdac45a1f9dedf200cc8"
+    "sha256": "fb438b06fa805ca42fea39d675b8d39559dbc63889bddb2c8d2d9d5c3bf9dbcb"
   },
   "workgroup_size": 64
 }

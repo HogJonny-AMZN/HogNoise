@@ -1735,7 +1735,23 @@ def _transform3(transform, x, y, z):
 
 @_jit
 def fractal2(
-    noise_type, fractal_type, seed, x, y, octaves, lacunarity, gain, weighted, ping_pong, bounding, cd, cr, cj, cl, cf
+    noise_type,
+    fractal_type,
+    seed,
+    x,
+    y,
+    octaves,
+    lacunarity,
+    gain,
+    weighted,
+    ping_pong,
+    bounding,
+    cd,
+    cr,
+    cj,
+    cl,
+    cf,
+    slope_damping,
 ):
     if fractal_type == FRACTAL_NONE:
         return noise_single2(noise_type, seed, x, y, cd, cr, cj, cl, cf)
@@ -1789,6 +1805,7 @@ def fractal3(
     cj,
     cl,
     cf,
+    slope_damping,
 ):
     if fractal_type == FRACTAL_NONE:
         return noise_single3(noise_type, seed, x, y, z, cd, cr, cj, cl, cf)
@@ -1855,6 +1872,7 @@ def sample_one_2d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """One 2D value. Same scalar contract as `sample_2d` minus the arrays; a few microseconds."""
     seed = _wrap32(seed)
@@ -1908,6 +1926,7 @@ def sample_one_2d(
         cj,
         lookup_type,
         lookup_freq,
+        slope_damping,
     )
 
 
@@ -1943,6 +1962,7 @@ def sample_one_3d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """One 3D value. Same scalar contract as `sample_3d` minus the arrays; a few microseconds."""
     seed = _wrap32(seed)
@@ -2002,6 +2022,7 @@ def sample_one_3d(
         cj,
         lookup_type,
         lookup_freq,
+        slope_damping,
     )
 
 
@@ -2037,6 +2058,7 @@ def sample_2d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """
     Fill ``out[i]`` with 2D noise at ``(xs[i], ys[i])``.
@@ -2098,6 +2120,7 @@ def sample_2d(
             cj,
             lookup_type,
             lookup_freq,
+            slope_damping,
         )
 
 
@@ -2134,6 +2157,7 @@ def sample_3d(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """
     Fill ``out[i]`` with 3D noise at ``(xs[i], ys[i], zs[i])``.
@@ -2199,6 +2223,7 @@ def sample_3d(
             cj,
             lookup_type,
             lookup_freq,
+            slope_damping,
         )
 
 
@@ -2301,6 +2326,7 @@ def sample_grid(
     perturb_lacunarity,
     perturb_gain,
     perturb_normalise,
+    slope_damping,
 ):
     """
     Fill ``out[ix, iy, iz]`` with the noise at ``((x0 + ix) * sx, (y0 + iy) * sy, (z0 + iz) * sz)``: the
@@ -2346,6 +2372,7 @@ def sample_grid(
                     perturb_lacunarity,
                     perturb_gain,
                     perturb_normalise,
+                    slope_damping,
                 )
 
 

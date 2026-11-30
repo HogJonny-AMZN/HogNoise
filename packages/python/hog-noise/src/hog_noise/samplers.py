@@ -104,6 +104,7 @@ class _KernelSampler:
         self._warp_3d = args[14:18]  # ... and the warp's own 3D transform
         self._lookup = args[18:20]  # the NoiseLookup return's noise type and frequency
         self._perturb = args[20:27]  # FastNoiseSIMD's gradient perturb
+        self._slope_damping = args[27]  # the value drivers' last; the gradient drivers do not take it
         self._octaves, self._lacunarity, self._gain = args[4], args[5], args[6]
         self._scratch = np.empty(1, dtype=np.float32)
 
@@ -120,6 +121,7 @@ class _KernelSampler:
             *self._warp_3d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -134,6 +136,7 @@ class _KernelSampler:
             *self._warp_2d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -219,6 +222,7 @@ class _KernelSampler:
             *self._warp_3d,
             *self._lookup,
             *self._perturb,
+            self._slope_damping,
         )
         return out
 
@@ -280,6 +284,7 @@ class _KernelSampler:
                 *self._warp_3d,
                 *self._lookup,
                 *self._perturb,
+                self._slope_damping,
             )
         )
 
