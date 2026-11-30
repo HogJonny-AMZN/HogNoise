@@ -254,6 +254,19 @@ def test_construction_refuses_what_has_no_gradient_naming_the_feature_and_stage(
         NoiseParams(fractal_type=FractalType.SLOPE_DAMPED, **changes)
 
 
+@pytest.mark.parametrize("k", [-1.0, -1e-3, float("nan"), float("inf"), float("-inf")])
+@pytest.mark.parametrize("fractal", [FractalType.SLOPE_DAMPED, FractalType.FBM])
+def test_a_negative_or_non_finite_strength_is_refused_naming_the_field(k, fractal):
+    """The build's review: k = -1 gave values to -1269 and NaN gave every value NaN; refused under any fractal."""
+    with pytest.raises(ValueError, match=r"slope_damping must be finite and at least 0; got"):
+        NoiseParams(fractal_type=fractal, slope_damping=k)
+
+
+@pytest.mark.parametrize("k", [0.0, 1e-9, 1.0, 1e6])
+def test_a_finite_strength_of_zero_or_more_is_kept(k):
+    assert NoiseParams(fractal_type=FractalType.SLOPE_DAMPED, slope_damping=k).slope_damping == k
+
+
 def test_construction_refuses_in_the_gradient_call_s_order():
     """White noise before the warp, the warp before the perturb, as `gradient_refusal` orders them."""
     with pytest.raises(ValueError, match="white noise"):

@@ -216,6 +216,24 @@ def test_a_malformed_case_is_refused_by_a_filtered_load_as_by_a_full_one(tmp_pat
         conformance.load(root, **filters)
 
 
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"noise_type": "CELLULAR"}, "NotImplementedError: .*cellular"),
+        ({"domain_warp": "OPEN_SIMPLEX2"}, "NotImplementedError: .*domain warp"),
+        ({"noise_type": "WHITE_NOISE"}, "ValueError: .*white noise"),
+        ({"slope_damping": -1.0}, "ValueError: slope_damping"),
+    ],
+    ids=["cellular", "warp", "white noise", "negative k"],
+)
+def test_a_slope_damped_record_construction_refuses_is_a_conformance_error_naming_the_case(tmp_path, changes, error):
+    """The build's review on #78: a NotImplementedError escaped `load` bare, naming no case."""
+    params = {"seed": 1, "frequency": 0.01, "fractal_type": "SLOPE_DAMPED", **changes}
+    root = make_vectors(tmp_path, [a_case("hog/t/sd/p3", "hog/sd.f32", params=params)], {"hog/sd.f32": np.zeros(4)})
+    with pytest.raises(conformance.ConformanceError, match=f"hog/t/sd/p3: malformed \\({error}"):
+        conformance.load(root)
+
+
 def test_a_tolerance_meeting_a_gradient_case_says_to_load_the_tolerance_outputs(tmp_path):
     vectors = conformance.load(_gradient_folder(tmp_path))
     tolerance = conformance.Tolerance("numpy", {}, {})

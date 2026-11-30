@@ -62,7 +62,7 @@ No original library has derivatives, so each gradient is proven by its own value
 
 ### The slope-damped fractal
 
-`FractalType.SLOPE_DAMPED` is FBm with each octave damped by the slope of the octaves before it, [Inigo Quilez's form](https://iquilezles.org/articles/morenoise/): `d` sums each octave's own gradient, and the octave adds `amp * n / (1 + k * |d|^2)`. Steep ground stays smooth and the detail gathers where the land is flat, the eroded look of a mountain range. `NoiseParams.slope_damping` is `k` (default 1.0); 0 is FBm, bit for bit. Weighted strength works as it does for FBm.
+`FractalType.SLOPE_DAMPED` is FBm with each octave damped by the slope of the octaves before it, [Inigo Quilez's form](https://iquilezles.org/articles/morenoise/): `d` sums each octave's own gradient, and the octave adds `amp * n / (1 + k * |d|^2)`. Steep ground stays smooth and the detail gathers where the land is flat, the eroded look of a mountain range. `NoiseParams.slope_damping` is `k` (default 1.0), finite and at least 0, a negative or non-finite value refused; 0 is FBm, bit for bit. Weighted strength works as it does for FBm.
 
 ```python
 params = NoiseParams(

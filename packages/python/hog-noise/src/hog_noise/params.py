@@ -364,7 +364,8 @@ class NoiseParams:
     :param perturb_normalise_length: For the normalise modes, the point's length in coordinate units after.
     :param slope_damping: The slope-damped fractal's strength ``k`` in ``amp * n / (1 + k |d|^2)``, where ``d`` is the
         sum of the octaves' own gradients so far; 0 is FBm. Read only by that fractal; see
-        ``Docs/design/2026-11-30-slope-damped-fractal.md``.
+        ``Docs/design/2026-11-30-slope-damped-fractal.md``. Finite and at least 0, whatever the fractal: a negative
+        ``k`` would make an octave larger and NaN every value NaN, so either is refused with a ``ValueError``.
     """
 
     seed: int = 1337
@@ -400,6 +401,8 @@ class NoiseParams:
         object.__setattr__(self, "fractal_type", FractalType(self.fractal_type))
         object.__setattr__(self, "domain_warp", DomainWarpType(self.domain_warp))
         object.__setattr__(self, "perturb", PerturbType(self.perturb))
+        if not 0.0 <= float(self.slope_damping) < float("inf"):  # NaN fails the comparison too (the build's review)
+            raise ValueError(f"slope_damping must be finite and at least 0; got {self.slope_damping!r}")
         if self.fractal_type == FractalType.SLOPE_DAMPED:  # refused before anything else is computed (T2, T3)
             refusal = slope_damped_refusal(self.noise_type, self.domain_warp, self.perturb)
             if refusal is not None:
@@ -544,7 +547,9 @@ class NoiseParams:
         integer field takes an ``int``, a float field an ``int`` or ``float``, and a ``bool`` is neither.
 
         :raises ValueError: An unknown key, a value that is not a member name of its enum, or a value of the wrong
-            type; the message names the field.
+            type; the message names the field. Also whatever construction refuses as a value, as `NoiseParams` does.
+        :raises NotImplementedError: A combination construction refuses as not built yet, such as the slope-damped
+            fractal over cellular noise, a warp or a perturb.
         """
         fields = {field.name: field for field in dataclasses.fields(cls)}
         unknown = sorted(set(data) - set(fields))

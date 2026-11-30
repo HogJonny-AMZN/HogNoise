@@ -275,7 +275,8 @@ def load(
             cases.append(_case(c, point_sets, read))
         except ConformanceError as e:
             raise ConformanceError(f"{case_id}: {e}") from e
-        except (AttributeError, KeyError, TypeError, ValueError) as e:
+        except (AttributeError, KeyError, NotImplementedError, TypeError, ValueError) as e:
+            # NotImplementedError: parameters construction refuses as not built yet (the build's review on #78)
             raise ConformanceError(f"{case_id}: malformed ({type(e).__name__}: {e})") from e
     ids = [case.id for case in cases]
     if len(set(ids)) != len(ids):
