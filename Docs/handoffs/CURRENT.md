@@ -95,6 +95,7 @@ holds. A person's session truth (their branch, what is mid-build, what their nex
   the current focus and we aren't looking back"*; Unreal through HogHydra (*"it supports USD and MaterialX"*); Toolbag:
   *"If I have to update to marmoset toolbag 5 I will, not a current high priority to solve for"*.
   [The DCC hosts](../standards/compatibility-matrix-project.md) hold the rule.
+- **Inigo Quilez's noise work** (2026-11-30): *"I have always been intrigued by Inigo Quilez and I would like to incorporate his procedural noise work into this repo"*. [A survey row](../plan/board/2026-11-30-inigo-quilez-procedural-noise.md) holds it, licences first.
 - **Hog branding** (2026-10-15): repository `HogNoise`, distribution `hog-noise`, import `hog_noise`.
 - **Fresh public history, `src/` layout, the template adopted before publishing** (2026-11-01). The layout is
   now the template's (2026-11-13, "yes we need to adapt to the specified layout"): the library is the member
