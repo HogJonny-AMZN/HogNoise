@@ -1,6 +1,6 @@
 # Derivatives, stage 2: the slope-damped fractal
 
-**Status:** Accepted 2026-11-30 by the owner's merge of [PR #77](https://github.com/HogJonny-AMZN/HogNoise/pull/77) (`7256c9e`, 19:58 UTC), with H1 to H7 as recommended; built in [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78). Proposed 2026-11-30. Written from [the spec](../specs/2026-11-30-slope-damped-fractal.md),
+**Status:** Accepted 2026-11-30 by the owner's merge of [PR #77](https://github.com/HogJonny-AMZN/HogNoise/pull/77) (`7256c9e`, 19:58 UTC), with H1 to H7 as recommended; landed 2026-11-30 in [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78) (`0c2ab4f`, 21:19 UTC), with the build's I1 as recommended. Proposed 2026-11-30. Written from [the spec](../specs/2026-11-30-slope-damped-fractal.md),
 Accepted 2026-11-30 by the owner's merge of [PR #75](https://github.com/HogJonny-AMZN/HogNoise/pull/75), with T1 to T5
 as recommended. Trial-run before it was proposed: its code is the branch
 [`trial/derivatives-stage-2`](https://github.com/HogJonny-AMZN/HogNoise/tree/trial/derivatives-stage-2), one commit
@@ -279,16 +279,12 @@ nothing measurable.
 | H5 | The cases' feature names | `<noise>_k1`, `open_simplex2_k0.5`, `open_simplex2_k2`, `<noise>_k1_weighted`, `<noise>_k1_improve_x{y,z}_planes` | The noise alone, with `k` in the parameters only | `k` is what the cases vary; a reader of a failing id sees it |
 | H6 | The 692 cases without the field | Left as they are; they read the default | Rewrite every case's parameters through `to_dict` | Nothing reads the field but the type; rewriting would touch every line of the manifest for no value |
 | H7 | `slope_damped_refusal` | A public function in `params.py`, not exported from `hog_noise` | Private, `_slope_damped_refusal` | `warm_up` reads it to skip what construction refuses; it is the one statement of the refusals, and a caller sweeping configurations can ask it too |
+| I1 | A negative or non-finite `slope_damping` (the build's review) | Refused with a `ValueError` under any fractal, naming the field; accepted by the merge of [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78) | Refused only under this fractal; or a negative `k` allowed, the documents saying "for `k ≥ 0`" | A negative `k` makes an octave larger (`k = -1` gave values to -1269) and NaN makes every value NaN, against the README's and the design's "never makes an octave larger" |
 
 ## Not covered
 
 - **The GPU (stage 5),** warps and perturbs (stage 3) and cellular (stage 4) under this fractal, and its gradient
   (second derivatives), as the spec says.
-- **A real GPU run in the trial:** the deferral is proven by its mutant and by synthetic cases; CI's wgpu and host jobs
-  are its first real runs (Task 9).
-- **A warning in `test_gradients.py:274`**, "invalid value encountered in cast" on a `g3.astype(np.float64)`, seen
-  once in Task 7's gate in a file no task touched: likely an uninitialised array in that test. To be read in the
-  build, and boarded if it is not this change's.
 - **`Spikes/far_coordinates/probe.py`** loads the hog set whole; it is evidence of 2026-11-21 and is left as it ran.
 - **LargeWorlds sampling the type with the 2D call** (SD3): LargeWorlds' row *Signals carry a gradient*.
 
