@@ -13,3 +13,11 @@
 Run alone, it passed in 1.5 s. The first step is to keep the child's output in the assertion message. The likely cause
 is another worker compiling into the same numba cache at the same moment; that is a guess, not a measurement. Not built
 now because the session was on the GPU records.
+
+**It failed again, 2026-11-30, the other way: its time bound.** In `make check` on a branch from `5d5fdd2` (a fresh
+worktree, docs and a spike only, so no kernel changed), the second child, the one loading from the cache, took 9.09 s
+against the test's `elapsed < 5.0`; 3,688 passed beside it, and the suite took 238 s where it had taken 90 s the day
+before on another worktree, so the machine was loaded. Run alone, twice, it passed: 68.8 s with the cache cold, then
+14.5 s. The child did not crash, so the first step's stderr had nothing to show. This is the class of LargeWorlds' P-4:
+a time bound that fails at one load is load-sensitive at all of them. Not fixed here; the fix is the owner's call
+(the bound measured under `-n auto`, the test run serially, or the assertion turned into a logged measurement).
