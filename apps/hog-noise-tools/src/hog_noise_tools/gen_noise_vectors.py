@@ -60,7 +60,7 @@ from hog_noise_tools.repo import REPO_ROOT as ROOT
 
 _MODULE_NAME = "hog_noise_tools.gen_noise_vectors"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 OUT = ROOT / "vectors"
@@ -143,6 +143,44 @@ def _gradient_cases() -> tuple[tuple[str, str, NoiseParams], ...]:
 #: its library is ``hog``.
 GRADIENT_CASES = _gradient_cases()
 GRADIENT_LIBRARY = "hog"
+
+
+def _slope_damped_cases() -> tuple[tuple[str, str, NoiseParams], ...]:
+    """The derivatives' stage 2 cases (its spec, *The vectors*), each (feature, point set, parameters)."""
+    smooth = (
+        NoiseType.OPEN_SIMPLEX2,
+        NoiseType.OPEN_SIMPLEX2S,
+        NoiseType.PERLIN,
+        NoiseType.VALUE,
+        NoiseType.VALUE_CUBIC,
+        NoiseType.SIMPLEX_CLASSIC,
+    )
+
+    def params(noise_type, **more) -> NoiseParams:
+        return NoiseParams(
+            seed=SEED, frequency=0.01, noise_type=noise_type, fractal_type=FractalType.SLOPE_DAMPED, octaves=4, **more
+        )
+
+    cases = []
+    for point_set in ("scatter_2d", "scatter_3d"):
+        for nt in smooth:
+            cases.append((f"{nt.name.lower()}_k1", point_set, params(nt)))
+        for k in (0.5, 2.0):
+            cases.append((f"open_simplex2_k{k:g}", point_set, params(NoiseType.OPEN_SIMPLEX2, slope_damping=k)))
+        for nt in (NoiseType.OPEN_SIMPLEX2, NoiseType.PERLIN):
+            cases.append((f"{nt.name.lower()}_k1_weighted", point_set, params(nt, weighted_strength=0.5)))
+    for rotation in (Rotation3D.IMPROVE_XY_PLANES, Rotation3D.IMPROVE_XZ_PLANES):
+        for nt in (NoiseType.PERLIN, NoiseType.OPEN_SIMPLEX2S):
+            feature = f"{nt.name.lower()}_k1_{rotation.name.lower()}"
+            cases.append((feature, "scatter_3d", params(nt, rotation_3d=rotation)))
+    return tuple(cases)
+
+
+#: Hog-only, the derivatives' stage 2 (Docs/superpowers/specs/2026-11-30-slope-damped-fractal.md): the slope-damped
+#: fractal's noise cases. No original library has the fractal, so each is proven against the independent float64
+#: composition (`vectorized.prove_slope_damped`) before it is written, and its library is ``slope_damped``.
+SLOPE_DAMPED_CASES = _slope_damped_cases()
+SLOPE_DAMPED_LIBRARY = "slope_damped"
 
 
 def _genasgrid_name(scales) -> str:
@@ -504,6 +542,57 @@ def _gradient_hog_cases(vectors: conformance.Vectors, stage: Path) -> list[dict[
     return cases
 
 
+class SlopeDampedProofError(ValueError):
+    """A slope-damped case whose value is not the composition's: the generator refuses to write it."""
+
+
+def _slope_damped_hog_cases(vectors: conformance.Vectors, stage: Path, sample) -> list[dict[str, object]]:
+    """
+    Render, prove and write every `SLOPE_DAMPED_CASES` case into ``stage``, with the numpy rendering ``sample``.
+
+    :raises SlopeDampedProofError: For the first case past `vectorized.SLOPE_DAMPED_BOUND`, naming the case, its worst
+        relative error and the bound.
+    """
+    cases = []
+    worst_seen = 0.0
+    for feature, point_set, params in SLOPE_DAMPED_CASES:
+        ps = vectors.point_sets[point_set]
+        values = sample(params, ps.axes[0], ps.axes[1], ps.axes[2] if ps.dims == 3 else None)
+        worst = vectorized.prove_slope_damped(params, ps.axes, values)
+        if not worst <= vectorized.SLOPE_DAMPED_BOUND:  # written so a NaN fails too
+            raise SlopeDampedProofError(
+                f"{SLOPE_DAMPED_LIBRARY}/{feature} on {point_set}: its value is not the composition's: worst "
+                f"relative error {worst:.2e} against a bound of {vectorized.SLOPE_DAMPED_BOUND:.1e}"
+            )
+        worst_seen = max(worst_seen, worst)
+        file = case_file("hog", SLOPE_DAMPED_LIBRARY, feature, point_set, "noise")
+        write_f32(stage, file, values)
+        cases.append(
+            {
+                "id": case_id("hog", SLOPE_DAMPED_LIBRARY, feature, point_set, "noise"),
+                "set": "hog",
+                "source": {
+                    "library": SLOPE_DAMPED_LIBRARY,
+                    "feature": feature,
+                    "array": point_set,
+                    "hog_only": True,
+                    "proof": {"worst": float(f"{worst:.3g}")},
+                },
+                "params": params.to_dict(),
+                "point_set": point_set,
+                "output": "noise",
+                "file": file,
+                "compare": _points(0.0),
+            }
+        )
+    if cases:
+        _LOGGER.info(
+            f"slope-damped: {len(cases)} cases proven, worst relative error {worst_seen:.2e} (bound "
+            f"{vectorized.SLOPE_DAMPED_BOUND:.1e})"
+        )
+    return cases
+
+
 def generate_hog(root: Path = OUT) -> list[str]:
     """
     The hog set: for every distinct (parameters, point set, output) among the original cases, the numpy rendering's
@@ -512,7 +601,8 @@ def generate_hog(root: Path = OUT) -> list[str]:
     Then the hog-only cases, with no original behind them (the GPU port's spec, *The vectors grow*), each marked
     ``hog_only`` in its source: every FastNoiseSIMD ``scatter_3d`` feature again on ``scatter_2d`` (a parameter record
     that already has a 2D case gets no second), and classic Simplex and OpenSimplex2 FBm on the grid at scales
-    `HOG_ONLY_GRID_SCALES`, whose axis files this writes if they are missing.
+    `HOG_ONLY_GRID_SCALES`, whose axis files this writes if they are missing. Then the gradient cases
+    (`GRADIENT_CASES`) and the slope-damped cases (`SLOPE_DAMPED_CASES`), each proven before it is written.
 
     It reads only the original cases, and writes the new files into a staging folder beside ``root`` that replaces
     ``hog/`` only once every case has been rendered, so a failure part way leaves the folder as it was and a rerun
@@ -612,6 +702,9 @@ def generate_hog(root: Path = OUT) -> list[str]:
         # Hog-only, 3: the gradient cases (the derivatives' stage 1). No original has derivatives, so each is proven
         # against the float64 reference before it is written; one that fails stops the run with the folder as it was
         hog.extend(_gradient_hog_cases(vectors, stage))
+        # Hog-only, 4: the slope-damped cases (the derivatives' stage 2). No original has the fractal, so each is
+        # proven against the float64 composition before it is written; one that fails stops the run the same way
+        hog.extend(_slope_damped_hog_cases(vectors, stage, sample))
         _swap_in(root, stage, point_sets, originals + hog)
         published = True
     finally:

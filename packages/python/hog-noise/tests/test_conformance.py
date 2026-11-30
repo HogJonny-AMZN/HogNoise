@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from hog_noise_repo import VECTORS as VECTORS_ROOT
 
-from hog_noise import FractalType, NoiseParams, conformance
+from hog_noise import FractalType, NoiseParams, conformance, vectorized
 from hog_noise.conformance import Bound
 
 
@@ -530,10 +530,21 @@ def real():
     return conformance.load(REAL)
 
 
-def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(real):
-    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; and the
-    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives)."""
-    hog_only = [c for c in real.cases if c.source.get("hog_only") and c.output != "gradient"]
+def test_the_hog_set_has_the_48_hog_only_value_cases_the_64_gradient_cases_and_the_24_slope_damped(real):
+    """The GPU port's spec, *The vectors grow*: 46 FastNoiseSIMD features in 2D and the odd grid twice; the
+    derivatives' stage 1 spec's gradient cases, every one hog-only (no original has derivatives); and stage 2's
+    slope-damped cases, counted apart, every one hog-only noise under the library ``slope_damped`` (no original has
+    the fractal), each proven within its bound when it was generated."""
+    damped = [c for c in real.cases if c.params.fractal_type == FractalType.SLOPE_DAMPED]
+    assert len(damped) == 24 and sum(c.point_set == "scatter_3d" for c in damped) == 14
+    assert all(c.set == "hog" and c.output == "noise" and c.source.get("hog_only") for c in damped)
+    assert {c.source["library"] for c in damped} == {"slope_damped"}
+    assert all(c.source["proof"]["worst"] <= vectorized.SLOPE_DAMPED_BOUND for c in damped)
+    hog_only = [
+        c
+        for c in real.cases
+        if c.source.get("hog_only") and c.output != "gradient" and c.params.fractal_type != FractalType.SLOPE_DAMPED
+    ]
     assert sum(c.point_set == "scatter_2d" and c.id.startswith("hog/fns/") for c in hog_only) == 46
     assert sorted(c.id for c in hog_only if c.point_set == "genasgrid_0.7_1.0_1.3") == [
         "hog/fnl/genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3",

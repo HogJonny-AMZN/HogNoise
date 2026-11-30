@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hog_noise import NoiseType, conformance
+from hog_noise import FractalType, NoiseType, conformance
 from hog_noise_tools import gen_noise_vectors as gen
 
 
@@ -21,10 +21,18 @@ def coords():
     return {"xs": xs, "ys": ys, "zs": zs, "grid_x": gx.ravel(), "grid_z": gz.ravel()}
 
 
-@pytest.fixture(autouse=True)
-def no_gradient_cases(monkeypatch):
-    """The value cases' tests count and name every hog case; the gradient cases have tests of their own, below."""
+def _no_proven_cases(monkeypatch):
     monkeypatch.setattr(gen, "GRADIENT_CASES", ())
+    monkeypatch.setattr(gen, "SLOPE_DAMPED_CASES", ())
+
+
+@pytest.fixture(autouse=True)
+def no_proven_cases(monkeypatch):
+    """
+    The value cases' tests count and name every hog case; the gradient cases and the slope-damped cases, each proven
+    when generated, have tests of their own, below.
+    """
+    _no_proven_cases(monkeypatch)
 
 
 def _two_gradient_cases(monkeypatch):
@@ -61,6 +69,65 @@ def test_a_gradient_that_fails_its_proof_is_not_written_and_the_folder_is_as_it_
         gen.generate_hog(tmp_path)
     assert (tmp_path / "manifest.json").read_bytes() == before
     assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "no staging folder left behind"
+
+
+def _two_slope_damped_cases(monkeypatch):
+    names = ("open_simplex2_k1", "perlin_k1_improve_xz_planes")
+    two = tuple(
+        c for c in gen._slope_damped_cases() if (c[0], c[1]) in {(names[0], "scatter_2d"), (names[1], "scatter_3d")}
+    )
+    monkeypatch.setattr(gen, "SLOPE_DAMPED_CASES", two)
+    return two
+
+
+def test_the_slope_damped_cases_are_the_spec_s_24():
+    """Six smooth noises at k = 1, OpenSimplex2 at k = 0.5 and 2, weighted 0.5 on two, in 2D and 3D; two rotations
+    on two noises in 3D only (the slope-damped fractal's spec, *The vectors*)."""
+    cases = gen._slope_damped_cases()
+    assert len(cases) == 24 and len({(f, ps) for f, ps, _ in cases}) == 24
+    assert sum(ps == "scatter_3d" for _f, ps, _p in cases) == 14
+    assert {p.fractal_type for _f, _ps, p in cases} == {FractalType.SLOPE_DAMPED}
+    assert sorted({p.slope_damping for _f, _ps, p in cases}) == [0.5, 1.0, 2.0]
+
+
+def test_the_slope_damped_cases_are_proven_written_and_pass_through_the_harness(tmp_path, monkeypatch):
+    _two_features(tmp_path)
+    two = _two_slope_damped_cases(monkeypatch)
+    gen.generate_hog(tmp_path)
+    v = conformance.load(tmp_path)
+    damped = [c for c in v.cases if c.source.get("library") == "slope_damped"]
+    assert [c.id for c in damped] == sorted(f"hog/slope_damped/{f}/{ps}" for f, ps, _ in two)
+    assert len(two) == 2
+    assert all(c.output == "noise" and c.source["hog_only"] for c in damped)
+    assert all(0.0 <= c.source["proof"]["worst"] <= 1.2e-7 for c in damped)
+    assert all(conformance.gpu_deferred(c) for c in damped)
+    sample, warp = conformance.renderings("numpy")
+    report = conformance.check(sample, v, warp=warp, select="hog/slope_damped/*")
+    assert report.ok and report.complete and len(report.results) == 2, report.table()
+
+
+def test_a_slope_damped_case_that_fails_its_proof_is_not_written_and_the_folder_is_as_it_was(tmp_path, monkeypatch):
+    _two_features(tmp_path)
+    before = (tmp_path / "manifest.json").read_bytes()
+    _two_slope_damped_cases(monkeypatch)
+    monkeypatch.setattr(gen.vectorized, "prove_slope_damped", lambda params, axes, values: 1e-3)
+    with pytest.raises(
+        gen.SlopeDampedProofError,
+        match=r"slope_damped/open_simplex2_k1 on scatter_2d: .* error 1.00e-03 against a bound of 1.2e-07",
+    ):
+        gen.generate_hog(tmp_path)
+    assert (tmp_path / "manifest.json").read_bytes() == before
+    assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "no staging folder left behind"
+
+
+def test_a_slope_damped_proof_that_is_nan_is_refused_too(tmp_path, monkeypatch):
+    _two_features(tmp_path)
+    before = (tmp_path / "manifest.json").read_bytes()
+    _two_slope_damped_cases(monkeypatch)
+    monkeypatch.setattr(gen.vectorized, "prove_slope_damped", lambda params, axes, values: float("nan"))
+    with pytest.raises(gen.SlopeDampedProofError, match="worst relative error nan"):
+        gen.generate_hog(tmp_path)
+    assert (tmp_path / "manifest.json").read_bytes() == before
 
 
 def test_fns_simplex_is_classic_except_in_the_billow_shape_variant():
@@ -248,7 +315,7 @@ def test_a_regeneration_that_fails_part_way_leaves_the_folder_as_it_was(tmp_path
     assert len(conformance.load(tmp_path).cases) == 8, "the folder still loads, hog set and all"
     assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "no staging folder left behind"
     monkeypatch.undo()
-    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
+    _no_proven_cases(monkeypatch)  # the undo took the autouse fixture's patches too
     assert len(gen.generate_hog(tmp_path)) == 6
 
 
@@ -302,7 +369,7 @@ def test_a_swap_that_fails_raises_and_leaves_the_folder_loadable(tmp_path, monke
     with pytest.raises(OSError):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
-    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
+    _no_proven_cases(monkeypatch)  # the undo took the autouse fixture's patches too
     assert (tmp_path / "manifest.json").read_bytes() == before
     assert len(conformance.load(tmp_path).cases) == 8, "the old hog set is back and the folder loads"
     assert not list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*")), "nothing left beside the folder"
@@ -327,7 +394,7 @@ def test_once_the_manifest_is_published_a_later_error_does_not_roll_back(tmp_pat
     with pytest.raises(RuntimeError):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
-    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
+    _no_proven_cases(monkeypatch)  # the undo took the autouse fixture's patches too
     conformance.load(tmp_path)  # the new manifest and the new files agree
 
 
@@ -351,7 +418,7 @@ def test_a_failed_rollback_keeps_the_backup_and_says_where(tmp_path, monkeypatch
     with pytest.raises(RuntimeError, match="previous hog set is in"):
         gen.generate_hog(tmp_path)
     monkeypatch.undo()
-    monkeypatch.setattr(gen, "GRADIENT_CASES", ())  # the undo took the autouse fixture's patch too
+    _no_proven_cases(monkeypatch)  # the undo took the autouse fixture's patches too
     kept = list(tmp_path.parent.glob(f"{tmp_path.name}.hog-*"))
     assert len(kept) == 1 and (kept[0] / "old-hog").is_dir(), "the backup survives"
     assert str(kept[0]) in caplog.text
