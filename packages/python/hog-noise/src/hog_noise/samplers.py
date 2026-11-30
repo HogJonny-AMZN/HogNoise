@@ -34,15 +34,17 @@ from hog_noise.params import (
     IMPLEMENTED_NOISE_TYPES,
     CellularDistance,
     CellularReturn,
+    DomainWarpType,
     FractalType,
     NoiseParams,
     NoiseType,
     PerturbType,
+    slope_damped_refusal,
 )
 
 _MODULE_NAME = "hog_noise.samplers"
 __version__ = "0.1.0"
-__updated__ = "2026-11-29"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 CAPABILITY = "noise"
@@ -523,6 +525,14 @@ def make_sampler(params: NoiseParams, backend: str | None = None):
     return selection.backend.factory(params), selection
 
 
+def _refused_at_construction(noise_type: NoiseType, fractal_type: FractalType) -> bool:
+    """True for a pairing `NoiseParams` refuses: the slope-damped fractal over a noise without a gradient (T2)."""
+    return (
+        fractal_type == FractalType.SLOPE_DAMPED
+        and slope_damped_refusal(noise_type, DomainWarpType.NONE, PerturbType.NONE) is not None
+    )
+
+
 def warm_up() -> float:
     """
     Trigger the numba compile (or cache load) so it never lands inside a frame.
@@ -541,6 +551,8 @@ def warm_up() -> float:
     # every branch once at setup, where a runtime error belongs, not in a frame
     for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
         for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
+            if _refused_at_construction(noise_type, fractal_type):
+                continue
             sampler = NumbaSampler(NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2))
             sampler.sample_points(xs, xs, xs, out)
             sampler.sample(0.0, 0.0, 0.0)  # the scalar entry compiles separately from the batch drivers
@@ -552,6 +564,8 @@ def warm_up() -> float:
     gradient_2d = np.empty((8, 2), np.float32)
     for noise_type in sorted(IMPLEMENTED_NOISE_TYPES):
         for fractal_type in sorted(IMPLEMENTED_FRACTAL_TYPES):
+            if _refused_at_construction(noise_type, fractal_type):
+                continue
             params = NoiseParams(noise_type=noise_type, fractal_type=fractal_type, octaves=2)
             if vectorized.gradient_refusal_for(params) is None:
                 sampler = NumbaSampler(params)

@@ -81,6 +81,7 @@ FRACTAL_RIDGED = 2
 FRACTAL_PING_PONG = 3
 FRACTAL_BILLOW = 6  # FastNoiseSIMD's (Phase C); numbered past FastNoiseLite's range on purpose
 FRACTAL_RIGID_MULTI = 7  # FastNoiseSIMD's RigidMulti (Phase C): not FastNoiseLite's Ridged, which F1 assumed
+FRACTAL_SLOPE_DAMPED = 8  # HogNoise's own (derivatives, stage 2): FBm, each octave damped by 1 + k |d|^2
 CELL_DIST_EUCLIDEAN = 0
 CELL_DIST_EUCLIDEAN_SQ = 1
 CELL_DIST_MANHATTAN = 2
