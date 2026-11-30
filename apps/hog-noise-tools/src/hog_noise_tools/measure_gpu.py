@@ -40,7 +40,7 @@ from hog_noise_tools.repo import REPO_ROOT as ROOT
 
 _MODULE_NAME = "hog_noise_tools.measure_gpu"
 __version__ = "0.1.0"
-__updated__ = "2026-11-17"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 VECTORS = ROOT / "vectors"
@@ -136,8 +136,11 @@ def measure(
 
 
 def _hog(vectors: conformance.Vectors) -> list[conformance.Case]:
-    """The hog set's cases, the only ones the GPU is measured on."""
-    return [case for case in vectors.cases if case.set == "hog"]
+    """
+    The hog set's cases the GPU runs, the only ones it is measured on and the rules hold over: every one but those
+    `conformance.gpu_deferred` leaves out until the derivatives design's stage 5 (the slope-damped fractal's T5).
+    """
+    return [case for case in vectors.cases if case.set == "hog" and not conformance.gpu_deferred(case)]
 
 
 def _render(
@@ -469,8 +472,8 @@ def check_cases(records: list[dict[str, Any]], hog_ids: set[str], folder: Path) 
 
 
 def measured_range(vectors: conformance.Vectors) -> dict[str, object]:
-    """The frequencies and the largest noise-space coordinate of the hog set: what the rules hold over."""
-    hog = [c for c in vectors.cases if c.set == "hog"]
+    """The frequencies and the largest noise-space coordinate of the hog set the GPU runs: what the rules hold over."""
+    hog = _hog(vectors)
     reach = max(
         float(np.max(np.abs(np.stack(vectors.point_sets[c.point_set].axes)))) * abs(c.params.frequency) for c in hog
     )
@@ -614,7 +617,7 @@ def derive_files(folder: Path) -> list[Path]:
     _LOGGER.info(f"derive: {len(files)} measurement records in {folder}: {files}")
     records = read_records(folder)
     vectors = conformance.load(VECTORS, sets="hog", outputs=conformance.TOLERANCE_OUTPUTS)
-    check_cases(records, {c.id for c in vectors.cases if c.set == "hog"}, folder)
+    check_cases(records, {c.id for c in _hog(vectors)}, folder)
     rules = derive(records)
     tolerance = {
         "format": conformance.TOLERANCE_FORMAT,

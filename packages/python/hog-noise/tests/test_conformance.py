@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 from hog_noise_repo import VECTORS as VECTORS_ROOT
 
-from hog_noise import conformance
+from hog_noise import FractalType, NoiseParams, conformance
 from hog_noise.conformance import Bound
 
 
@@ -544,6 +544,20 @@ def test_the_hog_set_has_the_48_hog_only_value_cases_and_the_64_gradient_cases(r
     assert len(gradients) == 64 and all(c.source.get("hog_only") and c.set == "hog" for c in gradients)
 
 
+def test_the_cases_a_gpu_run_leaves_out_are_exactly_the_slope_damped_ones(real):
+    """
+    The slope-damped fractal's T5, by count and by id: the cases `gpu_deferred` holds for are the ones whose manifest
+    record names the slope-damped fractal, read from the JSON and not through `gpu_deferred`, and every one is a hog
+    case (no original has the fractal).
+    """
+    manifest = json.loads((REAL / "manifest.json").read_text(encoding="utf-8"))
+    slope_damped = sorted(c["id"] for c in manifest["cases"] if c["params"].get("fractal_type") == "SLOPE_DAMPED")
+    deferred = sorted(c.id for c in real.cases if conformance.gpu_deferred(c))
+    assert len(deferred) == len(slope_damped)
+    assert deferred == slope_damped
+    assert all(real.case(case_id).set == "hog" for case_id in deferred)
+
+
 def test_a_seed_off_by_one_fails_hog(real):
     sample, _ = conformance.renderings("numpy")
 
@@ -942,6 +956,54 @@ def test_a_malformed_tolerance_fails_at_load_naming_the_part(tmp_path, rules, to
     v = conformance.load(root)
     with pytest.raises(conformance.ConformanceError, match=says):
         conformance.Tolerance.load(write_tolerance(root, rules, **top), v)
+
+
+# -------------------------------------------------------------------------
+# the slope-damped fractal's T5: one function says which cases a GPU run leaves out until stage 5
+SLOPE_DAMPED = {"seed": 1, "frequency": 0.01, "noise_type": "PERLIN", "fractal_type": "SLOPE_DAMPED"}
+
+
+@pytest.mark.parametrize("fractal_type", list(FractalType), ids=lambda t: t.name)
+def test_gpu_deferred_is_true_for_the_slope_damped_fractal_alone(fractal_type):
+    case = conformance.Case(
+        id="hog/t/f/p3",
+        set="hog",
+        source={},
+        params=NoiseParams(fractal_type=fractal_type),
+        point_set="p3",
+        output="noise",
+        file="h/f.f32",
+        compare={"kind": "points"},
+        values=np.zeros(4, np.float32),
+    )
+    assert conformance.gpu_deferred(case) is (fractal_type == FractalType.SLOPE_DAMPED)
+
+
+def _with_a_deferred_case(tmp_path):
+    """A hog set of one feature the GPU runs, ``t/f``, and one slope-damped feature it defers, ``slope_damped/s``."""
+    cases = [a_case("hog/t/f/p3", "h/f.f32"), a_case("hog/slope_damped/s/p3", "h/s.f32", params=SLOPE_DAMPED)]
+    root = make_vectors(tmp_path, cases, {"h/f.f32": np.zeros(4, np.float32), "h/s.f32": np.zeros(4, np.float32)})
+    return root, conformance.load(root, outputs=conformance.TOLERANCE_OUTPUTS)
+
+
+def test_a_run_judged_by_a_tolerance_leaves_the_deferred_cases_out(tmp_path):
+    """The wgpu run and the host runs: no rule is needed for a deferred case, and the report is complete without it."""
+    root, v = _with_a_deferred_case(tmp_path)
+    tol = conformance.Tolerance.load(write_tolerance(root, [CONTINUOUS]), v)
+    report = conformance.check(_values(np.zeros(4, np.float32)), v, tolerance=tol)
+    assert [r.id for r in report.results] == ["hog/t/f/p3"]
+    assert report.ok and report.complete, report.table()
+    # without a tolerance, a CPU run judges it by its own bound
+    assert [r.id for r in conformance.check(_values(np.zeros(4, np.float32)), v).results] == [
+        "hog/slope_damped/s/p3",
+        "hog/t/f/p3",
+    ]
+
+
+def test_a_tolerance_rule_cannot_name_a_feature_the_gpu_defers(tmp_path):
+    root, v = _with_a_deferred_case(tmp_path)
+    with pytest.raises(conformance.ConformanceError, match="'slope_damped/s' names no hog feature the GPU runs"):
+        conformance.Tolerance.load(write_tolerance(root, [CONTINUOUS, dict(CONTINUOUS, feature="slope_damped/s")]), v)
 
 
 def test_a_tolerance_judges_the_hog_set_alone_and_takes_no_bound(tmp_path):

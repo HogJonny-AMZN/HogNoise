@@ -622,3 +622,24 @@ def test_a_reference_that_is_not_the_hog_set_is_a_finding(hog_vectors):
 def test_numpy_reproduces_the_hog_set_on_a_scatter_a_warp_and_a_grid_case(hog_vectors):
     picked = [_first(hog_vectors, "scatter_3d"), _first(hog_vectors, "grid_y0", "warp"), _first(hog_vectors, GRIDS[0])]
     m.check_reference(_only(hog_vectors, *picked), m.reference())
+
+
+def test_the_cases_the_gpu_defers_are_neither_measured_nor_in_the_range(hog_vectors):
+    """
+    The slope-damped fractal's T5: a slope-damped case, made here from a scatter case at a frequency no hog case has,
+    is left out of the measurement, the fresh points, the reference's control and the range the rules hold over.
+    """
+    from hog_noise import FractalType, NoiseParams, NoiseType
+
+    kept = _first(hog_vectors, "scatter_2d")
+    deferred = dataclasses.replace(
+        kept,
+        id="hog/slope_damped/perlin/scatter_2d",
+        params=NoiseParams(frequency=0.123, noise_type=NoiseType.PERLIN, fractal_type=FractalType.SLOPE_DAMPED),
+    )
+    assert m.conformance.gpu_deferred(deferred) and not m.conformance.gpu_deferred(kept)
+    both = _only(hog_vectors, kept, deferred)
+    assert list(m.measure(both, *_fakes(0.0))) == [kept.id]
+    assert list(m.measure_fresh(both, _fakes(0.0), _fakes(0.0))) == [kept.id]
+    m.check_reference(both, m.reference())  # numpy's slope-damped values are not the scatter case's: it is not asked
+    assert m.measured_range(both)["frequency"] == [kept.params.frequency]
