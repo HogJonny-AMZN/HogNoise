@@ -56,13 +56,28 @@ gradient = np.empty((n, 3), np.float32)  # d/dx, d/dy, d/dz; (n, 2) for sample_p
 sampler.sample_points_with_gradient(xs, ys, zs, values, gradient)
 ```
 
-It covers the six smooth noises (OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, classic Simplex) with no fractal, FBm, Billow or Ridged, weighted strength included, in 2D and 3D with the 3D rotations, on the numba and numpy rungs (the binding gives its own values and the numpy rung's gradient). Anything else is refused before any work with `NotImplementedError`, saying which stage of [the derivatives design](Docs/design/2026-11-28-analytic-derivatives.md) adds it: a domain warp and the perturbs, cellular, PingPong and RigidMulti, and the GPU. A domain-warp fractal type with no warp set samples one octave, and has its gradient. White noise never has one: it hashes its coordinates' bits. Where the derivative jumps (Ridged's and Billow's `abs` at exactly 0, 2D FBm's weighted-strength clamp), you get the derivative of the branch the value takes.
+It covers the six smooth noises (OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, classic Simplex) with no fractal, FBm, Billow or Ridged, weighted strength included, in 2D and 3D with the 3D rotations, on the numba and numpy rungs (the binding gives its own values and the numpy rung's gradient). Anything else is refused before any work with `NotImplementedError`, saying which stage of [the derivatives design](Docs/design/2026-11-28-analytic-derivatives.md) adds it: a domain warp and the perturbs, cellular, PingPong and RigidMulti, and the GPU. A domain-warp fractal type with no warp set samples one octave, and has its gradient. White noise never has one: it hashes its coordinates' bits. Nor, for now, does [the slope-damped fractal](#the-slope-damped-fractal): its gradient needs second derivatives, which no stage plans. Where the derivative jumps (Ridged's and Billow's `abs` at exactly 0, 2D FBm's weighted-strength clamp), you get the derivative of the branch the value takes.
 
 No original library has derivatives, so each gradient is proven by its own value: every gradient case in the vectors was checked against a float64 central difference before it was written ([the vectors' README](vectors/README.md#gradient-cases)).
 
+### The slope-damped fractal
+
+`FractalType.SLOPE_DAMPED` is FBm with each octave damped by the slope of the octaves before it, [Inigo Quilez's form](https://iquilezles.org/articles/morenoise/): `d` sums each octave's own gradient, and the octave adds `amp * n / (1 + k * |d|^2)`. Steep ground stays smooth and the detail gathers where the land is flat, the eroded look of a mountain range. `NoiseParams.slope_damping` is `k` (default 1.0); 0 is FBm, bit for bit. Weighted strength works as it does for FBm.
+
+```python
+params = NoiseParams(
+    noise_type=NoiseType.OPEN_SIMPLEX2, fractal_type=FractalType.SLOPE_DAMPED, octaves=6, slope_damping=1.0
+)
+```
+
+- **The range shrinks.** Damping never makes an octave larger, so the value stays inside FBm's bound but no longer fills it: in [the design's](Docs/design/2026-11-30-slope-damped-fractal.md) prototype (OpenSimplex2, 2D, 8 octaves), the standard deviation fell from 0.326 for FBm to 0.128 at `k = 0.5`, 0.098 at `k = 1` and 0.074 at `k = 2`. Rescale it if you want the full range, as you would Ridged.
+- **What it refuses, before any work:** white noise, never (it has no derivative), with `ValueError`; a domain warp or a perturb (stage 3 of [the derivatives design](Docs/design/2026-11-28-analytic-derivatives.md)) and cellular noise (stage 4), with `NotImplementedError`. The gradient call refuses it too: its gradient needs second derivatives, which no stage plans. So does the GPU, until stage 5: `make_sampler(..., backend="wgpu")` and `gpu.pack_params` raise `NotImplementedError`, so a shader host that fills the uniform the documented way cannot run it as another fractal by mistake.
+- **No original library has it.** It is HogNoise's own, on the numba and numpy rungs, bit for bit alike; the FastNoiseLite binding hands it to the numpy rung. Each of its 24 cases in the vectors was checked against an independent float64 composition of its octaves before it was written ([the vectors' README](vectors/README.md#slope-damped-cases)).
+- **It costs about twice FBm** on numba: 1.8 to 2.1 times in 2D and 1.7 to 2.8 times in 3D, measured on a million points at 4 octaves, since each octave computes its gradient as well as its value.
+
 ### On the GPU
 
-Every noise above also runs as one WGSL compute shader on whatever GPU adapter [wgpu](https://github.com/pygfx/wgpu-py) finds. It has been run on Vulkan, Direct3D 12, OpenGL and Metal, hardware and software adapters both; Metal only on a hosted macOS runner's virtual GPU, not on Apple hardware directly. Install the `[gpu]` extra and ask for it by name; `make_sampler` never chooses it for you, so installing wgpu changes nothing until you do.
+Every noise above, but the slope-damped fractal, also runs as one WGSL compute shader on whatever GPU adapter [wgpu](https://github.com/pygfx/wgpu-py) finds. It has been run on Vulkan, Direct3D 12, OpenGL and Metal, hardware and software adapters both; Metal only on a hosted macOS runner's virtual GPU, not on Apple hardware directly. Install the `[gpu]` extra and ask for it by name; `make_sampler` never chooses it for you, so installing wgpu changes nothing until you do.
 
 ```python
 sampler, _ = make_sampler(params, backend="wgpu")  # or set HOG_NOISE_BACKEND_NOISE=wgpu
@@ -85,12 +100,12 @@ glsl = shaders.source("glsl", "sample_points_3d")
 table = shaders.tables()  # what binding 1 holds
 ```
 
-What is proven on every push: each file is what the pinned naga writes from the current WGSL, and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val). All three also run, in hosts written from the shaders' README alone, and pass every noise and warp hog case within the wgpu rung's tolerance: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back. Metal is not shipped. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
+What is proven on every push: each file is what the pinned naga writes from the current WGSL, and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val). All three also run, in hosts written from the shaders' README alone, and pass every noise and warp hog case within the wgpu rung's tolerance, but the slope-damped ones, which wait for the GPU to have the fractal: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back. Metal is not shipped. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
 
 ## What's in it
 
 - **Noise:** OpenSimplex2, OpenSimplex2S, classic Simplex (FastNoiseSIMD's, so old seeds reproduce), Perlin, Value, ValueCubic, Cellular, white noise.
-- **Fractals:** FBm, Ridged, PingPong, Billow, RigidMulti, with weighted strength.
+- **Fractals:** FBm, Ridged, PingPong, Billow, RigidMulti, with weighted strength; and HogNoise's own slope-damped fractal, on the CPU ([above](#the-slope-damped-fractal)).
 - **Cellular:** five distance functions, nine return types (including NoiseLookup and Distance2Cave), jitter.
 - **Domain warp:** three warp types, progressive and independent; FastNoiseSIMD's five gradient-perturb modes.
 - **Grids:** `sample_grid` with axis scales; a 1024 x 1024 field takes about 17 ms with numba.
@@ -109,11 +124,12 @@ So I ported it, with AI, in days to weeks rather than the weeks to months it wou
 - 208 comparisons against the originals: 75 bit-identical, the rest within float32 rounding (largest difference 2.0e-4). They are listed in [the comparison table](vectors/portability.md).
 - A difference never quietly passes or fails: it produces a side-by-side image and waits for a person's verdict.
 - 64 gradient cases, with no original behind them, each checked against a float64 central difference of its own value before it was written: the worst relative error is 4.6e-7. numba and numpy agree on them bit for bit.
-- The suite runs on Python 3.11 with numpy 1.26, on 3.13 with numpy 2.3 and with the latest, and with numpy alone; the GPU rung on three hosted runners' adapters in CI (WARP on Windows, llvmpipe on Ubuntu, the Apple Paravirtual device on Metal on macOS), each pinned to its back end, against every noise and warp hog case and its [tolerance file](vectors/tolerance/wgpu.json), with the per-feature numbers in [the GPU table](vectors/portability-gpu.md).
+- 24 slope-damped cases, also with no original behind them, each checked against an independent float64 composition of its octaves before it was written: the worst relative error is 2.9e-8. numba and numpy agree on them bit for bit.
+- The suite runs on Python 3.11 with numpy 1.26, on 3.13 with numpy 2.3 and with the latest, and with numpy alone; the GPU rung on three hosted runners' adapters in CI (WARP on Windows, llvmpipe on Ubuntu, the Apple Paravirtual device on Metal on macOS), each pinned to its back end, against every noise and warp hog case but the slope-damped ones and its [tolerance file](vectors/tolerance/wgpu.json), with the per-feature numbers in [the GPU table](vectors/portability-gpu.md).
 
 ## Limits
 
-- 2D and 3D only: no 4D and no tileable noise yet. Gradients cover the smooth noises on the CPU only: not yet through a domain warp or a perturb, for cellular noise, PingPong or RigidMulti, or on the GPU.
+- 2D and 3D only: no 4D and no tileable noise yet. Gradients cover the smooth noises on the CPU only: not yet through a domain warp or a perturb, for cellular noise, PingPong, RigidMulti or the slope-damped fractal, or on the GPU. The slope-damped fractal itself is on the CPU only, and not under a domain warp, a perturb or over cellular noise.
 - The GPU rung is float32 and measured only at frequency 0.01 out to 4,096 units; far from the origin it drifts further, and that is a later stage of the roadmap. It is not benchmarked. One call takes at most what the device binds in one buffer (2 GiB on the RTX 5090 and WARP), and a larger one is refused, not split. The HLSL, GLSL and SPIR-V files run against the vectors only on CI's software adapters; there is no Metal file.
 - Close to, not byte-identical with, the originals: the maths is float64 after the frequency multiply.
 - For now, if you need 4D, a node editor or raw C++ speed, [FastNoise2](https://github.com/Auburn/FastNoise2) is the one to use.

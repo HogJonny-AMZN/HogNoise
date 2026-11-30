@@ -22,6 +22,7 @@ points/                   the coordinates
 original/fnl/  fns/       what FastNoiseLite and FastNoiseSIMD produced (see NOTICE for their sources)
 hog/fnl/  hog/fns/        what HogNoise's numpy rendering produces; every CPU rendering must match it bit for bit
 hog/hog/                  the gradient cases, HogNoise's own: no original library has derivatives
+hog/slope_damped/         the slope-damped fractal's cases, HogNoise's own: no original library has the fractal
 tolerance/wgpu.json       the GPU rendering's bounds against the hog set (see Tolerance files)
 accepted.json             a person's verdict on an advisory mismatch, by feature name
 portability.md            how closely each pair of renderings agreed, rewritten by a full test run in one process
@@ -88,7 +89,8 @@ A port that does not cover a case yet reports it as unsupported, not failed; `re
 
 Most hog cases repeat an original case's parameters, point set and output with HogNoise's own values. A **hog-only
 case** has no original behind it: it is generated to cover what the originals do not, and carries `"hog_only": true`
-in its `source`. There are 48 value cases, and the 64 [gradient cases](#gradient-cases) besides:
+in its `source`. There are 48 value cases, and besides them the 64 [gradient cases](#gradient-cases) and the 24
+[slope-damped cases](#slope-damped-cases):
 
 - **46 on `scatter_2d`**, one for every FastNoiseSIMD feature with a `scatter_3d` case. FastNoiseSIMD is 3D only, so its
   originals have no 2D case; these compare HogNoise's 2D path for white noise, classic Simplex, the perturbs, Natural,
@@ -123,13 +125,37 @@ samples of the 64 configurations before they were set:
 Each case's `source.proof` records its own: on these vectors the worst relative error is 4.56e-7, and no case left more
 than 1 of its 4,096 points unjudged.
 
+## Slope-damped cases
+
+The 24 slope-damped cases (`hog/slope_damped/<feature>/<point set>`) are the derivatives' stage 2
+([its spec](../Docs/superpowers/specs/2026-11-30-slope-damped-fractal.md)): the slope-damped fractal, 4 octaves at
+frequency 0.01, on `scatter_2d` and `scatter_3d`, for each of the six smooth noises at `k = 1` (`slope_damping`),
+OpenSimplex2 at `k = 0.5` and `k = 2`, and weighted strength 0.5 on OpenSimplex2 and Perlin; and in 3D only, the two
+3D rotations on Perlin and OpenSimplex2S. A feature's name says which: `open_simplex2_k0.5`,
+`perlin_k1_weighted`, `open_simplex2s_k1_improve_xz_planes`. They are hog-only and HogNoise's own, library
+`slope_damped`: no original library has the fractal. Their output is `noise`, so the format stays 2. Like every hog case
+they are compared bit for bit, and the numba rendering matches the numpy one exactly.
+
+With no original to capture, **each is proven when it is written**: `hog-noise-vectors` compares the numpy rendering's
+values with an independent float64 composition (`vectorized.prove_slope_damped`), built octave by octave from the
+per-octave value and gradient twins with every octave's gradient taken back to the caller's axes, and refuses to write a
+case whose worst relative error is past `vectorized.SLOPE_DAMPED_BOUND`, 1.2e-7, measured on two independent samples
+before it was set. Each case's `source.proof` records its own worst: on these vectors it is 2.94e-8 at most.
+
+**The GPU runs leave them out** until the derivatives' stage 5 gives the GPU the fractal: the WGSL has no branch for it.
+`conformance.gpu_deferred(case)` is true for these cases alone, and is read in one place for each run: `check` under a
+tolerance skips them and counts them in its log line (the wgpu run and the shader hosts' runs), `Tolerance.load` lets
+no rule name a feature whose every case is deferred, and `hog-noise-measure-gpu` neither measures them nor counts them
+in the range. The CPU renderings check them like every other hog case.
+
 ## Tolerance files
 
 A rendering that cannot match the hog set bit for bit is judged by a tolerance file, `tolerance/<rendering>.json`, and
 not by the manifest's bounds. There is one, `tolerance/wgpu.json`, for the GPU's float32 shader. It applies to the hog
 set's noise and warp cases only; the original cases keep their own rules for every rendering, and the gradient cases
 have no GPU rendering until the derivatives' stage 5, so a run judged by a tolerance loads the vectors with
-`outputs=conformance.TOLERANCE_OUTPUTS`.
+`outputs=conformance.TOLERANCE_OUTPUTS`. The slope-damped cases are noise, but have no GPU rendering until stage 5
+either, and a run judged by a tolerance leaves them out ([above](#slope-damped-cases)).
 
 ```json
 {
@@ -176,7 +202,8 @@ have no GPU rendering until the derivatives' stage 5, so a run judged by a toler
   coordinate (`coordinate * frequency`). The file claims nothing outside it.
 - **`measured`** names the record the rules were derived from and the adapters in it.
 
-**How a number is set.** `hog-noise-measure-gpu run` samples every hog case on one machine's adapter and writes a JSON
+**How a number is set.** `hog-noise-measure-gpu run` samples every hog case the GPU runs (all but the slope-damped
+ones) on one machine's adapter and writes a JSON
 record to `reports/gpu/<commit>/`: per case, the largest difference, the largest over its coordinate-scaled allowance,
 the 99th percentile of that, the correlation, and the fraction of points outside each 1, 2 or 5 step from 1e-7 to
 1e-2. `hog-noise-measure-gpu derive reports/gpu/<commit>` reads every adapter's record and writes the rules: twice the
@@ -185,7 +212,7 @@ worst over every adapter, rounded up to a 1, 2 or 5 step (the 99th percentile, f
 rounded down to three places, the correlation to at most 0.999). A
 measurement the rules cannot hold, such as a discrete feature flipping more than 1% of its points, stops the
 derivation as a measurement finding for a person, and so does a folder of records that are not all exactly the hog
-set's cases; nothing is written then.
+set's cases the GPU runs; nothing is written then.
 
 **Fresh points.** `run` also renders 65,536 fresh points a hog case, drawn over the measured range as the far-coordinate
 probe draws them (the largest coordinate's magnitude uniform, so the origin, where the bound is tightest, is sampled),
