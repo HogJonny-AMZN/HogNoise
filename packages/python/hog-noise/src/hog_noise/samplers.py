@@ -411,10 +411,11 @@ class FastNoiseLiteSampler:
         self._warp: NumpySampler | None = NumpySampler(params) if params.domain_warp else None
         if self._warp is not None:
             _LOGGER.info("pyfastnoiselite exposes no DomainWarp; the numpy base warps, the binding samples")
-        # FastNoiseLite has no Billow and no white noise (FastNoiseSIMD's, Phase C): the numpy base
-        # answers for the binding on those
-        fns_only = (
-            params.fractal_type in (FractalType.BILLOW, FractalType.RIGID_MULTI)
+        # FastNoiseLite has no Billow and no white noise (FastNoiseSIMD's, Phase C), and no original
+        # library has the slope-damped fractal (HogNoise's own): the numpy base answers for the binding
+        # on those
+        lacks_feature = (
+            params.fractal_type in (FractalType.BILLOW, FractalType.RIGID_MULTI, FractalType.SLOPE_DAMPED)
             or params.noise_type in (NoiseType.WHITE_NOISE, NoiseType.SIMPLEX_CLASSIC)
             or (
                 params.noise_type == NoiseType.CELLULAR  # cellular settings are ignored by other types
@@ -425,9 +426,9 @@ class FastNoiseLiteSampler:
             )
             or params.perturb != PerturbType.NONE
         )
-        self._delegate: NumpySampler | None = NumpySampler(params) if fns_only else None
+        self._delegate: NumpySampler | None = NumpySampler(params) if lacks_feature else None
         if self._delegate is not None:
-            _LOGGER.info("pyfastnoiselite lacks this FastNoiseSIMD feature; the numpy base answers on this rung")
+            _LOGGER.info("pyfastnoiselite lacks this feature; the numpy base answers on this rung")
 
     def sample_points(self, xs: NDArray, ys: NDArray, zs: NDArray, out: NDArray[np.float32]) -> NDArray[np.float32]:
         if self._delegate is not None:

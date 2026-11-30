@@ -18,8 +18,10 @@ from hog_noise import (
     NoiseType,
     PerturbType,
     Rotation3D,
+    gpu,
     make_sampler,
     parse_fractal_type,
+    samplers,
     vectorized,
 )
 from hog_noise.samplers import grid_points
@@ -161,6 +163,22 @@ def test_numba_equals_numpy_bit_for_bit_on_a_second_sample_far_from_them(dims, p
     assert np.array_equal(sample(params, axes, "numba"), sample(params, axes, "numpy"))
 
 
+# -------------------------------------------------------------------------
+# acceptance 4, the binding: no original library has this fractal, so the binding hands it to the numpy base
+_NEEDS_BINDING = pytest.mark.skipif(
+    not samplers._have_fastnoiselite(), reason="pyfastnoiselite not installed; the binding rung is optional"
+)
+#: The rungs the grid and single-point tests run on: the binding's grid and `sample` go through the same hand-off.
+GRID_RUNGS = [*RUNGS, pytest.param("fastnoiselite", marks=_NEEDS_BINDING)]
+
+
+@_NEEDS_BINDING
+@pytest.mark.parametrize(("dims", "params"), CONFIGS)
+def test_the_binding_returns_the_numpy_base_s_values(dims, params):
+    axes = VECTOR_POINTS[dims]
+    assert np.array_equal(sample(params, axes, "fastnoiselite"), sample(params, axes, "numpy"))
+
+
 #: The grid's and the single point's configurations: 3D, where both reach `scalar.fractal3`, one per transform kind.
 GRID_CONFIGS = [
     pytest.param(_params(NoiseType.OPEN_SIMPLEX2), id="OPEN_SIMPLEX2"),
@@ -168,7 +186,7 @@ GRID_CONFIGS = [
 ]
 
 
-@pytest.mark.parametrize("rung", RUNGS)
+@pytest.mark.parametrize("rung", GRID_RUNGS)
 @pytest.mark.parametrize("params", GRID_CONFIGS)
 def test_sample_grid_equals_the_points_it_stands_for(rung, params):
     """`sample_grid`'s contract (test_kernels): exact against `sample_points` over the same float32 coordinates."""
@@ -256,6 +274,27 @@ def test_construction_refuses_in_the_gradient_call_s_order():
 def test_the_gradient_call_refuses_this_fractal_naming_second_derivatives():
     reason = vectorized.gradient_refusal_for(_params(NoiseType.PERLIN))
     assert reason is not None and "second derivatives" in reason and "slope-damped" in reason
+
+
+# -------------------------------------------------------------------------
+# acceptance 5, the GPU and T4: the wgpu rung and pack_params refuse the type, naming it and stage 5, with no device
+def test_the_wgpu_rung_refuses_this_fractal_before_any_device(monkeypatch):
+    """The refusal comes before the device: `_Gpu.get` would fail the test, so it holds with or without wgpu."""
+
+    def no_device(cls):
+        pytest.fail("GpuSampler reached for the device before refusing the slope-damped fractal")
+
+    monkeypatch.setattr(gpu._Gpu, "get", classmethod(no_device))
+    with pytest.raises(NotImplementedError, match="slope-damped fractal.*stage 5.*numba and numpy rungs have it"):
+        gpu.GpuSampler(_params(NoiseType.PERLIN))
+
+
+def test_pack_params_refuses_this_fractal_and_packs_every_other():
+    """T4: the documented way a shader host fills the uniform refuses type 8, which the shader would run as PingPong."""
+    params = _params(NoiseType.PERLIN)
+    with pytest.raises(NotImplementedError, match="slope-damped fractal.*stage 5.*numba and numpy rungs have it"):
+        gpu.pack_params(params)
+    assert len(gpu.pack_params(params.replace(fractal_type=FractalType.FBM))) == 112
 
 
 @pytest.mark.parametrize("name", ["slope_damped", "SlopeDamped", "SLOPE_DAMPED"])
