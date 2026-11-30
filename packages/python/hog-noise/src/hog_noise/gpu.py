@@ -129,7 +129,7 @@ GRADIENT_REFUSAL = (
 WORKGROUP = 64
 _MAX_GROUPS = 65535
 #: The shader's ``Params`` struct, field for field in `NoiseParams.kernel_args()` order: ``i`` an i32, ``f`` an f32.
-PARAM_KINDS = "ifiiifffffiifiifiiififfifff"
+PARAM_KINDS = "ifiiifffffiifiifiiififfiffff"
 ENTRY_POINTS = ("sample_points_3d", "sample_points_2d", "sample_grid", "warp_points_3d", "warp_points_2d")
 #: The `GpuSampler` method that dispatches each entry point: a refusal names the call its caller made.
 _METHODS = {

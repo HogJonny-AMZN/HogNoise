@@ -26,6 +26,7 @@ struct Params {
     float perturb_lacunarity;
     float perturb_gain;
     float perturb_normalise_length;
+    float slope_damping;
 };
 
 struct Grid {

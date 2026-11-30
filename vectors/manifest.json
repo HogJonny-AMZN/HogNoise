@@ -6239,7 +6239,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "genasgrid_0.7_1.0_1.3",
       "output": "noise",
@@ -18333,7 +18334,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "genasgrid_0.7_1.0_1.3",
       "output": "noise",
@@ -21350,7 +21352,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21400,7 +21403,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21450,7 +21454,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21500,7 +21505,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21550,7 +21556,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21600,7 +21607,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21650,7 +21658,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21700,7 +21709,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21750,7 +21760,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21800,7 +21811,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21850,7 +21862,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -21900,7 +21913,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -21950,7 +21964,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22000,7 +22015,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22050,7 +22066,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22100,7 +22117,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22150,7 +22168,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22200,7 +22219,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22250,7 +22270,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22300,7 +22321,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22350,7 +22372,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22400,7 +22423,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22450,7 +22474,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22500,7 +22525,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22550,7 +22576,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22600,7 +22627,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22650,7 +22678,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22700,7 +22729,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22750,7 +22780,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -22800,7 +22831,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22850,7 +22882,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22900,7 +22933,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -22950,7 +22984,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23000,7 +23035,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23050,7 +23086,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23100,7 +23137,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23150,7 +23188,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23200,7 +23239,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23250,7 +23290,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23300,7 +23341,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23350,7 +23392,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23400,7 +23443,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23450,7 +23494,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23500,7 +23545,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23550,7 +23596,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23600,7 +23647,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23650,7 +23698,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23700,7 +23749,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23750,7 +23800,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23800,7 +23851,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23850,7 +23902,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -23900,7 +23953,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -23950,7 +24004,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24000,7 +24055,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -24050,7 +24106,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24100,7 +24157,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -24150,7 +24208,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24200,7 +24259,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -24250,7 +24310,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24300,7 +24361,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -24350,7 +24412,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24400,7 +24463,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",
@@ -24450,7 +24514,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_2d",
       "output": "gradient",
@@ -24500,7 +24565,8 @@
         "perturb_gain": 0.5,
         "perturb_normalise_length": 1.0,
         "cellular_lookup_type": "OPEN_SIMPLEX2",
-        "cellular_lookup_frequency": 0.2
+        "cellular_lookup_frequency": 0.2,
+        "slope_damping": 1.0
       },
       "point_set": "scatter_3d",
       "output": "gradient",

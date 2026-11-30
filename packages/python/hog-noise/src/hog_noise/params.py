@@ -326,6 +326,9 @@ class NoiseParams:
     :param perturb_frequency: The perturb lattice's frequency relative to the noise's; 0.5 is FNS's default.
     :param perturb_octaves: Octaves for the fractal perturb modes; with `perturb_lacunarity` and `perturb_gain`.
     :param perturb_normalise_length: For the normalise modes, the point's length in coordinate units after.
+    :param slope_damping: The slope-damped fractal's strength ``k`` in ``amp * n / (1 + k |d|^2)``, where ``d`` is the
+        sum of the octaves' own gradients so far; 0 is FBm. Read only by that fractal; see
+        ``Docs/design/2026-11-30-slope-damped-fractal.md``.
     """
 
     seed: int = 1337
@@ -354,6 +357,7 @@ class NoiseParams:
         NoiseType.OPEN_SIMPLEX2
     )  # after the fields that predate it: positional callers keep their order
     cellular_lookup_frequency: float = 0.2
+    slope_damping: float = 1.0
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "noise_type", NoiseType(self.noise_type))
@@ -437,7 +441,8 @@ class NoiseParams:
         weighted_strength, ping_pong_strength, fractal_bounding, cellular_distance,
         cellular_return, cellular_jitter, transform_3d, domain_warp, warp_amp, warp_fractal,
         warp_transform_3d, cellular_lookup_type, cellular_lookup_frequency, perturb, perturb_amp,
-        perturb_frequency, perturb_octaves, perturb_lacunarity, perturb_gain, perturb_normalise_length``.
+        perturb_frequency, perturb_octaves, perturb_lacunarity, perturb_gain, perturb_normalise_length,
+        slope_damping``.
         ``fractal_type`` here is
         `noise_fractal_type`; ``warp_amp`` is the
         amplitude already scaled by `fractal_bounding`. The 2D kernels take everything but the two
@@ -471,6 +476,7 @@ class NoiseParams:
             float(self.perturb_lacunarity),
             float(self.perturb_gain),
             float(self.perturb_normalise_length),
+            float(self.slope_damping),
         )
 
     def replace(self, **changes: object) -> "NoiseParams":
