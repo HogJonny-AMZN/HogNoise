@@ -90,12 +90,19 @@ binds a one-float buffer for an unused coordinate and 48 zero bytes for an unuse
 The two uniforms are packed in Python by the functions the wgpu rung uses, which need no `wgpu`:
 
 - `hog_noise.gpu.pack_params(params)`: the `Params` uniform for a `NoiseParams`, 112 bytes, the seed wrapped to a
-  signed 32-bit integer.
+  signed 32-bit integer. It is 28 four-byte fields in `NoiseParams.kernel_args()` order; the 28th, `slope_damping`
+  (an `f32`), is the slope-damped fractal's `k`.
 - `hog_noise.gpu.pack_grid(start, shape, scales)`: the `Grid` uniform for `sample_grid`, 48 bytes: the start cell
   (three `i32`), the shape (three `u32`) and the per-axis scales (three `f32`), padded.
 
 A host with no Python reads the layouts from the `Params` and `Grid` structs at the top of `noise.wgsl`, and binding 1
 from `tables.f32`.
+
+**The slope-damped fractal (`fractal_type` 8) is not on the GPU until stage 5** of the
+[derivatives design](https://github.com/HogJonny-AMZN/HogNoise/blob/main/Docs/design/2026-11-28-analytic-derivatives.md):
+the shaders carry its `slope_damping` field but have no branch for the type. `pack_params` refuses it with a
+`NotImplementedError`, as the wgpu rung does; a host that packs the uniform itself and sends type 8 gets PingPong,
+because the shaders' fractal loops end in a bare `else` that runs it. The numba and numpy rungs have the type.
 
 ## What is proven, and what is not
 
