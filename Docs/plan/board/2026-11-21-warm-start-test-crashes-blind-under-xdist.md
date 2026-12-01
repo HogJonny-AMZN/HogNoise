@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In review: the time bound replaced by numba's cache counts, on the owner's "Go with your best recommendations" (2026-12-01). Before it, the first step landed 2026-11-23 in [PR #45](https://github.com/HogJonny-AMZN/HogNoise/pull/45), on the owner's "take them" (2026-11-23): the first step, the child's stdout and stderr kept in the failure (`_run_child`), its instrument proven by a mutant that drops the stderr and fails; the cause is looked for only if it fails again
+**State:** Landed 2026-12-01 in [PR #80](https://github.com/HogJonny-AMZN/HogNoise/pull/80) (`5ffa868`, 23:45 UTC): the time bound replaced by numba's cache counts, on the owner's "Go with your best recommendations" (2026-12-01). Before it, the first step landed 2026-11-23 in [PR #45](https://github.com/HogJonny-AMZN/HogNoise/pull/45), on the owner's "take them" (2026-11-23): the first step, the child's stdout and stderr kept in the failure (`_run_child`), its instrument proven by a mutant that drops the stderr and fails; the cause is looked for only if it fails again
 **Cost:** 0.5 d (keep the child's stderr in the failure, then find the cause: likely two workers writing numba's cache at once)
 **Verdict:** Good, cheap: taken by the owner's "take them" (2026-11-23)
 **Raised:** [the session journal, 2026-11-21](../../journal/2026-11/2026-11-21-HogJonny-AMZN-0543.md)
