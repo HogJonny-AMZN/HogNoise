@@ -436,6 +436,24 @@ follows FastNoiseLite's order; the hog set's values did not move. Mechanised for
 `test_the_rungs_agree_bit_for_bit_under_the_rotations_off_the_vectors_points`, which failed against the old order; not
 for the rest, since which inputs reach a last-bit difference is a reading of each kernel.
 
+### P-33 · A kernel argument added, and LargeWorlds' agreement test not run
+
+**Trigger:** a change adds, removes or reorders an argument of `NoiseParams.kernel_args()`, even one whose default
+changes no value; or you are about to say what moving LargeWorlds' pin will do.
+**Do:** before it lands, run LargeWorlds' agreement test
+(`packages/python/large-worlds/tests/test_noise_kernels/test_hognoise_agreement.py`) against this commit, as its ADR-014's
+*Working on both* says, and say in the pull request what it gave. A new argument is named, at its no-op value, in that
+test's `_HOGNOISE_EXTRA_ARGS` in the pin move's pull request (LargeWorlds' ADR-016). State a pin move's result only after
+running it.
+**Because:** [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78) added `slope_damping` as the 28th kernel
+argument and was not run against LargeWorlds. The agent then told the owner the pin move "should still pass 80 of 80",
+without running it. It failed on all 78 presets, though every one sampled bit for bit the same: the test compares the
+argument tuple whole. The owner chose to name the argument
+([LargeWorlds PR #181](https://github.com/HogJonny-AMZN/LargeWorlds/pull/181)); LargeWorlds' weekly canary would
+otherwise have failed on 2026-12-07. Mechanised by `test_a_new_kernel_argument_is_a_change_largeworlds_must_name`, which
+fails when the count moves from the one LargeWorlds knows, and says what to do there; not the running itself, which
+needs the other repository.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
