@@ -9,6 +9,7 @@ Advisory, against the original binding: every Phase A feature is compared with t
 from the same comparisons.
 """
 
+import logging
 import os
 import subprocess
 import sys
@@ -642,6 +643,25 @@ def test_kernel_args_order_is_stable():
     )
 
 
+# How many kernel arguments LargeWorlds' agreement test knows: its frozen kernels' 27, and one per argument its
+# ADR-016 names (`_HOGNOISE_EXTRA_ARGS`: slope_damping). The ledger's P-33.
+_KERNEL_ARGS_LARGEWORLDS_KNOWS = 28
+
+
+def test_a_new_kernel_argument_is_a_change_largeworlds_must_name():
+    """
+    A tripwire, not a rule of this package: an argument added to ``kernel_args()`` fails LargeWorlds' agreement test
+    even when no value moves, as slope_damping did on the pin move of 2026-12-01 (P-33).
+    """
+    got = len(NoiseParams().kernel_args())
+    assert got == _KERNEL_ARGS_LARGEWORLDS_KNOWS, (
+        f"kernel_args() has {got} arguments and LargeWorlds' agreement test knows {_KERNEL_ARGS_LARGEWORLDS_KNOWS}. "
+        f"Before this lands: run that test against this commit (LargeWorlds' ADR-014, 'Working on both'), name the new "
+        f"argument at its no-op value in its _HOGNOISE_EXTRA_ARGS in the pin move's pull request (its ADR-016), then "
+        f"set this number"
+    )
+
+
 @pytest.mark.parametrize("rung", ["numpy", "numba"])
 def test_slope_damping_changes_nothing_for_an_existing_fractal(rung, coords):
     """Until the slope-damped fractal reads it, the field reaches every value driver and moves no value."""
@@ -725,32 +745,93 @@ def _timed(sampler, coords, out):
     return time.perf_counter() - t
 
 
+# A child's preamble: numba's own count of cache hits and misses over the compiled dispatchers in one package's modules.
+# A miss is a compile; a hit is a load from the cache. Every compiled entry point the child called is counted.
+_CACHE_COUNTS = """
+import sys
+from numba.core.registry import CPUDispatcher
+
+def cache_counts(package):
+    hits = misses = 0
+    for name, module in list(sys.modules.items()):
+        if name.split(".")[0] != package:
+            continue
+        for obj in vars(module).values():
+            if isinstance(obj, CPUDispatcher):
+                hits += sum(obj.stats.cache_hits.values())
+                misses += sum(obj.stats.cache_misses.values())
+    return hits, misses
+"""
+
+
+def _counts(done: subprocess.CompletedProcess) -> list[float]:
+    """The child's last line, as numbers: what it printed after its preamble."""
+    return [float(v) for v in done.stdout.strip().splitlines()[-1].split()]
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed")
-def test_warm_start_from_cache_is_fast():
+def test_warm_start_loads_every_kernel_from_the_cache():
     """
-    Second process pays cache load, not compilation: under 5 s.
+    A second process loads warm_up's kernels from numba's cache and compiles none: numba counts no cache miss.
 
-    Measured 2026-11-20 on an i7-13700K with an empty NUMBA_CACHE_DIR: 22.64 s cold, then 0.22 to 0.26 s warm. The bound
-    was 1.5 s until the suite ran in parallel (-n auto, ai-first-template 0.11.0): with every core of CI's 4-core runner
-    busy, a warm load took 1.72 s. 5 s is still more than four times below a cold compile here, and CI compiles slower.
+    This asked for a time until 2026-12-01: under 1.5 s, then 5 s once the suite ran in parallel. It failed three times
+    under load and never on a compile (2026-11-21, a crash; 2026-11-30, 9.09 s and 7.37 s against 5 s; each passed
+    alone), the class of LargeWorlds' P-4. The counts are what "loads, does not compile" means, and load cannot move
+    them. Measured 2026-12-01 at 3c7fef5, numba 0.68.1: the second process from an empty NUMBA_CACHE_DIR counted 116
+    misses and 0 hits (21.66 s) and failed here. The time is logged, not asserted.
     """
-    code = "import time; import hog_noise as nk; t=time.perf_counter(); nk.warm_up(); print(time.perf_counter()-t)"
+    code = (
+        _CACHE_COUNTS
+        + "import time, hog_noise\n"
+        + "t = time.perf_counter()\n"
+        + "hog_noise.warm_up()\n"
+        + "elapsed = time.perf_counter() - t\n"
+        + "print(elapsed, *cache_counts('hog_noise'))\n"
+    )
     _run_child(code)  # prime the cache
-    second = _run_child(code)
-    elapsed = float(second.stdout.strip().splitlines()[-1])
-    assert elapsed < 5.0, f"warm-up from cache took {elapsed:.2f} s"
+    elapsed, hits, misses = _counts(_run_child(code))
+    logging.getLogger(__name__).info(f"warm-up from cache: {elapsed:.2f} s, {hits:.0f} cache hits, {misses:.0f} misses")
+    assert misses == 0 and hits > 0, (
+        f"the second process compiled: {misses:.0f} cache misses, {hits:.0f} hits ({elapsed:.2f} s)"
+    )
 
 
-def _run_child(code: str) -> subprocess.CompletedProcess:
+@pytest.mark.slow
+@pytest.mark.skipif(not HAVE_NUMBA, reason="numba not installed")
+def test_the_cache_counts_tell_a_compile_from_a_load(tmp_path):
+    """
+    The instrument for the warm-start test gives both answers: a first process misses, the second hits and misses none.
+
+    A one-line cached kernel in its own module and its own NUMBA_CACHE_DIR, so it costs a compile of that line only.
+    """
+    (tmp_path / "probe_cached.py").write_text(
+        "from numba import njit\n\n\n@njit(cache=True)\ndef twice(x):\n    return 2.0 * x\n", encoding="utf-8"
+    )
+    code = (
+        _CACHE_COUNTS
+        + f"sys.path.insert(0, {str(tmp_path)!r})\n"
+        + "import probe_cached\n"
+        + "probe_cached.twice(1.0)\n"
+        + "print(*cache_counts('probe_cached'))\n"
+    )
+    cache = {"NUMBA_CACHE_DIR": str(tmp_path / "cache")}
+    assert _counts(_run_child(code, cache)) == [0.0, 1.0]  # compiled
+    assert _counts(_run_child(code, cache)) == [1.0, 0.0]  # loaded
+
+
+def _run_child(code: str, env_extra: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """
     Run ``code`` in a fresh interpreter on this process's path; on failure, fail with the child's own output.
 
     ``check=True`` alone reports the command and not the child's stderr, which hid why the warm-start test's first
     child exited 1 once under ``-n auto`` (2026-11-21).
+
+    :param env_extra: variables set in the child's environment on top of this process's.
     """
     env = dict(os.environ)
     env["PYTHONPATH"] = os.pathsep.join(sys.path)
+    env.update(env_extra or {})
     done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env)
     if done.returncode != 0:  # raised, not asserted: the message is ours alone, not pytest's rewritten repr
         raise AssertionError(

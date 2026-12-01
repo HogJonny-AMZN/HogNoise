@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Landed 2026-11-23 in [PR #45](https://github.com/HogJonny-AMZN/HogNoise/pull/45), on the owner's "take them" (2026-11-23): the first step, the child's stdout and stderr kept in the failure (`_run_child`), its instrument proven by a mutant that drops the stderr and fails; the cause is looked for only if it fails again
+**State:** In review: the time bound replaced by numba's cache counts, on the owner's "Go with your best recommendations" (2026-12-01). Before it, the first step landed 2026-11-23 in [PR #45](https://github.com/HogJonny-AMZN/HogNoise/pull/45), on the owner's "take them" (2026-11-23): the first step, the child's stdout and stderr kept in the failure (`_run_child`), its instrument proven by a mutant that drops the stderr and fails; the cause is looked for only if it fails again
 **Cost:** 0.5 d (keep the child's stderr in the failure, then find the cause: likely two workers writing numba's cache at once)
 **Verdict:** Good, cheap: taken by the owner's "take them" (2026-11-23)
 **Raised:** [the session journal, 2026-11-21](../../journal/2026-11/2026-11-21-HogJonny-AMZN-0543.md)
@@ -26,3 +26,13 @@ a time bound that fails at one load is load-sensitive at all of them. Not fixed 
 a full `pytest` with every extra installed (4,197 passed beside it), straight after `uv sync --all-extras`; the
 CPU-only gate before it had passed. Alone, twice: 2.8 s and 2.1 s. Two failures in one day, both under load and
 neither in a kernel the test times.
+
+**The fix, 2026-12-01, on the owner's "Go with your best recommendations".** None of the three options above as they
+stood: the test, renamed `test_warm_start_loads_every_kernel_from_the_cache`, asks numba and not the clock. The second
+process counts the cache hits and misses over `hog_noise`'s compiled dispatchers and must have no miss and at least one
+hit; its time is logged, not asserted. The counts are what "loads from the cache, does not compile" means, and load
+cannot move them. A new test, `test_the_cache_counts_tell_a_compile_from_a_load`, proves they give both answers on a
+one-line cached kernel in a cache folder of its own: the first process counts 0 hits and 1 miss, the second 1 and 0.
+Mutated so its second process read an empty `NUMBA_CACHE_DIR`, the warm-start test failed with 116 misses and 0 hits
+(21.66 s); the file was restored from a copy. The 2026-11-21 crash is not addressed beyond the first step: if two
+workers writing the cache at once was its cause, the child's stderr will say so next time.
