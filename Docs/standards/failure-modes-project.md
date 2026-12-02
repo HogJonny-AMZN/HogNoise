@@ -75,6 +75,13 @@ still ends at the merged commit, so it never reached GitHub, yet the agent told 
 green. It was caught at the next session step, which read the state first, and it lands in the status fix after #73. A
 second miss makes this worth mechanising: a pre-push check that asks the forge whether the branch's pull request is
 still open, proposed to the owner.
+**Recurred** 2026-12-01, as an edit, not a push: [PR #80](https://github.com/HogJonny-AMZN/HogNoise/pull/80) merged
+at 23:45:32 UTC, and one command read its state, printed `MERGED`, and went on to rewrite its description, ticking the
+CI box with the run on its merged head. The words are true, but a merged pull request's description keeps what was true
+at its merge. The read was there; nothing made the edit depend on it. A state read is a gate only when the next step
+runs on its answer (`[ "$(gh pr view ...)" = OPEN ] && ...`). The pre-push check went to the template as
+[ai-first-template PR #337](https://github.com/HogJonny-AMZN/ai-first-template/pull/337), a design, Proposed; it covers
+a push, not a description edit.
 
 ### P-6 · A spec describes today's code from memory
 
