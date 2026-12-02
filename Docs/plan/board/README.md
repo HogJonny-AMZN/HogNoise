@@ -24,7 +24,9 @@ The prose the row needs, with its links.
 
 The `<-` notes are not part of a file. A line its section does not allow is refused: a `now` row carries `Section`,
 `Owner` and `State`, and may add `Cost`, `Verdict`, `Raised` and `Was owned by`; `Decider` is a gate's alone; `Waits on`
-is refused on `now` and on a gate.
+is refused on `now` and on a gate. The header ends at the first blank line after it, and a header line written
+below that, in the prose, is refused too: nothing reads it there. One in fenced or indented code is an example, and is
+not read.
 
 **A row's id** is its file name without `.md`. Once the row is on the default branch the file is never renamed or
 deleted (the `row-kept` check compares the tree with the base): its title may be reworded, its name may not. Before
