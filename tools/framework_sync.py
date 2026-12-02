@@ -1476,8 +1476,12 @@ def _report(plan: UpdatePlan) -> list[str]:
         # make sync first: a fresh clone's environment is not CI's until it is synced the way CI syncs it, extras
         # included (a downstream update of 0.11.1: make sync alone uninstalled them and make check skipped their tests)
         "next: sync as your CI syncs, extras included (make sync syncs the dev group only and removes them),",
+        # the branch's one commit brings no session file (#303). Staged, not committed alone: the hook runs the
+        # whole docs check, and a release's new findings would refuse a commit of the entry by itself
+        "      then write and stage your journal entry (the branch's one commit has none: journal-branch),",
         "      then make check on the branch (its commit ran no hooks); the hand steps and the kept overrides;",
-        "      then push it and open one pull request with Template findings (updating.md, step 7)",
+        "      then commit the entry with your repairs (the hook runs the whole docs check), push the branch",
+        "      and open one pull request with Template findings (updating.md, step 7)",
     ]
     return lines
 

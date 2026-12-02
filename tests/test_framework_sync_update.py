@@ -1324,12 +1324,16 @@ def test_the_report_is_the_message_then_each_hand_step_s_text_then_where_and_wha
     assert rest[1].startswith("hand steps, oldest first, by updating.md's Several releases at once")
     assert rest[4] == "## 0.2.0: the second"
     assert "2. **And this.**" in rest
-    assert rest[-5:] == [
+    assert rest[-7:] == [
         "release: https://github.com/acme/template/releases/tag/v0.2.0",
         "branch: template-update/v0.2.0, one commit, not pushed",
         "next: sync as your CI syncs, extras included (make sync syncs the dev group only and removes them),",
+        # the branch's one commit brings no session file (#303); the entry is staged, not committed alone,
+        # since the hook runs the whole docs check and a release's new findings would refuse that commit
+        "      then write and stage your journal entry (the branch's one commit has none: journal-branch),",
         "      then make check on the branch (its commit ran no hooks); the hand steps and the kept overrides;",
-        "      then push it and open one pull request with Template findings (updating.md, step 7)",
+        "      then commit the entry with your repairs (the hook runs the whole docs check), push the branch",
+        "      and open one pull request with Template findings (updating.md, step 7)",
     ]
 
 

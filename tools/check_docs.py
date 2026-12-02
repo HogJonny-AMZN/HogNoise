@@ -31,6 +31,10 @@ Checks, in the order they run:
   one elsewhere, an old-form file in a month folder, a stray file there, or a month folder that is not a month is a
   finding); the day the handoff was last updated has a journal file of that date
   or later, and the day a per-login handoff was last updated has a new-form journal file of that login
+- **journal-branch**: a branch whose commits change anything adds or edits a session file in those commits, so
+  another session's file for the day does not stand in for it; a staged session file counts, so the commit that
+  brings a late entry passes the hook; a branch only a bot wrote (``BOT_AUTHORS``) is exempt, and with no base, or
+  before the first commit, it is silent
 - **journal-author**: with a ``[[people]]`` roster, every new-form session file has a summary and every entry names
   its author, and every login named is on the roster; an entry is a ``###`` heading, so a ``##`` one is reported
 - **adr-index**: every ``ADR-NNN-*.md`` or ``ADR-YYYY-MM-DD-<slug>.md`` is a row in the decisions index and every
@@ -38,8 +42,8 @@ Checks, in the order they run:
 - **adr-duplicate**: two ADR files with one ADR id (a number, or a date and slug); a dated name with an unreal day, no
   slug, or a slug that breaks the rule
 - **board**: a hand-kept board exists and keeps its sections; a board in directory form (row files under
-  ``board_dir``) has a title and the header lines its section needs on every row file, nothing else in the directory,
-  and no hand-kept page beside the rows
+  ``board_dir``) has a title and the header lines its section needs on every row file, no header line below a row's
+  body (nothing reads one there), nothing else in the directory, and no hand-kept page beside the rows
 - **landed-rows**: a struck-through board row, or a row file whose state starts with ``Landed``, names the pull
   request that landed it
 - **board-state**: a row file's section agrees with its state: a landed row is in *Now*, a queued row is not, and an
@@ -48,6 +52,9 @@ Checks, in the order they run:
   the wait is over and the row is decided again
 - **row-ref**: a design, spec or plan names its board row in a ``**Board:**`` header line, by the row's id (its file
   name) or ``none (reason)``; an ADR or a journal entry may, and is checked when it does
+- **landed-docs**: a design, spec or plan whose rows have all landed no longer says the work is open: its
+  status is not ``Proposed``, its status paragraph holds none of ``OPEN_PHRASES`` and no branch after ``on``,
+  and it has no unticked ``- [ ]`` item left without its ``(not done: reason)``
 - **row-kept**: every row file on the base (the pull request's base in CI, the merge base with the default branch
   locally) is still in the tree under the same name; ``main`` reads the base with git, and says when there is none
 - **handoff**: the handoff exists, carries a real ``**Last updated:**`` date and is within ``handoff_max_lines``;
@@ -262,6 +269,11 @@ class Context:
     instructions: tuple[str, ...] = ()  # instruction files below the root, found by their own walk
     people: tuple[fc.Person, ...] = ()  # the roster: empty means authorship is not checked
     base_rows: frozenset[str] | None = None  # the row ids on the base; None: no base, row-kept is skipped
+    #: The paths this branch's commits change against the base, and who wrote them; ``None``: not known, so
+    #: ``journal-branch`` is silent.
+    branch_changed: frozenset[str] | None = None
+    branch_authors: frozenset[str] = frozenset()
+    branch_staged: frozenset[str] = frozenset()  # the paths in the index: the commit being made
     _listings: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
     def text(self, rel: str) -> str:
@@ -1325,6 +1337,42 @@ def check_journal_day(ctx: Context) -> list[Finding]:
     return findings
 
 
+#: Commit authors whose branch needs no journal file: a bot holds no session. The ones whose own sign-off CI accepts
+#: (``check_commit_msg.BOTS``; a test holds the two equal). An author's name is text anyone can write: forging one
+#: skips a journal entry and nothing else, and the pull request shows the author.
+BOT_AUTHORS = ("dependabot[bot]",)
+
+
+def check_journal_branch(ctx: Context) -> list[Finding]:
+    """A branch whose commits change anything adds or edits a journal session file in those commits (#303).
+
+    ``journal-day`` asks that the day has a file, which another session's file satisfies; this asks that the branch
+    brought one. A session file counts when it is in the tree and in its place (a deleted one or a stray file does
+    not), whether a commit changed it or the index holds it: the pre-commit hook runs this before the commit
+    exists, and a branch with a commit and no entry must be able to commit one. Staged work that is no session file
+    changes nothing. Silent with the journal module off, with no base or no answer from git, on a branch with no
+    commit of its own (the default branch included), and on a branch every commit of which a bot in
+    ``BOT_AUTHORS`` wrote.
+    """
+    changed = ctx.branch_changed
+    if not ctx.module_on("journal") or not changed:
+        return []
+    if ctx.branch_authors and ctx.branch_authors <= frozenset(BOT_AUTHORS):
+        return []
+    present = frozenset(ctx.files)
+    if any(rel in present and _well_placed(rel, ctx.docs.journal_dir) for rel in changed | ctx.branch_staged):
+        return []
+    return [
+        Finding(
+            "journal-branch",
+            ctx.docs.journal_dir,
+            f"this branch's commits change {len(changed)} file(s) and no journal session file: the session that does "
+            "the work writes its own entry, and another session's file for the day does not stand in for it; add or "
+            "append to one and commit it",
+        )
+    ]
+
+
 # The authorship grammar. A journal file is text from outside the check, so a line is cut with string methods and a
 # bounded length, never matched by a pattern that can backtrack on whitespace (a 4,000-space line stalled the gate).
 _LINE_MAX = 1000
@@ -1496,7 +1544,8 @@ class Row:
     title: str
     lines: dict[str, str]
     problems: tuple[str, ...] = ()
-    #: Header-named lines (``**Waits on:** ...``) found below the header, in the body: the first of each name.
+    #: Header-named lines (``**Waits on:** ...``) found below the header, in the body: the first of each name, in the
+    #: order written, whether or not the header has the name too.
     below: dict[str, str] = field(default_factory=dict)
 
     @property
@@ -1521,8 +1570,8 @@ def parse_row(rel: str, text: str) -> Row:
     after it (blank lines before the first allowed; the first blank line after it ends the header), and the body is
     the rest. A missing title, an unknown name and a name given twice are problems the ``board`` check reports; the
     rules per section are ``row_problems``'s. A line in the body that reads as a header line with a known name is kept
-    in ``below``, so a check that reads one header line can still find it there (#294); a line indented four spaces or
-    a tab is code or a list's continuation, and is not kept."""
+    in ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can
+    refuse it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept."""
     name = posixpath.basename(rel)
     day, slug = row_file_name(name) or ("", "")
     lines = [line for _, line in prose_lines(text)[0]]
@@ -1564,7 +1613,7 @@ def parse_row(rel: str, text: str) -> Row:
             continue
         key = " ".join(match.group("name").split())
         canonical = next((n for n in ROW_NAMES if n.lower() == key.lower()), None)
-        if canonical is not None and canonical not in header:
+        if canonical is not None:
             below.setdefault(canonical, match.group("value").strip())
     return Row(rel, day, slug, title, header, tuple(problems), below)
 
@@ -1582,8 +1631,20 @@ def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: boo
 
 
 def row_problems(row: Row, logins: set[str]) -> list[str]:
-    """Everything wrong with a row file's name and header under the rules of its section."""
+    """Everything wrong with a row file's name and header under the rules of its section, and any header line written
+    below its body, which nothing reads (#308)."""
     problems = list(row.problems)
+    for name in row.below:
+        if name in row.lines:
+            problems.append(
+                f"`{name}` is given again below the body, where nothing reads it; remove the one in the body"
+            )
+        else:
+            problems.append(
+                f"`{name}` is below the body, where nothing reads it; move it up into the header, which "
+                "ends at its first blank line or at a line that is not a header line (a header line wrapped onto "
+                "two ends it)"
+            )
     if not row.day:
         problems.append(
             "not a row file: the name is `YYYY-MM-DD-<slug>.md` (a real day; the slug lowercase letters, digits and "
@@ -2118,16 +2179,180 @@ def row_artifacts(ctx: Context) -> dict[str, list[str]]:
     return {row_id: sorted(paths) for row_id, paths in sorted(found.items())}
 
 
+# ---- landed-docs (#297)
+#: What a status paragraph says while the work is open. Once the row has landed, it says how the work landed.
+OPEN_PHRASES = ("in review", "in progress", "being built")
+_OPEN_PHRASE_RE = re.compile(
+    r"(?<![\w-])(" + "|".join(phrase.replace(" ", r"\s+") for phrase in OPEN_PHRASES) + r")(?![\w-])", re.IGNORECASE
+)
+#: A branch named in backticks after ``on``: ``on the branch `x```, or ``on `feat/x``` (a name with a slash in it).
+_ON_BRANCH_RE = re.compile(
+    r"(?<![\w-])on\s+(?:(?:the\s+)?branch\s+`([^`\s]+)`|`([^`\s/]+/[^`\s]*[^`\s/])`)", re.IGNORECASE
+)
+#: A file's suffix, which a branch name does not end with: ``tools/check.py`` is a path, ``update/v0.11.5`` is not.
+_FILE_SUFFIX_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,4}\Z")
+_UNTICKED_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*[-*+][ \t]+\[ \](?:[ \t]|$)")
+#: Any list item's first line, which ends the item before it.
+_LIST_ITEM_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]")
+#: In an unticked item, the reason it stays unticked: ``*(not done: the change was 40 lines)*``, on one line.
+_NOT_DONE_RE = re.compile(r"\(not done:\s*[^\s)][^)]*\)", re.IGNORECASE)
+_HISTORY_STATUSES = ("Superseded", "Abandoned")
+
+
+def _status_paragraph(text: str) -> tuple[str, list[tuple[int, str]]] | None:
+    """A document's status word and the lines of its status paragraph: the first ``**Status:**`` line among the first
+    12 prose lines, and the lines after it up to a blank line, a heading or the next ``**Name:**`` header line."""
+    lines = prose_lines(text)[0]
+    for index, (number, line) in enumerate(lines):
+        if number > STATUS_WINDOW:
+            break
+        status = _status_of(line)
+        if status is None:
+            continue
+        paragraph = [(number, line)]
+        for later_number, later in lines[index + 1 :]:
+            bare = _QUOTE_PREFIX_RE.sub("", later, count=1).strip()
+            if not bare or _ANY_HEADING_RE.match(bare) or _ROW_LINE_RE.match(bare):
+                break
+            paragraph.append((later_number, later))
+        return status[0], paragraph
+    return None
+
+
+def _unticked_items(lines: list[tuple[int, str]]) -> list[int]:
+    """The line each unticked ``- [ ]`` item starts on, leaving out an item that says why: an item is its first
+    line and the lines after it, up to a blank line, a heading or the next list item."""
+    found: list[int] = []
+    opened_at, excused = None, False
+    for number, line in [*lines, (0, "")]:
+        if opened_at is not None and (not line.strip() or _LIST_ITEM_RE.match(line) or _ANY_HEADING_RE.match(line)):
+            if not excused:
+                found.append(opened_at)
+            opened_at = None
+        if _UNTICKED_RE.match(line):
+            opened_at, excused = number, False
+        if opened_at is not None and _NOT_DONE_RE.search(line):
+            excused = True
+    return found
+
+
+def _open_claims(paragraph: list[tuple[int, str]]) -> list[tuple[int, str]]:
+    """What a status paragraph says that is true only while the work is open: the line each claim starts on, and what
+    to report. The paragraph is searched as one text, so a claim wrapped over two lines is still found."""
+    bare = [_QUOTE_PREFIX_RE.sub("", line, count=1) for _, line in paragraph]
+    starts, offset = [], 0
+    for line in bare:
+        starts.append(offset)
+        offset += len(line) + 1
+
+    def line_of(position: int) -> int:
+        return paragraph[max(i for i, start in enumerate(starts) if start <= position)][0]
+
+    claims: list[tuple[int, str]] = []
+    for phrase in _OPEN_PHRASE_RE.finditer("\n".join(_blank_code_spans(line) for line in bare)):
+        said = " ".join(phrase.group(1).split())
+        claims.append((line_of(phrase.start()), f"the status says `{said}`"))
+    for match in _ON_BRANCH_RE.finditer("\n".join(bare)):
+        branch = match.group(1) or match.group(2)
+        if match.group(1) or not _FILE_SUFFIX_RE.search(branch):
+            claims.append((line_of(match.start()), f"the status names the branch `{branch}`, which a merge deletes"))
+    return sorted(dict.fromkeys(claims))
+
+
+def check_landed_docs(ctx: Context) -> list[Finding]:
+    """A design, spec or plan whose board row has landed no longer says the work is open.
+
+    The board row is fixed when work lands, and ``landed-rows`` and ``board-state`` hold it. The documents that name
+    the row in their ``**Board:**`` line are a second copy of the same fact, and nothing compared the two: a plan said
+    "in review" on a branch already deleted, its row said ``Landed``, and a reader following the row's link would have
+    resumed work that had landed. For a document under ``terms_dirs`` whose rows have **all** landed (a row file's
+    ``State`` starts with ``Landed``), three things are findings:
+
+    - its status is still ``Proposed``: the merge that landed the work accepted the document;
+    - its status paragraph says one of ``OPEN_PHRASES``, or names a branch in backticks after ``on`` (``on the branch
+      `x```, or ``on `feat/x``` where the name has a slash and no file suffix);
+    - it has an unticked ``- [ ]`` item left, unless the item says why on one of its lines:
+      ``*(not done: reason)*``. One finding counts them.
+
+    A ``Superseded`` or ``Abandoned`` document is history and is not read. A document that names no row, or a row
+    that does not exist (``row-ref`` reports that), is not judged, and neither is an ADR or a journal file, wherever
+    ``terms_dirs`` points. A board
+    kept as one page has no row ids, and the check stands down.
+
+    **It reads a closed list of phrases**, so a status that says the work is open in other words passes. It narrows
+    what a reviewer reads after a merge; it does not replace reading the status.
+    """
+    if not ctx.board_is_directory:
+        return []
+    rows = set(row_files(ctx))
+    landed = {
+        posixpath.basename(rel)[: -len(".md")]
+        for rel in rows
+        if rel in ctx.texts and parse_row(rel, ctx.text(rel)).state.lower().startswith("landed")
+    }
+    adrs = frozenset(_adr_files(ctx))
+    findings: list[Finding] = []
+    for rel in ctx.files:
+        if rel not in ctx.texts:
+            continue
+        if rel in adrs or _in_scope(rel, ctx.docs.journal_dir, True):
+            continue  # a record, even where `terms_dirs` is set wide enough to hold it
+        required, headers = _row_ref_headers(ctx, rel, adrs)
+        if not required:
+            continue
+        named = [
+            _row_id_of(rel, destination, rows)
+            for value in _board_values(headers[0])
+            for _, destination in board_refs(value)[0]
+        ]
+        if not named or any(row_id not in landed for row_id in named):
+            continue
+        status = _status_paragraph(ctx.text(rel))
+        if status is None or status[0] in _HISTORY_STATUSES:
+            continue
+        ids = ", ".join(f"`{row_id}`" for row_id in dict.fromkeys(named))
+        its_rows = f"its row {ids} is Landed" if len(set(named)) == 1 else f"its rows {ids} are Landed"
+        if status[0] == "Proposed":
+            findings.append(
+                Finding(
+                    "landed-docs",
+                    f"{rel}:{status[1][0][0]}",
+                    f"the status is `Proposed`, but {its_rows}: the merge accepted it, so say `Accepted` and how "
+                    "the work landed",
+                )
+            )
+        for number, claim in _open_claims(status[1]):
+            findings.append(
+                Finding("landed-docs", f"{rel}:{number}", f"{claim}, but {its_rows}: say how the work landed")
+            )
+        unticked = _unticked_items(prose_lines(ctx.text(rel))[0])
+        if unticked:
+            findings.append(
+                Finding(
+                    "landed-docs",
+                    rel,
+                    f"{len(unticked)} unticked `- [ ]` (the first on line {unticked[0]}), but {its_rows}: tick each, "
+                    "or say in the item why not, as `*(not done: reason)*`",
+                )
+            )
+    return findings
+
+
 class BaseError(Exception):
     """A base that should exist could not be read: the run cannot judge ``row-kept`` and must not skip it."""
 
 
 @dataclass(frozen=True)
 class Base:
-    """The row ids on the base (``None``: no base, so ``row-kept`` is skipped), and which base it is, or why none."""
+    """The row ids on the base (``None``: no base, so ``row-kept`` is skipped), and which base it is, or why none;
+    and what the branch's own commits change against it, with their authors (``changed`` is ``None`` when git gave no
+    answer, so ``journal-branch`` is silent), and the paths staged in the index."""
 
     rows: frozenset[str] | None
     note: str
+    changed: frozenset[str] | None = None
+    authors: frozenset[str] = frozenset()
+    staged: frozenset[str] = frozenset()
 
 
 #: Runs one git command and returns its exit code, standard output and standard error; raises ``OSError`` when git
@@ -2179,8 +2404,28 @@ def _answer(git: Callable[..., tuple[int, str, str]], *args: str) -> str | None:
     raise BaseError(f"git {' '.join(args)} failed (exit {code}): {err.strip()[:200]}")
 
 
+def _branch(
+    git: Callable[..., tuple[int, str, str]], base: str
+) -> tuple[frozenset[str] | None, frozenset[str], frozenset[str]]:
+    """What the commits of ``HEAD`` change since it left ``base``, the author names of those commits, merges left
+    out (a pull request's checkout on CI is a merge the forge made), and the paths staged in the index, deletions
+    left out (the commit being made, when the pre-commit hook runs this). ``(None, no one, nothing)`` when git
+    gives no answer about the commits; a git failure is a ``BaseError``. Unstaged work is not read."""
+    paths = _answer(git, "diff", "--name-only", "-z", f"{base}...HEAD")
+    names = _answer(git, "log", "--no-merges", "--format=%an", f"{base}..HEAD")
+    if paths is None or names is None:
+        return None, frozenset(), frozenset()
+    # deletions left out: `git rm --cached` stages one and leaves the file in the tree, where it would count
+    staged = _answer(git, "diff", "--cached", "--name-only", "--diff-filter=d", "-z") or ""
+    return (
+        frozenset(path for path in paths.split("\0") if path),
+        frozenset(n for n in names.splitlines() if n),
+        frozenset(path for path in staged.split("\0") if path),
+    )
+
+
 def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner) -> Base:
-    """The base ``row-kept`` compares the tree with.
+    """The base ``row-kept`` compares the tree with, and ``journal-branch`` reads the branch's own commits against.
 
     **In a pull request on CI** (``GITHUB_BASE_REF`` set and not empty, and the root is the checkout,
     ``GITHUB_WORKSPACE``) the base is ``origin/<that branch>``, decided from the environment before git is asked
@@ -2204,6 +2449,7 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
         base = f"origin/{ref}"
         try:
             rows = _base_rows(git, base, board_dir)
+            changed, authors, staged = (None, frozenset(), frozenset()) if rows is None else _branch(git, base)
         except OSError as e:
             raise BaseError(f"git could not be run in the pull request's checkout ({type(e).__name__}: {e})") from e
         if rows is None:
@@ -2211,7 +2457,7 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
                 f"the pull request's base {base} cannot be read, so row-kept cannot run; a shallow checkout has no "
                 "base: add `fetch-depth: 0` to the checkout step in .github/workflows/ci.yml"
             )
-        return Base(rows, f"against {base}")
+        return Base(rows, f"against {base}", changed, authors, staged)
     try:
         code, out, err = git("rev-parse", "--show-toplevel")
         if code != 0:
@@ -2232,13 +2478,14 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
         if not commit:
             return Base(None, f"HEAD and {branch} have no common ancestor")
         rows = _base_rows(git, commit, board_dir)
+        changed, authors, staged = _branch(git, commit)
     except FileNotFoundError as e:  # git is not installed: a skip
         return Base(None, f"git could not be run ({type(e).__name__}: {e})")
     except OSError as e:  # a git that hangs or is refused: the lookup failed, so the gate must not pass quietly
         raise BaseError(f"git failed in {root} ({type(e).__name__}: {e})") from e
     if rows is None:
         raise BaseError(f"git cannot list {board_dir} at {commit}, the merge base with {branch}")
-    return Base(rows, f"against the merge base with {branch}")
+    return Base(rows, f"against the merge base with {branch}", changed, authors, staged)
 
 
 def check_row_kept(ctx: Context) -> list[Finding]:
@@ -2740,6 +2987,7 @@ CHECKS: dict[str, Check] = {
     "status-copy": check_status_copy,
     "journal-index": check_journal_index,
     "journal-day": check_journal_day,
+    "journal-branch": check_journal_branch,
     "journal-author": check_journal_author,
     "adr-index": check_adr_index,
     "adr-duplicate": check_adr_duplicate,
@@ -2749,6 +2997,7 @@ CHECKS: dict[str, Check] = {
     "board-state": check_board_state,
     "waits-on": check_waits_on,
     "row-ref": check_row_ref,
+    "landed-docs": check_landed_docs,
     "row-kept": check_row_kept,
     "handoff": check_handoff,
     "glossary-row": check_glossary_row,
@@ -2801,12 +3050,18 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     if not ctx.board_is_directory and not base.rows:
         # One page, and no row file on the base either: it was always one page, so row-kept has nothing to keep. A
         # base with rows is still compared, so deleting every row file does not turn the check off.
-        base = Base(None, "the board is one page, so its rows have no ids")
+        base = replace(base, rows=None, note="the board is one page, so its rows have no ids")
     if base.rows is None:
         print(f"row-kept: skipped: {base.note}")
     else:
         _LOGGER.info(f"row-kept: {len(base.rows)} row(s) on the base, {base.note}")
-    ctx = replace(ctx, base_rows=base.rows)
+    ctx = replace(
+        ctx,
+        base_rows=base.rows,
+        branch_changed=base.changed,
+        branch_authors=base.authors,
+        branch_staged=base.staged,
+    )
     findings = run(ctx)
     for finding in findings:
         print(finding)

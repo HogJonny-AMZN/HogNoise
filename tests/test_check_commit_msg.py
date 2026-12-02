@@ -617,3 +617,96 @@ def test_the_range_mode_logs_what_it_read(tmp_path: Path, capsys, caplog) -> Non
     logged = caplog.text
     assert f"{base}..HEAD" in logged and "1 commit(s)" in logged and "opened by dependabot[bot]" in logged
     assert "accepted dependabot[bot]'s own sign-off" in logged  # a decision the tool made, said
+
+
+# ---- a pull request's description (#302): the attribution rule, outside code
+FOOTER = "\U0001f916 Generated with [Claude Code](https://claude.com/claude-code)"
+TRAILER = "Co-Authored-By: Claude <noreply@anthropic.com>"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"## What changed\n\nA fix.\n\n{FOOTER}\n",
+        f"A fix.\n\n{TRAILER}\n",
+        f"A fix.\r\n\r\n{FOOTER}\r\n",
+        f"<!-- {FOOTER} -->\n",
+        f"A fix.\n\n```\nprint(1)\n\n{FOOTER}\n",
+        f"> {FOOTER}\n",
+    ],
+    ids=["footer", "co-author", "crlf", "html-comment", "unclosed-fence", "block-quote"],
+)
+def test_an_attribution_in_a_description_is_a_finding(body: str) -> None:
+    found = ccm.check_description(body)
+    assert len(found) == 1 and "not allowed" in found[0]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "",
+        "## What changed\n\nA fix, with no attribution.\n",
+        "It refuses a `Generated with Claude Code` footer, as the hook does.\n",
+        f"Example:\n\n```text\n{FOOTER}\n{TRAILER}\n```\n\nDone.\n",
+        f"Example:\n\n~~~\n{FOOTER}\n~~~\n",
+        f"> ```\n> {FOOTER}\n> ```\n",
+        f"````\n{FOOTER}\n```\nstill code\n````\n",
+        "No sign-off here, and a description needs none.\n",
+    ],
+    ids=["empty", "clean", "inline", "backtick-fence", "tilde-fence", "quoted-fence", "longer-fence", "no-signoff"],
+)
+def test_a_description_with_no_attribution_outside_code_has_no_finding(body: str) -> None:
+    assert ccm.check_description(body) == []
+
+
+def test_a_fence_of_the_other_character_does_not_close_one(tmp_path: Path) -> None:
+    assert len(ccm.check_description(f"```\ncode\n~~~\n{FOOTER}\n```\n{TRAILER}\n")) == 1  # the trailer, after
+
+
+def _with_body(repo: Path, body: str | bytes) -> Path:
+    path = repo.parent / "pr-body.md"
+    path.write_bytes(body if isinstance(body, bytes) else body.encode("utf-8"))
+    return path
+
+
+def test_the_range_mode_reads_a_clean_description_and_says_so(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "A fix.\n")))
+    assert code == 0 and err == ""
+    assert "commit-msg: 1 commit(s) checked, 0 rejected; the description: accepted" in out
+
+
+def test_the_range_mode_rejects_a_description_with_a_footer_and_clean_commits(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"A fix.\n\n{FOOTER}\n")))
+    assert code == 1
+    assert "[commit-msg] the pull request's description: a 'Generated with/by' footer naming an AI" in err
+    assert "commit-msg: 1 commit(s) checked, 0 rejected; the description: rejected" in out
+
+
+def test_an_empty_description_is_accepted(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    code, out, _ = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "")))
+    assert code == 0 and "the description: accepted" in out
+
+
+def test_a_description_that_is_not_utf8_is_checked_not_a_crash(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    body = b"A fix \xff\xfe.\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n"
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+    assert code == 1 and "an AI attribution trailer is not allowed" in err
+
+
+def test_a_description_file_that_cannot_be_read_cannot_run(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(tmp_path / "missing.md"))
+    assert code == 2 and "commit-msg: cannot run" in err and "checked" not in out
+
+
+def test_a_description_is_read_only_with_a_range(tmp_path: Path) -> None:
+    root = _root(tmp_path)
+    with pytest.raises(SystemExit) as e:
+        ccm.main(["--root", str(root), str(_message(tmp_path, f"Add\n\n{SIGNOFF}\n")), "--pr-body", "x.md"])
+    assert e.value.code == 2

@@ -43,6 +43,12 @@ Makefile is the project's own file, so a repository that predates the target add
 
 ## A session file
 
+**Each branch brings its own.** A branch whose commits change anything adds or appends to a session file in those
+commits (`journal-branch`): the day having a file is not enough when another session wrote it. Write the entry before
+the first commit, since the check reads commits and not the working tree. A branch that has a commit and no entry
+stages one and commits it: a staged session file counts, so the hook lets that commit through. A branch every
+commit of which Dependabot wrote is exempt.
+
 Two name forms are session files, and every check that finds them recognises both:
 
 | Form | Name | Author | Index |

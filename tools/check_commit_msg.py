@@ -29,6 +29,15 @@ sha and subject, and the run ends with a count (exit 2 also when the range canno
 
     uv run python tools/check_commit_msg.py [-v] [--root PATH] --range BASE..HEAD [--opened-by LOGIN]
 
+**The pull request's description** (``--pr-body FILE``, with ``--range`` only; #302): the attribution rule, and not the
+sign-off, applies to the description too, line by line outside fenced code blocks (backticks or tildes, inside a block
+quote too), so a description can show the rule's own examples in a fence. A fence that never closes hides nothing: its
+lines are read. A block quote or an HTML comment is read past to the text inside, as a ``#`` line is in a message.
+The count line says whether the description was accepted or rejected; a file that cannot be read is exit 2. CI writes
+the body to the file from the environment, never into the script::
+
+    uv run python tools/check_commit_msg.py --range BASE..HEAD --opened-by LOGIN --pr-body FILE
+
 ``--opened-by`` is the pull request's opener as GitHub recorded it. A commit gets one more accepted sign-off, a bot's
 own, only when the opener is one of ``BOTS``, the commit's author is that bot, and its sign-off names it: Dependabot
 signs off as itself, which no roster can hold. A commit's author and sign-off are text anyone can write, which is why
@@ -50,8 +59,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_commit_msg"
-__version__ = "0.4.0"
-__updated__ = "2026-11-21"
+__version__ = "0.5.0"
+__updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -80,6 +89,11 @@ _AI_RE = re.compile(r"\b(" + "|".join(AI_NAMES) + r")\b|\[bot\]|noreply@anthropi
 #: attribution would ship. The hook errs toward rejecting.
 _TRAILER_RE = re.compile(r"^\s*#?\s*(co-authored-by|assisted-by|generated-by)\s*:(.*)$", re.IGNORECASE)
 _GENERATED_RE = re.compile(r"^\s*#?\s*(?:[^\w\s#]\s*)?generated[\s-]+(?:with|by)\b", re.IGNORECASE)
+#: A fence line of a markdown description: three or more backticks or tildes, after any block-quote markers and
+#: indentation. A backtick fence's opening line holds no further backtick, so an inline ```code``` span is not one.
+_FENCE_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)$")
+#: What a description line may start with before its text: block-quote markers, or an HTML comment's opening.
+_MARKUP_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(?:<!--[ \t]*)?")
 _SIGNOFF_RE = re.compile(r"^\s*signed-off-by\s*:\s*(.*?)\s*<([^<>]*)>\s*$", re.IGNORECASE)
 #: Any ``Signed-off-by:`` line, well formed or not: the newcomer's line is given only when there is exactly one.
 _SIGNOFF_START_RE = re.compile(r"^\s*signed-off-by\s*:", re.IGNORECASE)
@@ -136,6 +150,53 @@ def accepted_identities(project: fc.ProjectConfig, people: tuple[fc.Person, ...]
     return identities
 
 
+def _attributions(lines: list[str]) -> list[str]:
+    """The attribution rule's reasons, one per line that breaks it: a trailer or a footer naming an AI."""
+    found: list[str] = []
+    for line in lines:
+        trailer = _TRAILER_RE.match(line)
+        generated = _GENERATED_RE.match(line)
+        if trailer and _AI_RE.search(trailer.group(2)):
+            found.append(f"an AI attribution trailer is not allowed: {line.strip()!r}")
+        elif generated and _AI_RE.search(line[generated.end() :]):
+            found.append(f"a 'Generated with/by' footer naming an AI is not allowed: {line.strip()!r}")
+    return found
+
+
+def _outside_fences(text: str) -> list[str]:
+    """The lines of markdown ``text`` outside fenced code blocks; a fence that never closes keeps its lines.
+
+    A fence closes on a fence of the same character, at least as long, with nothing after it, as CommonMark reads
+    one; a fence of the other character inside stays code.
+    """
+    out: list[str] = []
+    held: list[str] = []
+    char, length = "", 0
+    for line in text.splitlines():
+        m = _FENCE_RE.match(line)
+        if not char:
+            if m and (m.group(1)[0] == "~" or "`" not in m.group(2)):
+                char, length, held = m.group(1)[0], len(m.group(1)), [line]
+            else:
+                out.append(line)
+        elif m and m.group(1)[0] == char and len(m.group(1)) >= length and not m.group(2).strip():
+            char, held = "", []
+        else:
+            held.append(line)
+    return out + (held if char else [])
+
+
+def check_description(text: str) -> list[str]:
+    """The reasons a pull request's description must be rejected: the attribution rule, outside fenced code (#302).
+
+    A line's block-quote markers and an HTML comment's opening are read past, so a quoted or commented footer is
+    found. No sign-off is asked of a description. An empty one is accepted.
+
+    :param text: The description as the forge holds it; CRLF or LF.
+    """
+    return _attributions([line[_MARKUP_PREFIX_RE.match(line).end() :] for line in _outside_fences(text)])
+
+
 def check_message(
     message: str,
     project: fc.ProjectConfig,
@@ -155,15 +216,8 @@ def check_message(
         range mode's bot sign-off. The hook passes none.
     :param root: The checkout whose roster was read, named in the newcomer's line; ``None`` names none.
     """
-    found: list[str] = []
     lines = message.splitlines()
-    for line in lines:
-        trailer = _TRAILER_RE.match(line)
-        generated = _GENERATED_RE.match(line)
-        if trailer and _AI_RE.search(trailer.group(2)):
-            found.append(f"an AI attribution trailer is not allowed: {line.strip()!r}")
-        elif generated and _AI_RE.search(line[generated.end() :]):
-            found.append(f"a 'Generated with/by' footer naming an AI is not allowed: {line.strip()!r}")
+    found = _attributions(lines)
     if project.signoff and not _first_line(message).lower().startswith(_SIGNOFF_EXEMPT):
         identities = accepted_identities(project, people) + [(n, e, "the pull request's opener") for n, e in extra]
         signed = any(
@@ -287,13 +341,16 @@ def _check_range(
     opened_by: str | None,
     project: fc.ProjectConfig,
     people: tuple[fc.Person, ...],
+    pr_body: Path | None = None,
 ) -> int:
     """The range mode: every commit checked, each rejection named by sha and subject, then a count.
 
-    :return: 0 every commit accepted, 1 any rejected, 2 the range cannot be read.
+    :param pr_body: A file holding the pull request's description, for ``check_description``; ``None`` reads none.
+    :return: 0 every commit (and the description) accepted, 1 any rejected, 2 the range or the file cannot be read.
     """
     try:
         found = commits(root, revision_range)
+        body = None if pr_body is None else pr_body.read_text(encoding="utf-8", errors="replace")
     except (RangeError, OSError) as e:
         print(f"commit-msg: cannot run: {e}", file=sys.stderr)
         return 2
@@ -310,8 +367,14 @@ def _check_range(
         for reason in reasons:
             print(f"[commit-msg] {sha[:7]} {_first_line(message)}: {reason}", file=sys.stderr)
         rejected += bool(reasons)
-    print(f"commit-msg: {len(found)} commit(s) checked, {rejected} rejected")
-    return 1 if rejected else 0
+    summary = f"commit-msg: {len(found)} commit(s) checked, {rejected} rejected"
+    described = [] if body is None else check_description(body)
+    for reason in described:
+        print(f"[commit-msg] the pull request's description: {reason}", file=sys.stderr)
+    if body is not None:
+        summary += f"; the description: {'rejected' if described else 'accepted'}"
+    print(summary)
+    return 1 if rejected or described else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -320,15 +383,20 @@ def main(argv: list[str] | None = None) -> int:
     which.add_argument("message_file", type=Path, nargs="?", help="the commit message file git hands the hook")
     which.add_argument("--range", dest="revision_range", help="BASE..HEAD: every commit a pull request brings")
     parser.add_argument("--opened-by", help="the pull request's opener, as GitHub recorded it (the range mode)")
+    parser.add_argument(
+        "--pr-body", type=Path, help="a file holding the pull request's description (the range mode only)"
+    )
     parser.add_argument("--root", type=Path, default=ROOT, help="the repository whose project.json and roster apply")
     parser.add_argument("-v", "--verbose", action="store_true", help="log what was read to standard error")
     args = parser.parse_args(argv)
+    if args.pr_body is not None and args.revision_range is None:
+        parser.error("--pr-body is read with --range only")
     log_setup.configure(args.verbose)
     try:
         project = fc.load_project(args.root / "project.json")
         people = _roster(args.root)
         if args.revision_range is not None:
-            return _check_range(args.root, args.revision_range, args.opened_by, project, people)
+            return _check_range(args.root, args.revision_range, args.opened_by, project, people, args.pr_body)
         message = args.message_file.read_text(encoding="utf-8", errors="replace")
     except (fc.ConfigError, OSError) as e:
         print(f"commit-msg: cannot run: {e}", file=sys.stderr)
