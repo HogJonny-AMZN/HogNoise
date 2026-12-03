@@ -37,13 +37,43 @@ written up in the spike's README, and nothing in production imports it. A **road
 
 A board yes is not a lock. A row with a cost and a verdict is permission to open the conversation, not the design.
 
+**A gist is analysed before anything is designed or built.** A request is a gist when it is a sentence or a few
+bullets of intent, or when its author calls it one ("this is just the gist", "help me think it through"). It is
+written quickly and is incomplete on purpose: taken as a work order, it gets the first idea built, not the best one.
+A request that does not say, but is light in context and in facts for what it asks, may be one: ask, in words
+like "This looks like just the gist; should I help you think it through?", and go by the answer.
+The answer to a gist is a report with five parts:
+
+1. the request, restated as understood;
+2. the options, and at least one alternative the request did not name;
+3. the pros and cons of each;
+4. the open questions;
+5. a recommendation.
+
+The report ends in the recommendation, so the person decides from a position and not from a blank page. Nothing is
+designed or built from the report: the person's pick, not the report, starts the design. A request that already says
+what to build (a locked design, a spec, a plan task, a fault with its fix agreed) is not a gist, and this does not
+hold it up.
+
+**How to ask.** To get that report on purpose, say the text is incomplete and ask for the weighing:
+
+```text
+I would like ...
+- an acceptance criterion, or a fact about the feature
+- another
+
+This is just the gist, help me think it through. Analyze the request, explore the options available and some
+alternatives, weigh the pros and cons. Report back with your best recommendations.
+```
+
 **Locking a design writes its ADRs.** When a design moves to `Accepted`, each one-way door it decides gets an ADR under
 `Docs/decisions/` in the same pull request, and the design links them. The definition of done asks again at the end of
 an increment, but the lock is where the decision is made.
 
 **A plan's code is trial-run before the plan is proposed.** Run each task's code and commands in order, each against
 the tree that task will see, and carry the trial through the documents' tasks with the docs check run on them. A plan
-that has only been read has not been tried (framework entry 53).
+that has only been read has not been tried
+(the framework ledger's entry 53, *A plan's trial run done all at once, or stopped before its documents' tasks*).
 
 ## Who owns what
 

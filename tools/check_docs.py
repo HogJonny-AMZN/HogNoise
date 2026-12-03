@@ -94,6 +94,7 @@ a fixture broken in exactly its rule.
 
 from __future__ import annotations
 
+import bisect
 import logging as _logging
 import os
 import posixpath
@@ -2189,6 +2190,23 @@ _OPEN_PHRASE_RE = re.compile(
 _ON_BRANCH_RE = re.compile(
     r"(?<![\w-])on\s+(?:(?:the\s+)?branch\s+`([^`\s]+)`|`([^`\s/]+/[^`\s]*[^`\s/])`)", re.IGNORECASE
 )
+#: How a status says the work landed: ``landed ... as #N`` (or ``PR #N``, ``pull request #N``, or either as a link),
+#: with no full stop, ``#`` or ``on`` between the two and at most 120 characters. ``landed`` starts a word after a
+#: blank or ``; , ( :``, so a quoted one and one inside a link's address are not read.
+_LANDED_AS_RE = re.compile(
+    r"(?<![^\s;,(:])landed(?![\w-])(?:(?!(?<![\w-])on(?![\w-]))[^.#]){0,120}?"
+    r"(?<![\w-])as\s+\[?(?:PR\s+|pull\s+request\s+)?#\d",
+    re.IGNORECASE,
+)
+#: A word in the two before ``landed`` that makes it no landing: ``not yet landed``, ``to be landed``, ``what landed``.
+_NOT_LANDED = frozenset(
+    {"not", "never", "cannot", "yet", "be", "to", "if", "once", "when", "until", "unless", "what", "which"}
+)
+#: A quotation, straight or curly, on up to 200 characters: what a status quotes is not what it says.
+_QUOTED_RE = re.compile('"[^"]{0,200}"|\u201c[^\u201d]{0,200}\u201d')
+_SENTENCE_END_RE = re.compile(r"\.(?=\s|\Z)")
+#: A word before ``landed``, a contraction as one word (``hasn't``). Its own name: ``_WORD_RE`` is the status copy's.
+_LANDING_WORD_RE = re.compile("[A-Za-z]+(?:['\u2019][A-Za-z]+)?")
 #: A file's suffix, which a branch name does not end with: ``tools/check.py`` is a path, ``update/v0.11.5`` is not.
 _FILE_SUFFIX_RE = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,4}\Z")
 _UNTICKED_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*[-*+][ \t]+\[ \](?:[ \t]|$)")
@@ -2238,7 +2256,15 @@ def _unticked_items(lines: list[tuple[int, str]]) -> list[int]:
 
 def _open_claims(paragraph: list[tuple[int, str]]) -> list[tuple[int, str]]:
     """What a status paragraph says that is true only while the work is open: the line each claim starts on, and what
-    to report. The paragraph is searched as one text, so a claim wrapped over two lines is still found."""
+    to report. The paragraph is searched as one text, so a claim wrapped over two lines is still found.
+
+    A branch named before its own sentence says ``landed ... as #N`` is how the work was built, not where to
+    resume it (``built on `feat/x`; landed as #12``), and is no claim. A branch in another sentence is one, and
+    so is one named after the landing, or before a landing that is not one (``not yet landed as #12``, ``to be
+    landed as #12``, ``hasn't landed as #12``: ``_NOT_LANDED`` and any ``n't``; or one inside a quotation).
+    Every open phrase stays a claim: a status that says both "in review" and
+    "landed" contradicts itself. A sentence ends at a full stop before a blank, so ``v0.3.0`` ends none.
+    """
     bare = [_QUOTE_PREFIX_RE.sub("", line, count=1) for _, line in paragraph]
     starts, offset = [], 0
     for line in bare:
@@ -2249,11 +2275,22 @@ def _open_claims(paragraph: list[tuple[int, str]]) -> list[tuple[int, str]]:
         return paragraph[max(i for i, start in enumerate(starts) if start <= position)][0]
 
     claims: list[tuple[int, str]] = []
-    for phrase in _OPEN_PHRASE_RE.finditer("\n".join(_blank_code_spans(line) for line in bare)):
+    spans_blanked = "\n".join(_blank_code_spans(line) for line in bare)  # the same length, so positions agree
+    sentence_ends = [end.start() for end in _SENTENCE_END_RE.finditer(spans_blanked)]
+    landed_at: dict[int, int] = {}  # by sentence, where its last landing starts
+    unquoted = _QUOTED_RE.sub(lambda quoted: " " * len(quoted.group()), spans_blanked)  # the same length again
+    for said in _LANDED_AS_RE.finditer(unquoted):
+        words = _LANDING_WORD_RE.findall(unquoted[max(0, said.start() - 40) : said.start()])
+        before = [word.lower() for word in words[-2:]]
+        if not any(word in _NOT_LANDED or word.endswith(("n't", "n\u2019t")) for word in before):
+            landed_at[bisect.bisect_left(sentence_ends, said.start())] = said.start()
+    for phrase in _OPEN_PHRASE_RE.finditer(spans_blanked):
         said = " ".join(phrase.group(1).split())
         claims.append((line_of(phrase.start()), f"the status says `{said}`"))
     for match in _ON_BRANCH_RE.finditer("\n".join(bare)):
         branch = match.group(1) or match.group(2)
+        if match.start() < landed_at.get(bisect.bisect_left(sentence_ends, match.start()), -1):
+            continue
         if match.group(1) or not _FILE_SUFFIX_RE.search(branch):
             claims.append((line_of(match.start()), f"the status names the branch `{branch}`, which a merge deletes"))
     return sorted(dict.fromkeys(claims))
@@ -2270,7 +2307,8 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
 
     - its status is still ``Proposed``: the merge that landed the work accepted the document;
     - its status paragraph says one of ``OPEN_PHRASES``, or names a branch in backticks after ``on`` (``on the branch
-      `x```, or ``on `feat/x``` where the name has a slash and no file suffix);
+      `x```, or ``on `feat/x``` where the name has a slash and no file suffix), unless the same sentence goes on
+      to say ``landed ... as #N``: the branch is then how the work was built;
     - it has an unticked ``- [ ]`` item left, unless the item says why on one of its lines:
       ``*(not done: reason)*``. One finding counts them.
 

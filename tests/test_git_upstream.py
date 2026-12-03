@@ -33,6 +33,24 @@ def _releases() -> list[gu.Release]:
     ]
 
 
+@pytest.mark.parametrize(
+    ("code", "said"),
+    [
+        (0xC000012D, "0xC000012D"),  # STATUS_COMMITMENT_LIMIT, the one #344 saw
+        (0xC0000005, "0xC0000005"),
+        (-1073741523, "0xC000012D"),  # the same code as a signed number
+    ],
+)
+def test_an_exit_code_the_system_gave_is_named_as_not_the_commands_own(code: int, said: str) -> None:
+    note = gu.exit_note(code)
+    assert said in note and "the system stopped the process" in note and "run it again" in note
+
+
+@pytest.mark.parametrize("code", [0, 1, 2, 124, 128, 255, -9, 0x7FFFFFFF, 0xBFFFFFFF])
+def test_an_ordinary_exit_code_gets_no_note(code: int) -> None:
+    assert gu.exit_note(code) == ""
+
+
 def test_the_upstream_holds_each_tag_reached_by_a_file_url(tmp_path: Path) -> None:
     upstream = gu.make_upstream(tmp_path, _releases())
     assert upstream.url.startswith("file://")

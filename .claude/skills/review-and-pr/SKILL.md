@@ -40,7 +40,7 @@ find the repository's default branch.
    an open gate is stated, never implied. **An issue the pull request fixes is named with `Closes #N`**, one line per
    issue, so the merge closes it; "answers #N" leaves it open after the fix lands. **Every number and every "cannot" in
    the body comes from a command run on the commit it names**, pasted, not recalled; read them again after each fix
-   commit (framework 46).
+   commit (the framework ledger's entry 46, *A fact in a pull request description written from memory*).
 7. **Read CI** on the pull request after pushing (`gh pr checks <n> --watch`): a claim of green comes after the run.
 
 ## Assessing an automated review

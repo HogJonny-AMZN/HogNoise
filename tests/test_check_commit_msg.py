@@ -7,8 +7,10 @@ Package: tests/test_check_commit_msg
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -413,11 +415,43 @@ def _commit(repo: Path, message: str, author: tuple[str, str] = ("Ada Example", 
     return _git(repo, "rev-parse", "HEAD")
 
 
-def _repo(tmp_path: Path) -> tuple[Path, str]:
-    """A repository with ``project.json`` and one base commit; returns it and the base's sha."""
-    repo = _root(tmp_path)
+_BUILT: dict[object, tuple[Path, tuple[str, ...]]] = {}  # a repository shape, and the shas its builder returned
+_BUILT_UNDER: list[Path] = []
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _built_repositories(tmp_path_factory):
+    """Where this module's repository shapes are built: pytest's own folder, so nothing is left behind."""
+    _BUILT_UNDER.append(tmp_path_factory.mktemp("shapes"))
+    yield
+    _BUILT.clear()
+    _BUILT_UNDER.clear()
+
+
+def _a_copy(tmp_path: Path, key: object, build) -> tuple:
+    """``build(folder)``'s repository, copied into ``tmp_path``, with the shas it returned.
+
+    Each shape is built once a module: a test that makes its own costs ten git processes before it asks anything,
+    and on a Windows runner that was most of the suite's time.
+    """
+    if key not in _BUILT:
+        home = _BUILT_UNDER[0] / f"shape{len(_BUILT)}"
+        home.mkdir()
+        _BUILT[key] = (home, tuple(build(home)[1:]))
+    home, shas = _BUILT[key]
+    shutil.copytree(home, tmp_path, dirs_exist_ok=True)
+    return (tmp_path, *shas)
+
+
+def _build_repo(folder: Path) -> tuple[Path, str]:
+    repo = _root(folder)
     _git(repo, "init", "-q", "-b", "main")
     return repo, _commit(repo, f"Base\n\n{SIGNOFF}\n")
+
+
+def _repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository with ``project.json`` and one base commit; returns it and the base's sha."""
+    return _a_copy(tmp_path, "base", _build_repo)
 
 
 def _range(repo: Path, base: str, capsys, *extra: str, revision_range: str | None = None) -> tuple[int, str, str]:
@@ -558,6 +592,239 @@ def test_dependabots_commit_fails_on_a_pull_request_someone_else_opened(
     assert code == 1 and "the sign-off is missing or is not an accepted identity" in err
 
 
+# ---- #340: a take of a release brings the upstream's commits, Dependabot's among them, on a person's pull request
+NOT_ACCEPTED = "the sign-off is missing or is not an accepted identity"
+
+
+def _a_take(tmp_path: Path, tag: str | None = "v0.11.5", annotated: bool = False) -> tuple[Path, str, str]:
+    """A repository whose range holds a Dependabot commit, a commit of a person's over it, and ``tag`` on that one:
+    what a pull request that takes a release brings. Returns the repository, the base and the bot's commit."""
+
+    def build(folder: Path) -> tuple[Path, str, str]:
+        repo, base = _build_repo(folder)
+        bot = _dependabot_commit(repo)
+        _commit(repo, f"Release\n\n{SIGNOFF}\n")
+        if tag:
+            _git(repo, "tag", *(("-a", "-m", "a release") if annotated else ()), tag)
+        _commit(repo, f"Take the release\n\n{SIGNOFF}\n")
+        return repo, base, bot
+
+    return _a_copy(tmp_path, ("take", tag, annotated), build)
+
+
+@pytest.mark.parametrize("annotated", [False, True])
+@pytest.mark.parametrize("opened_by", [(), ("--opened-by", "ada")])
+def test_a_bots_commit_under_a_release_tag_passes_on_a_persons_pull_request(
+    tmp_path: Path, capsys, opened_by: tuple[str, ...], annotated: bool
+) -> None:
+    repo, base, bot = _a_take(tmp_path, annotated=annotated)
+    code, out, err = _range(repo, base, capsys, *opened_by)
+    assert code == 0, err
+    assert f"[commit-msg] {bot[:7]} " in out and "accepted dependabot[bot]'s own sign-off, released in v0.11.5" in out
+    assert "commit-msg: 3 commit(s) checked, 0 rejected; 1 a bot's, accepted under a release tag" in out
+
+
+def test_the_earliest_release_that_holds_the_commit_is_the_one_named(tmp_path: Path, capsys) -> None:
+    repo, base, _ = _a_take(tmp_path, tag="v0.11.10")
+    _git(repo, "tag", "v0.12.0")
+    _git(repo, "tag", "v0.11.9", "HEAD~1")
+    code, out, err = _range(repo, base, capsys)
+    assert code == 0, err
+    assert "released in v0.11.9" in out  # by version, not by spelling: 0.11.9 is before 0.11.10
+
+
+@pytest.mark.parametrize(
+    "tag",
+    [None, "v1", "v0.11", "0.11.5", "release-0.11.5", "v0.11.5-rc1", "v0.11.5x", "xv0.11.5", "v0.11.5.1", "V0.11.5"],
+)
+def test_a_bots_commit_under_no_release_tag_is_rejected_and_told_why(tmp_path: Path, capsys, tag: str | None) -> None:
+    repo, base, bot = _a_take(tmp_path, tag=tag)
+    code, out, err = _range(repo, base, capsys, "--opened-by", "ada")
+    assert code == 1, out
+    assert NOT_ACCEPTED in err and "accepted under a release tag" not in out
+    assert f"[commit-msg] {bot[:7]} " in err and "no release tag (vX.Y.Z) in this checkout holds it" in err
+
+
+def test_a_release_tag_that_does_not_hold_the_commit_accepts_nothing(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _git(repo, "tag", "v0.11.5")  # the release is the base: the bot's commit came after it
+    _dependabot_commit(repo)
+    code, _, err = _range(repo, base, capsys)
+    assert code == 1 and NOT_ACCEPTED in err
+
+
+def test_a_release_tag_on_another_branch_accepts_nothing(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _git(repo, "switch", "-q", "-c", "other")
+    _commit(repo, f"Elsewhere\n\n{SIGNOFF}\n")
+    _git(repo, "tag", "v0.11.5")
+    _git(repo, "switch", "-q", "main")
+    _dependabot_commit(repo)
+    code, _, err = _range(repo, base, capsys)
+    assert code == 1 and NOT_ACCEPTED in err
+
+
+def test_a_persons_unsigned_commit_under_a_release_tag_is_still_rejected(tmp_path: Path, capsys) -> None:
+    """The rule is for a bot's commit: nothing a person authored is let through by a tag."""
+    repo, base = _repo(tmp_path)
+    _commit(repo, "Unsigned\n")
+    _commit(repo, f"Signed as the bot\n\n{DEPENDABOT_SIGNOFF}\n")  # a person, with the bot's sign-off
+    _git(repo, "tag", "v0.11.5")
+    code, out, err = _range(repo, base, capsys)
+    assert code == 1 and err.count(NOT_ACCEPTED) == 2, err
+    assert "2 rejected" in out and "accepted under a release tag" not in out
+    assert "no release tag" not in err  # the hint is for a bot's commit
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"Bump\n\n{SIGNOFF}\n",  # the bot's commit, a person's sign-off: accepted as the person's, as before
+        "Bump\n",
+        "Bump\n\nSigned-off-by: someone-else[bot] <bot@example.org>\n",
+    ],
+    ids=["a-persons-sign-off", "no-sign-off", "another-bots-sign-off"],
+)
+def test_a_bots_commit_under_a_release_tag_needs_the_bots_own_sign_off(tmp_path: Path, capsys, message: str) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, message)
+    _git(repo, "tag", "v0.11.5")
+    code, out, _ = _range(repo, base, capsys)
+    assert code == (0 if SIGNOFF in message else 1)
+    assert "accepted under a release tag" not in out
+
+
+def test_another_bot_signing_off_as_dependabot_under_a_release_tag_fails(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, author="copilot-swe-agent[bot]")
+    _git(repo, "tag", "v0.11.5")
+    code, _, err = _range(repo, base, capsys)
+    assert code == 1 and NOT_ACCEPTED in err
+
+
+def test_a_bots_commit_under_a_release_tag_with_an_ai_trailer_still_fails(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, f"Bump\n\nCo-authored-by: Copilot <copilot@github.com>\n{DEPENDABOT_SIGNOFF}\n")
+    _git(repo, "tag", "v0.11.5")
+    code, out, err = _range(repo, base, capsys)
+    assert code == 1 and "an AI attribution trailer is not allowed" in err and NOT_ACCEPTED not in err
+    assert "released in" not in out
+
+
+def test_a_pull_request_the_bot_opened_asks_git_for_no_tag(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo)
+    _git_fails_at(monkeypatch, "tag", _raise(AssertionError("git tag was run")))
+    code, out, err = _range(repo, base, capsys, "--opened-by", DEPENDABOT)
+    assert code == 0, err
+    assert "accepted under a release tag" not in out
+
+
+@pytest.mark.parametrize(
+    "error",
+    [subprocess.TimeoutExpired("git", 60), FileNotFoundError("git"), PermissionError("git")],
+    ids=["timeout", "no-git", "not-allowed"],
+)
+def test_tags_that_cannot_be_read_are_exit_2_not_a_rejection(tmp_path: Path, capsys, monkeypatch, error) -> None:
+    repo, base, _ = _a_take(tmp_path)
+    _git_fails_at(monkeypatch, "tag", _raise(error))
+    code, out, err = _range(repo, base, capsys)
+    assert code == 2 and "cannot run" in err and "rejected" not in out
+
+
+def test_a_git_tag_that_exits_nonzero_is_exit_2(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo, base, _ = _a_take(tmp_path)
+    failed = subprocess.CompletedProcess(["git"], 128, stdout="", stderr="fatal: not a git repository\n")
+    _git_fails_at(monkeypatch, "tag", lambda argv: failed)
+    code, _, err = _range(repo, base, capsys)
+    assert code == 2 and "git tag failed: fatal: not a git repository" in err
+
+
+def test_the_log_names_the_release_a_bots_commit_was_accepted_under(tmp_path: Path, capsys, caplog) -> None:
+    repo, base, bot = _a_take(tmp_path)
+    with caplog.at_level("INFO"):
+        assert _range(repo, base, capsys)[0] == 0
+    assert f"{bot[:7]}: accepted dependabot[bot]'s own sign-off (the author; released in v0.11.5)" in caplog.text
+
+
+# the fresh review of #340: what the first version got wrong, one test each
+@pytest.mark.parametrize("end", ["\u2028", "\x85"], ids=["line-separator", "next-line"])
+def test_a_tag_whose_name_only_starts_as_a_release_s_accepts_nothing(tmp_path: Path, capsys, end: str) -> None:
+    """git allows these in a tag's name, and ``str.splitlines`` would cut the name there and leave ``v0.11.5``."""
+    repo, base, _ = _a_take(tmp_path, tag=None)
+    try:
+        _git(repo, "tag", f"v0.11.5{end}x", "HEAD~1")
+    except subprocess.CalledProcessError:
+        pytest.skip("this git refuses the name")
+    code, out, err = _range(repo, base, capsys)
+    assert code == 1 and NOT_ACCEPTED in err and "released in" not in out
+
+
+@pytest.mark.parametrize("setting", ["column.ui=always", "column.tag=always", "column.ui=always,row,dense"])
+def test_tags_git_would_print_in_columns_are_still_read(tmp_path: Path, capsys, setting: str) -> None:
+    repo, base, _ = _a_take(tmp_path)
+    for tag in ("v0.11.5-rc1", "v0.12.0", "v0.11.10"):
+        _git(repo, "tag", tag, "HEAD~1")
+    _git(repo, "config", *setting.split("="))
+    code, out, err = _range(repo, base, capsys)
+    assert code == 0, err
+    assert "released in v0.11.5" in out
+
+
+def test_a_replaced_commit_is_not_held_by_a_tag_it_was_grafted_under(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    bot = _dependabot_commit(repo)
+    _git(repo, "switch", "-q", "--orphan", "elsewhere")
+    orphan = _commit(repo, f"Unrelated\n\n{SIGNOFF}\n")
+    _git(repo, "tag", "v0.11.5")
+    _git(repo, "switch", "-q", "main")
+    _git(repo, "replace", "--graft", orphan, bot)  # the tag's commit now claims the bot's as its parent
+    code, out, err = _range(repo, base, capsys)
+    assert code == 1 and NOT_ACCEPTED in err and "released in" not in out
+
+
+BOT_AND_OWNER = f"Bump\n\n{DEPENDABOT_SIGNOFF}\n{SIGNOFF}\n"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [BOT_AND_OWNER, f"Merge tag 'v0.11.5' into main\n\n{DEPENDABOT_SIGNOFF}\n"],
+    ids=["a-persons-sign-off-too", "a-merge-subject"],
+)
+def test_a_bots_commit_that_needs_no_exception_asks_git_for_no_tag(
+    tmp_path: Path, capsys, monkeypatch, message: str
+) -> None:
+    """What passed before passes as before: a tag that cannot be read must not fail a commit that never needed one."""
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, message)
+    _git(repo, "tag", "v0.11.5")
+    _git_fails_at(monkeypatch, "tag", _raise(subprocess.TimeoutExpired("git", 60)))
+    code, out, err = _range(repo, base, capsys)
+    assert code == 0, err
+    assert "accepted under a release tag" not in out and "released in" not in out
+
+
+@pytest.mark.parametrize("held", [True, False])
+def test_a_bots_commit_rejected_for_attribution_is_not_called_accepted(tmp_path: Path, capsys, held: bool) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, f"Bump\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n{DEPENDABOT_SIGNOFF}\n")
+    if held:
+        _git(repo, "tag", "v0.11.5")
+    code, out, err = _range(repo, base, capsys)
+    assert code == 1 and "an AI attribution trailer is not allowed" in err
+    assert "released in" not in out and "accepted under a release tag" not in out
+    assert "1 commit(s) checked, 1 rejected" in out
+    assert (NOT_ACCEPTED in err) is not held  # under the tag only the attribution is wrong
+    assert ("no release tag" in err) is not held
+
+
+def test_a_bots_commit_rejected_only_for_attribution_gets_no_hint_about_tags(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _dependabot_commit(repo, f"fixup! Bump\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n{DEPENDABOT_SIGNOFF}\n")
+    code, _, err = _range(repo, base, capsys)
+    assert code == 1 and "no release tag" not in err
+
+
 def test_dependabots_commit_with_an_ai_trailer_still_fails(tmp_path: Path, capsys) -> None:
     repo, base = _repo(tmp_path)
     _dependabot_commit(repo, f"Bump\n\nCo-authored-by: Copilot <copilot@github.com>\n{DEPENDABOT_SIGNOFF}\n")
@@ -661,6 +928,311 @@ def test_a_description_with_no_attribution_outside_code_has_no_finding(body: str
 
 def test_a_fence_of_the_other_character_does_not_close_one(tmp_path: Path) -> None:
     assert len(ccm.check_description(f"```\ncode\n~~~\n{FOOTER}\n```\n{TRAILER}\n")) == 1  # the trailer, after
+
+
+NAMED = "Generated by Claude Code"
+
+
+@pytest.mark.parametrize(
+    "last",
+    [
+        "_Generated by [Claude Code](https://claude.ai/code)_",
+        f"**{NAMED}**",
+        f"__{NAMED}__",
+        f"***{NAMED}***",
+        f"~~{NAMED}~~",
+        f"> **{NAMED}**",
+        f"1. {NAMED}",
+        f"### {NAMED}",
+        f"- [ ] {NAMED}",
+        f"<sub>{NAMED}</sub>",
+        f"[{NAMED}](https://claude.ai/code)",
+        "**Generated** by Claude Code",
+        "Generated *with* Claude Code",
+        FOOTER.replace("Generated", "*Generated") + "*",
+        f"**{TRAILER}**",
+        f"_{TRAILER}_",
+        f"- {TRAILER}",
+        "**Co-authored-by**: Claude <noreply@anthropic.com>",
+        "Generated by\nClaude Code",
+        "**Generated with\nClaude Code**",
+        FOOTER.replace("with ", "with\n"),
+        "Co-authored-by:\nClaude <noreply@anthropic.com>",
+        "Assisted-by:\nClaude <noreply@anthropic.com>",
+        "Generated-by:\nClaude Code",
+    ],
+    ids=[
+        "underscore",
+        "bold",
+        "bold-underscores",
+        "bold-italic",
+        "struck",
+        "quoted-bold",
+        "numbered-item",
+        "heading",
+        "task-item",
+        "html-tag",
+        "link",
+        "bold-first-word",
+        "emphasis-inside",
+        "emphasis-after-an-emoji",
+        "bold-trailer",
+        "underscore-trailer",
+        "list-trailer",
+        "bold-trailer-key",
+        "wrapped-after-by",
+        "bold-wrapped",
+        "wrapped-after-an-emoji",
+        "wrapped-trailer",
+        "wrapped-assisted-by",
+        "wrapped-generated-by",
+    ],
+)
+def test_an_attribution_in_markup_or_wrapped_onto_two_lines_is_a_finding(last: str) -> None:
+    """#343 and #347: markdown in front of the line, or a soft break inside it, hid it from the rule."""
+    found = ccm.check_description(f"Body\n\n{last}\n")
+    assert len(found) == 1 and "not allowed" in found[0], found
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        f"Generated\n{NAMED}\n",
+        f"## Generated\n{NAMED}\n",
+        f"Generated by\n{TRAILER}\n",
+        f"Co-authored-by:\n{NAMED}\n",
+    ],
+    ids=["a-word-above", "a-heading-above", "a-marker-above-a-trailer", "a-key-above-a-footer"],
+)
+def test_a_marker_alone_on_its_line_does_not_hide_the_attribution_under_it(body: str) -> None:
+    """A joined line is read as well as the line under it, never in its place."""
+    assert ccm.check_description(body), body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "**Generated by** `make board`, from the row files.\n",
+        "Generated by\nthe board renderer, from the row files.\n",
+        "The page is generated\nwith every row's state.\n",
+        "- generated-by: the release script\n",
+        "Generated by the renderer.\nCopilot reviewed the change.\n",
+        "Generated by\n\nClaude Code\n",
+        "## Generated\nby hand; Claude was not used.\n",
+        "generated\nwith care, and Copilot was not asked.\n",
+        "Generated by\n```text\nmake board\n```\nClaude reviewed the change.\n",
+        "Generated with\n~~~\nmake board\n~~~\nCursor rules are unchanged.\n",
+        "snake_case_names and file_names keep their underscores.\n",
+    ],
+    ids=[
+        "bold-words",
+        "wrapped-no-ai",
+        "prose-wrap",
+        "trailer-no-ai",
+        "ai-on-the-next-line",
+        "a-blank-line-between",
+        "a-bare-word-is-not-a-marker",
+        "a-bare-word-in-prose",
+        "a-fence-between",
+        "a-tilde-fence-between",
+        "underscores-in-words",
+    ],
+)
+def test_markup_and_a_wrapped_line_that_are_no_attribution_are_not_findings(body: str) -> None:
+    assert ccm.check_description(body) == []
+
+
+def test_a_fence_opened_inside_a_block_quote_ends_with_the_quote() -> None:
+    """#343: CommonMark ends the fence where its quote ends; the lines after it are prose, not code."""
+    body = f"> ```\n> quoted code\n\n{NAMED}\n\n```\nplain code\n```\n"
+    found = ccm.check_description(body)
+    assert len(found) == 1 and NAMED in found[0], found
+
+
+def test_a_fence_the_quote_ended_still_hides_what_it_held() -> None:
+    assert ccm.check_description(f"> ```\n> {NAMED}\n\nDone.\n") == []
+
+
+def test_a_fence_in_a_quote_holds_its_lines_while_the_quote_goes_on() -> None:
+    assert ccm.check_description(f"> ```\n> {NAMED}\n>\n> {NAMED}\n> ```\n> done\n") == []
+    assert ccm.check_description(f"> > ```\n> > {NAMED}\n> > ```\n") == []
+    nested = ccm.check_description(f"> > ```\n> > code\n> {NAMED}\n")  # the inner quote ended, and its fence with it
+    assert len(nested) == 1, nested
+
+
+def test_a_fence_the_quote_ended_is_not_reopened_by_the_line_that_ended_it() -> None:
+    """The line that ends the quote is read again as an ordinary line: here it opens a fence of its own."""
+    assert ccm.check_description(f"> ```\n> code\n```\n{NAMED}\n```\n") == []
+
+
+# ---- #351: a fence where CommonMark reads none. Each body holds NAMED as prose a reader sees, and enough fence
+# lines around it that a reader of fences who pairs them wrongly takes it for code.
+NOT_A_FENCE = {
+    "a-list-item-ends-and-its-fence-with-it": f"- item\n  ```\n  code\n{NAMED}\n\n```\nplain\n```\n",
+    "a-nested-item-ends-and-its-fence-with-it": f"- a\n  - b\n    ```\n    code\n  {NAMED}\n\n```\nplain\n```\n",
+    "an-ordered-item-ends-and-its-fence-with-it": f"1. item\n\n   ```\n   code\n{NAMED}\n\n```\nplain\n```\n",
+    "a-fence-on-a-list-marker-s-line": f"- ```\n  code\n  ```\n{NAMED}\n- ```\n  code\n  ```\n",
+    "a-fence-on-an-ordered-marker-s-line": f"1. ```\n   code\n   ```\n{NAMED}\n2. ```\n   code\n   ```\n",
+    "a-fence-on-a-nested-marker-s-line": f"- - ```\n    code\n    ```\n{NAMED}\n- - ```\n    code\n    ```\n",
+    "four-blanks": f"    ```\n{NAMED}\n    ```\n",
+    "a-tab": f"\t```\n{NAMED}\n\t```\n",
+    "four-blanks-under-a-paragraph": f"Text.\n    ```\n{NAMED}\n    ```\n",
+    "four-blanks-past-a-list-item": f"- item\n\n      ```\n{NAMED}\n      ```\n",
+    "five-blanks-after-a-marker": f"-     ```\n{NAMED}\n-     ```\n",
+    "four-blanks-in-a-quote": f">     ```\n> {NAMED}\n>     ```\n",
+    "an-indented-line-does-not-close": f"```\ncode\n    ```\nmore\n```\n{NAMED}\n```\nplain\n```\n",
+    "in-an-html-comment": f"<!--\n```\n-->\n{NAMED}\n<!--\n```\n-->\n",
+    "in-an-html-comment-with-a-blank-line": f"<!--\n\n```\n-->\n{NAMED}\n<!--\n\n```\n-->\n",
+    "in-a-pre": f"<pre>\n```\n</pre>\n{NAMED}\n<pre>\n```\n</pre>\n",
+    "in-a-pre-with-a-blank-line": f"<pre>\n\n```\n</pre>\n{NAMED}\n<pre>\n\n```\n</pre>\n",
+    "in-a-div": f"<div>\n```\n{NAMED}\n```\n</div>\n",
+    "in-details-with-no-blank-line": f"<details>\n<summary>Log</summary>\n```\n{NAMED}\n```\n</details>\n",
+    "under-a-tag-alone-on-its-line": f"<span>\n```\n{NAMED}\n```\n</span>\n",
+    "in-a-pre-in-a-list-item": f"- <pre>\n  ```\n  </pre>\n  {NAMED}\n  <pre>\n  ```\n  </pre>\n",
+    # the fresh comparison with a CommonMark parser, over 670,372 documents: one case for each cause it found
+    "a-quote-ends-an-item-s-fence": f"- ```\n>   {NAMED}\ntext\n",
+    "a-quoted-fence-line-closes-no-plain-fence": f"```\nexample\n> ```\n```\n{NAMED}\n> ```\ntext\n",
+    "a-quote-does-not-end-raw-html": f"<details>\n> x\n```\n{NAMED}\n```\n",
+    "a-quote-does-not-end-raw-html-before-an-item": f"<details>\n> x\n- ```\n  {NAMED}\n  ```\ntext\n",
+    "a-processing-instruction": f"<?x>\n```\n{NAMED}\n```\n",
+    "cdata": f"<![CDATA[>\n```\n{NAMED}\n```\n",
+    "a-declaration": f"<!X\n```\n{NAMED}\n```\n>\n",
+    "a-second-item-does-not-break-into-a-paragraph": f"Some text\n2. ```\n   {NAMED}\n   ```\nmore\n",
+    "a-quote-in-an-item-ends": f"- x\n  > ```\n> {NAMED}\ntext\n",
+    "a-tag-after-a-comment-on-one-line": f"<!-- note -->\n<b>\n```\n{NAMED}\n```\n",
+    "a-tag-after-a-pre-on-one-line": f"<pre>x</pre>\n<b>\n```\n{NAMED}\n```\n",
+    "a-tag-under-a-heading-s-underline": f"Title\n===\n<b>\n```\n{NAMED}\n```\n",
+    "a-tag-with-a-bracket-in-its-attribute": f"<a title='>'>\n```\n{NAMED}\n```\n",
+    "a-closing-pre-alone": f"</pre>\n- ~~~\n  {NAMED}\n===\n",
+    "a-tag-on-a-line-the-quote-stopped-holding": f"> text\n<span>\n```\n{NAMED}\n```\n",
+    "a-line-separator-is-no-line-end": f"text\u2028```\n{NAMED}\n```\n",
+    "a-form-feed-is-no-line-end": f"text\x0c```\n{NAMED}\n```\n",
+    "a-no-break-space-after-a-closing-fence": f"```\nexample\n```\xa0\n```\n{NAMED}\n\n```\n```\n",
+    "a-no-break-space-is-no-blank-line": f"<div>\n\xa0\n```\n{NAMED}\n```\n",
+}
+
+
+@pytest.mark.parametrize("body", NOT_A_FENCE.values(), ids=NOT_A_FENCE.keys())
+def test_a_footer_is_found_where_commonmark_reads_no_fence(body: str) -> None:
+    found = ccm.check_description(body)
+    assert len(found) == 1 and NAMED in found[0], found
+
+
+STILL_A_FENCE = {
+    "in-a-list-item": f"- item\n  ```\n  {NAMED}\n  ```\n- next\n",
+    "in-a-list-item-after-a-blank-line": f"- item\n\n  ```\n  {NAMED}\n  ```\n\nDone.\n",
+    "in-a-nested-item": f"- a\n  - b\n    ```\n    {NAMED}\n    ```\n",
+    "in-an-ordered-item": f"1. item\n\n   ```\n   {NAMED}\n   ```\n2. next\n",
+    "in-a-two-digit-item": f"10. item\n\n    ```\n    {NAMED}\n    ```\n",
+    "on-a-marker-s-line": f"- ```\n  {NAMED}\n  ```\n",
+    "on-an-ordered-marker-s-line": f"1. ```text\n   {NAMED}\n   ```\n",
+    "under-a-wider-marker": f"-   item\n\n    ```\n    {NAMED}\n    ```\n",
+    "three-blanks": f"   ```\n{NAMED}\n   ```\n",
+    "a-closing-line-three-blanks-in": f"```\n{NAMED}\n   ```\nDone.\n",
+    "a-blank-line-in-an-item-s-fence": f"- item\n  ```\n  code\n\n  {NAMED}\n  ```\n",
+    "a-line-less-indented-in-a-plain-fence": f"  ```\n{NAMED}\n  ```\n",
+    "in-a-list-in-a-quote": f"> - item\n>   ```\n>   {NAMED}\n>   ```\n",
+    "after-a-lazy-line": f"- item\nand more of it\n  ```\n  {NAMED}\n  ```\n",
+    "in-details-after-a-blank-line": f"<details>\n<summary>Log</summary>\n\n```\n{NAMED}\n```\n\n</details>\n",
+    "after-a-closed-comment": f"<!-- a note -->\n```\n{NAMED}\n```\n",
+    "after-a-comment-that-ends": f"<!--\na note\n-->\n```\n{NAMED}\n```\n",
+    "after-a-pre-that-ends": f"<pre>\nx\n</pre>\n```\n{NAMED}\n```\n",
+    "under-a-paragraph-that-starts-with-a-tag": f"<kbd>Ctrl</kbd> runs:\n```\n{NAMED}\n```\n",
+    "under-a-tag-that-ends-a-paragraph": f"Text\n<span>\n```\n{NAMED}\n```\n",
+    "after-a-thematic-break": f"- item\n\n---\n```\n{NAMED}\n```\n",
+    # the fresh comparison: what the first rewrite refused and CommonMark reads as code
+    "a-quoted-fence-line-in-a-plain-fence": f"```\n> ```\n{NAMED}\n```\n",
+    "under-an-empty-item-that-breaks-into-no-paragraph": f"text\n*\n  ```\n{NAMED}\n  ```\n",
+    "after-raw-html-that-ended-with-its-item": f"- <br>\n```\n{NAMED}\n```\n",
+    "after-a-comment-that-ended-with-its-item": f"- <!--\n```\n{NAMED}\n```\n",
+    "in-a-quote-in-an-item": f"- > ```\n  > {NAMED}\n  > ```\ntext\n",
+    "in-an-item-in-a-quote-in-an-item": f"- > - ```\n  >   {NAMED}\n  >   ```\n",
+    "after-an-empty-item-and-a-blank-line": f"-\n\n  ```\n{NAMED}\n  ```\nx\n",
+    "under-an-item-s-empty-first-line": f"-\n  ```\n  {NAMED}\n  ```\n",
+    "after-a-lazy-closing-pre": f"> x\ntext </pre>\n```\n{NAMED}\n```\n",
+    "under-a-tag-that-is-not-one": f"<a 'x'>\n```\n{NAMED}\n```\n",
+    "under-a-closing-tag-that-is-not-one": f"</a b>\n```\n{NAMED}\n```\n",
+    "under-a-second-item": f"1. one\n2. ```\n   {NAMED}\n   ```\n",
+    "under-an-item-after-a-lazy-line": f"- item\n7. ```\n   {NAMED}\n   ```\n",
+    "with-crlf-in-an-item": f"- item\r\n  ```\r\n  {NAMED}\r\n  ```\r\n",
+    "with-a-bare-carriage-return": f"```\r{NAMED}\r```\r",
+    "with-a-tab-after-the-marker": f"-\t```\n\t{NAMED}\n\t```\n",
+    # Copilot on the pull request: CDATA opens in capitals only
+    "under-cdata-in-small-letters": f"<![cdata[\n```\n{NAMED}\n```\n",
+    "under-cdata-in-mixed-letters": f"<![CData[\n```\n{NAMED}\n```\n",
+}
+
+
+@pytest.mark.parametrize("body", STILL_A_FENCE.values(), ids=STILL_A_FENCE.keys())
+def test_an_example_in_a_fence_commonmark_reads_is_still_accepted(body: str) -> None:
+    assert ccm.check_description(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [f"> ```\n> {NAMED}\n", f"> ```\n>   {NAMED}\n", f"- ```\n  {NAMED}\n", f"- > ```\n  > {NAMED}\n", f"```\n{NAMED}"],
+)
+def test_a_fence_that_never_closes_keeps_its_lines_whatever_holds_it(body: str) -> None:
+    """The text's last line end starts no line: a blank one there would end the quote, and the fence with it."""
+    assert len(ccm.check_description(body)) == 1
+
+
+@pytest.mark.parametrize("line", ["<a " + "b " * 100_000, "<a" + " " * 200_000 + "b", "<a b=" + "'" * 200_001])
+def test_a_long_tag_that_is_not_one_is_read_in_linear_time(line: str) -> None:
+    start = time.perf_counter()
+    assert len(ccm.check_description(f"{line}\n```\n{NAMED}\n```\n")) == 0  # no tag: the fence under it is one
+    assert time.perf_counter() - start < 30
+
+
+@pytest.mark.parametrize("deep", ["- ", "> ", "1. "])
+def test_many_blank_lines_under_deep_nesting_are_read_in_linear_time(deep: str) -> None:
+    """Every open item goes on over a blank line: asking each one, for each line, would be quadratic."""
+    body = deep * 20_000 + "x\n" + "\n" * 20_000 + f"{NAMED}\n"
+    start = time.perf_counter()
+    assert len(ccm.check_description(body)) == 1
+    assert time.perf_counter() - start < 30
+
+
+def test_a_fence_in_a_list_item_ends_where_the_item_does_and_not_before() -> None:
+    """A lazy line belongs to the item's paragraph, so the fence under it is the item's, and ends with it."""
+    found = ccm.check_description(f"- item\nand more of it\n  ```\n  code\n{NAMED}\n\n```\nplain\n```\n")
+    assert len(found) == 1 and NAMED in found[0], found
+
+
+@pytest.mark.parametrize("lead", ["    ", "- ", "1. ", "<!--\n", "<pre>\n", "<div>\n"])
+def test_a_long_run_of_fence_lines_is_read_in_linear_time(lead: str) -> None:
+    """A description is text someone else controls: no reading of it may grow faster than its length.
+
+    The bound is far from both sides (#344): 200,000 lines take well under a second here.
+    """
+    body = f"{lead}```\n" * 200_000
+    start = time.perf_counter()
+    ccm.check_description(body)
+    assert time.perf_counter() - start < 30
+
+
+@pytest.mark.parametrize("marker", ["- ", "1. ", "> ", "- > "])
+def test_a_long_run_of_markers_on_one_line_is_read_in_linear_time(marker: str) -> None:
+    """Each marker opens a list item: reading the rest of the line again for each one would be quadratic."""
+    body = f"{marker * 200_000}```\n{NAMED}\n"
+    start = time.perf_counter()
+    found = ccm.check_description(body)
+    assert time.perf_counter() - start < 30
+    assert len(found) == 1, found  # the footer is at the margin: the items and their fence ended above it
+
+
+@pytest.mark.parametrize("blank", [" ", "\t", chr(0xA0), chr(0x1F)], ids=["space", "tab", "no-break-space", "us"])
+def test_a_long_run_of_blanks_is_read_in_linear_time(blank: str) -> None:
+    """#343: two runs of blanks side by side split an indentation every way before the match failed.
+
+    The bound is far from both sides (#344). At 100,000 the quadratic patterns took over a minute for a space and
+    several for a no-break space; the linear ones take milliseconds, so a busy machine cannot fail this and a
+    regression fails it in minutes, not hours.
+    """
+    started = time.perf_counter()
+    assert ccm.check_description(blank * 100_000 + "x\n") == []
+    assert ccm._attributions([blank * 100_000 + "x"]) == []  # a commit message is read by this too
+    assert time.perf_counter() - started < 30.0
 
 
 def _with_body(repo: Path, body: str | bytes) -> Path:

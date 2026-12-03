@@ -56,7 +56,8 @@ a user.
 No second workflow that repeats the stages under another name, and no step that runs a command `tools/check.py` does not:
 if a check is worth running in CI it is worth running locally, so it is a stage. **The one exception is the `commits`
 job**, on a pull request: `tools/check_commit_msg.py --range` checks every commit the pull request brings, and who opened
-it, and holds the pull request's description to the attribution rule (`--pr-body`; fenced code is an example and is not
+it (a bot's commit keeps the bot's own sign-off on a pull request the bot opened, or when a release tag in the
+repository holds it: the job prints each of those with its tag, and what is trusted is whoever can push a tag), and holds the pull request's description to the attribution rule (`--pr-body`; fenced code is an example and is not
 read). The description is checked when the job runs, on each push; an edit to it alone runs nothing. That exists only on the forge: locally there is no pull request, so a stage could only guess its base, and the
 `commit-msg` hook already checks each commit as it is made. Any other check is a stage. The job runs the pull request's
 own `tools/check_commit_msg.py`, `project.json` and roster, so a pull request that edits any of them is checked by its

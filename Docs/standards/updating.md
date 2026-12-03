@@ -52,7 +52,8 @@ issue carries the label `release: patch` or `release: minor` by this table
 
 ## Before you start
 
-- The working tree is clean and on a branch: by hand, a branch of its own (`git switch -c chore/template-X.Y.Z`);
+- The working tree has no modified or staged path and is on a branch (an untracked file may stay where the
+  update does not write: *With `--update`*): by hand, a branch of its own (`git switch -c chore/template-X.Y.Z`);
   with `--update`, the branch it should start from: the default branch, a worktree on a local branch at it, or a
   branch holding only the commits the update needs first (the removal of a copy, below). `--update` makes
   `template-update/vB` from there itself, so a branch made only to hold it is left unused.
@@ -87,9 +88,14 @@ first ships `--update` is taken by hand, by its own section; every later release
 can also be taken by running its own `tools/framework_sync.py --update --root <repository>` from a clone of its tag:
 the same trust as step 3's render, which runs the release's code too.
 
-- **Where it starts.** On the branch the update goes on top of (usually the default branch), with a clean tree and a
-  clean `--check`, as *Before you start* says; it makes the branch itself. It refuses, exit 1 and nothing written, a
-  dirty tree (it lists the paths), a detached `HEAD`, a sync finding, a `--root` below the top level, and a branch
+- **Where it starts.** On the branch the update goes on top of (usually the default branch), with no modified or
+  staged path and a clean `--check`, as *Before you start* says; it makes the branch itself. An untracked file
+  (an editor's workspace file, a scratch note) is left alone and named in the report, unless it is where the
+  update writes or deletes, or where the release adds a file, whatever the untracked one holds and whether
+  or not git ignores it: its commit stages its own paths by name, and git could not restore a file it never
+  held ([#328](https://github.com/HogJonny-AMZN/ai-first-template/issues/328)). It refuses, exit 1 and nothing written, a
+  modified or staged path and an untracked one in its way (it lists the paths), a detached `HEAD`, a sync
+  finding, a `--root` below the top level, and a branch
   `template-update/vB` that already exists. When the lock is the newest release, or ahead of it, it says so and writes
   nothing.
 - **What it does.** It lists the tags with `git ls-remote`, fetches the newest and the locked one, and plans with each
@@ -105,7 +111,12 @@ the same trust as step 3's render, which runs the release's code too.
   their text in the report, read by *Several releases at once*: each *Take* is marked as the render it did, the
   seeds it wrote are named, so a step that copies one is done, and a
   skipped release's *Check it* as waiting for the one check against B; the sync the repository's CI runs, extras included (`make sync` syncs the `dev` group
-  only, so it removes them, and `make check` then skips their tests without a finding), and `make check` on the branch;
+  only, so it removes them, and `make check` then skips their tests without a finding), and `make check` on the branch.
+  The sync is needed when the update changed a manifest or `uv.lock`; when it changed neither, the environment
+  is already the one the lock describes. A machine that holds packages beside the lock (a sibling repository's
+  package installed by hand, editable) loses them to an exact sync, and `make check` then skips their tests
+  without a finding too: sync inexact there (`uv sync --inexact`, with the groups and extras CI names), or
+  put them back afterwards, and say which in the pull request ([#348](https://github.com/HogJonny-AMZN/ai-first-template/issues/348)). Also yours:
   a journal entry staged on the branch before `make check`, whose one commit brings none (`journal-branch` counts
   a staged session file), and committed with the hand steps' repairs, since the hook runs the whole docs check; and
   step 7: push the branch and open one pull request with *Template findings*. It pushes nothing.
@@ -165,8 +176,16 @@ By hand: what `--update` does, and the way to take a release it cannot.
      `git diff vA vB -- payload/<path>`. A tool ported in the same update may now enforce a rule that only the new text
      states (a new board field, a new ledger entry): carry each such rule into the kept file, and say so in the
      override's reason. A kept `failure-modes.md` never receives the release's new framework entries, while the
-     managed files that cite them by number (the definition of done, the skills) do: the release notes list the
-     entries added, so carry them in, or cite them as the template's entries. When the release changed only text the
+     managed files that cite them (the definition of done, the skills) do: the release notes list the
+     entries added, so carry them in, or cite them as the template's entries. A managed file cites one as "the
+     framework ledger's entry N" with its title, so where a kept ledger numbers its own entries the title shows
+     that the number lands elsewhere ([#345](https://github.com/HogJonny-AMZN/ai-first-template/issues/345)). **A kept file is also
+     cited by the managed files that arrive beside it**: a section by its name (the pull request template's
+     *Error paths* line names one in `testing.md`), an entry by its number. Search the managed files for the
+     kept file's name (`git grep -n "testing.md" -- Docs .agents .github AGENTS.md`), and for each section or
+     entry they name, see that the kept file has it; add what is missing to the kept file or to its
+     `X-project.md` extension. The `links` check follows a link to the file and not to a section in it
+     ([#335](https://github.com/HogJonny-AMZN/ai-first-template/issues/335)). When the release changed only text the
      kept file never had (a row the repository's copy left out), and no check that runs here enforces a rule from it
      (its check is off, or needs what the repository does not have), there is nothing to carry: keep the override as
      it is, and say so in the pull request ([#213](https://github.com/HogJonny-AMZN/ai-first-template/issues/213)). A
@@ -340,6 +359,14 @@ findings log (above) through it.
    that matches nothing is accepted, and the first app then needs no edit. Then `uv sync` (it installs every member) and `uv run pytest`:
    every test is collected. The virtual root builds nothing: a test or script that ran `uv build` at the root builds a
    member, `uv build --package <member>`.
+   **Extras the root manifest held go with its `[project]` table**, and nothing reports it: the tests that need
+   them skip, with no finding. An extra that belongs to one package moves to that member's
+   `[project.optional-dependencies]`; one the workspace's own tooling needs becomes a dependency group at the
+   root, or the `dev` group names the members' extras. Search for every install line that named a root extra
+   (CI, the Makefile, a launcher, another repository's pin) and change it: `--extra` at the root now reaches
+   every member that has an extra of that name, so a leg that installed one library says `--package <member>`.
+   Compare what each install line installs before and after (`uv pip freeze`), since a missing extra shows only
+   as skipped tests ([#333](https://github.com/HogJonny-AMZN/ai-first-template/issues/333)).
 5. **`[layers]`.** Name the import packages in `framework.toml`, lowest first. Run `uv run python tools/boundaries.py` and
    fix each finding: `undeclared` is a dependency to add to the importing member's manifest; `app-import` and `app-to-app`
    are code to move into a package; `unreached` is a member folder to add to the members list; `cycle` is modules that
@@ -678,7 +705,8 @@ or skip step 1 and read the release's version from its notes.
      folder's conftest; and a run started above a test root (`pytest packages`) loads none of them, so run the
      configured test paths.
    - **A test of the project's own that fails only in parallel shares state, or has a time bound** set on an idle
-     machine, which a run with every core busy exceeds ([testing.md](testing.md)): fix it,
+     machine, which a run with every core busy exceeds, or counts a logger's handlers and so counts pytest's
+     own ([testing.md](testing.md); [#341](https://github.com/HogJonny-AMZN/ai-first-template/issues/341)): fix it,
      or leave `-n auto` out until it is fixed. The managed files work without it, but not quickly: 0.11.0's
      `--update` and upstream tests run git many times, and on Windows they took one repository's serial suite from about
      2 minutes to about 10 (in parallel, under 3).
@@ -886,3 +914,55 @@ rewrote the file.
    `*(not done: reason)*`, on one line. A document that was replaced or dropped says `Superseded` or `Abandoned`, and is
    then not read. A repository whose board is one page has no row ids, and sees none of these.
 6. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.12.0 locked`.
+
+## 0.12.1: what 0.12.0's updates found, launchers that run from any folder, and the gist rule
+
+0.12.1 is a patch: it changes managed files and fixes seeds, and asks nothing new of a repository. `--update` no
+longer refuses to start over an untracked file it never touches: an untracked or ignored path is refused only when it
+is in the update's way, and the rest are named in the report ([PR #354](https://github.com/HogJonny-AMZN/ai-first-template/pull/354), [#328](https://github.com/HogJonny-AMZN/ai-first-template/issues/328)). The description check reads a
+line as its text and decides what is fenced code as CommonMark does, so an attribution line in emphasis, wrapped onto
+two lines, behind a quote or list marker, or after a fence that a reader sees closed is found; four slow patterns are
+fixed ([PR #350](https://github.com/HogJonny-AMZN/ai-first-template/pull/350), [#343](https://github.com/HogJonny-AMZN/ai-first-template/issues/343), [#347](https://github.com/HogJonny-AMZN/ai-first-template/issues/347); [PR #355](https://github.com/HogJonny-AMZN/ai-first-template/pull/355), [#351](https://github.com/HogJonny-AMZN/ai-first-template/issues/351)). `check_commit_msg.py --range` lets a bot's
+commit keep the bot's own sign-off when a `vX.Y.Z` tag in the checkout holds it, so a fork that takes a release passes
+over the template's own Dependabot commits; it prints each one, and whoever can push a tag is trusted
+([PR #356](https://github.com/HogJonny-AMZN/ai-first-template/pull/356), [#340](https://github.com/HogJonny-AMZN/ai-first-template/issues/340)). The hooks test allows the four hooks git-lfs writes, where a `.gitattributes` routes a
+path through `filter=lfs` ([PR #352](https://github.com/HogJonny-AMZN/ai-first-template/pull/352), [#339](https://github.com/HogJonny-AMZN/ai-first-template/issues/339)). `landed-docs` passes a branch named before its own sentence says
+it landed as a pull request ([#346](https://github.com/HogJonny-AMZN/ai-first-template/issues/346)), `undeclared` counts a member named in an extra as declared
+([#349](https://github.com/HogJonny-AMZN/ai-first-template/issues/349)), and three time bounds a loaded machine failed are wider ([#344](https://github.com/HogJonny-AMZN/ai-first-template/issues/344); all [PR #352](https://github.com/HogJonny-AMZN/ai-first-template/pull/352)). A citation of
+a framework ledger entry gives the entry's title beside its number ([PR #353](https://github.com/HogJonny-AMZN/ai-first-template/pull/353), [#345](https://github.com/HogJonny-AMZN/ai-first-template/issues/345)), and this file and
+`testing.md` gain what four downstream updates asked for ([#333](https://github.com/HogJonny-AMZN/ai-first-template/issues/333), [#335](https://github.com/HogJonny-AMZN/ai-first-template/issues/335), [#341](https://github.com/HogJonny-AMZN/ai-first-template/issues/341), [#348](https://github.com/HogJonny-AMZN/ai-first-template/issues/348)).
+`workflow.md` and `AGENTS.md` gain the gist rule: a request that is just the gist is analysed first (the request
+restated, the options and an alternative, their pros and cons, the open questions, a recommendation), and the person
+picks before anything is designed or built ([PR #361](https://github.com/HogJonny-AMZN/ai-first-template/pull/361), [#357](https://github.com/HogJonny-AMZN/ai-first-template/issues/357)). `layout.md` says a launcher names its project,
+and how a desktop app is launched with no console; the logging example,
+`Docs/standards/examples/tool_root_logging.py`, is 0.1.4 and gives a console handler only where there is a console
+([PR #360](https://github.com/HogJonny-AMZN/ai-first-template/pull/360), [#359](https://github.com/HogJonny-AMZN/ai-first-template/issues/359)). It gains no stage, and adds no finding name or framework ledger entry. A repository on
+0.11.5 or older takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**Seeds it fixed.** Each is project-owned, so the update leaves it alone: port it by hand as *Seeds it fixed* above
+says, from the release's copy under `payload/` at the tag `v0.12.1`, or pass over it where the repository removed or
+rewrote the file.
+
+- The launchers ([PR #360](https://github.com/HogJonny-AMZN/ai-first-template/pull/360), [#359](https://github.com/HogJonny-AMZN/ai-first-template/issues/359)): `launchers/your-project-name.cmd` runs
+  `uv run --project "%~dp0.." your-project-name %*`, and `launchers/your-project-name.sh` runs
+  `exec uv run --project "$(dirname "$0")/.." your-project-name "$@"`. Without `--project` a launcher started from
+  another folder finds no project, unless that shell already has the repository's environment on its path. Give each
+  launcher of your own the same form; `layout.md`, *Launchers*, has the pair for a desktop app.
+- The glossary ([PR #361](https://github.com/HogJonny-AMZN/ai-first-template/pull/361), [#357](https://github.com/HogJonny-AMZN/ai-first-template/issues/357)): `Docs/glossary.md` gains the row **Gist**. Copy it from the release's
+  `payload/Docs/glossary.md`.
+- The docs map ([PR #361](https://github.com/HogJonny-AMZN/ai-first-template/pull/361), [#357](https://github.com/HogJonny-AMZN/ai-first-template/issues/357)): `Docs/README.md` gains the row "Asking for something you have not thought
+  through yet", which points at `workflow.md`, *How to ask*. Copy it from the release's `payload/Docs/README.md`.
+
+1. **Take 0.12.1.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start from
+   (*Before you start*), then sync when the update changed a manifest or `uv.lock` (*With `--update`*), before
+   `make check`. The copy of `--update` you run for this release is the old one, so it still refuses an untracked
+   file; from 0.12.1 on it does not.
+2. **An App that copied the logging example brings its copy level.** `tool_root_logging.py` is copied into an App,
+   not imported, so the update changes the example and not the copy. A copy whose `__version__` is below `0.1.4`
+   attaches a console handler where there is no console: take the example's `on_console` and its use. A repository
+   that never copied it has nothing to do.
+3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.12.1 locked`. A pull request whose
+   description is now refused had an attribution line outside code on the rendered page: edit the description, then
+   push again. A pull request that takes a release into a fork needs that release's tag in the checkout, which
+   `fetch-depth: 0` in the `commits` job brings where the fork has the tag: push the release's tags to the fork
+   first.

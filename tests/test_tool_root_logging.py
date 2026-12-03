@@ -677,3 +677,61 @@ def test_the_logging_self_check_is_written_once_per_launch(ex: ModuleType, tmp_p
     path = ex.configure_logging(log_dir=tmp_path)
     ex.configure_logging(log_dir=tmp_path)  # a GUI's base window, in the same launch
     assert path.read_text(encoding="utf-8").count(">> logger root:") == 1
+
+
+# an App started with no console: a GUI script under pythonw, or a windowless launcher (#359)
+def _kinds(name: str, mark: str = MARK) -> list[type]:
+    return [type(h) for h in _marked(name, mark)]
+
+
+def test_with_no_console_only_the_files_are_attached_and_they_are_written(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    path = ex.configure_logging(log_dir=tmp_path)
+    logging.getLogger("acme_viewer.render").info("from the viewer")
+    logging.getLogger("acme_core.mesh").warning("from the library")
+    assert _kinds("acme_viewer") == [logging.FileHandler]
+    assert _kinds("acme_core") == [logging.FileHandler]
+    assert not _marked("", OWNER_MARK)
+    assert "from the viewer" in path.read_text(encoding="utf-8")
+    assert "from the library" in (tmp_path / f"acme_core-{path.name}").read_text(encoding="utf-8")
+
+
+def test_with_no_console_the_owner_still_caps_the_vendors(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    path = ex.configure_logging(log_dir=tmp_path)
+    logging.getLogger("httpx").info("chatty")
+    assert logging.getLogger("httpx").level == logging.WARNING
+    assert "chatty" not in path.read_text(encoding="utf-8")
+
+
+def test_with_no_console_the_opt_out_still_puts_vendor_debug_in_the_file(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setenv(FLAG, "1")
+    path = ex.configure_logging(log_dir=tmp_path)
+    logging.getLogger("httpx").debug("request body")
+    assert "request body" in path.read_text(encoding="utf-8")
+
+
+def test_a_repeat_call_with_no_console_takes_the_console_handlers_away(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ex.configure_logging(log_dir=tmp_path)
+    assert len(_marked("acme_viewer")) == 2 and len(_marked("", OWNER_MARK)) == 1
+    monkeypatch.setattr(sys, "stderr", None)
+    ex.configure_logging(log_dir=tmp_path)
+    assert _kinds("acme_viewer") == [logging.FileHandler] and not _marked("", OWNER_MARK)
+
+
+def test_with_no_console_a_hosted_app_starts_and_a_setup_problem_is_in_the_file(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    monkeypatch.setenv(FLAG, "1")
+    path = ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert "ignored inside a host" in path.read_text(encoding="utf-8")

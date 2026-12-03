@@ -51,7 +51,8 @@ fetched copy is removed.
 
 ``--update`` takes the newest release onto a new local branch, ``template-update/vB``, as **one commit**, doing the
 mechanical part of ``Docs/standards/updating.md``'s steps and leaving the judgment to a person. In order: it refuses a
-repository that is not ready (not the top level, a detached ``HEAD``, an unclean tree, a sync finding, the branch
+repository that is not ready (not the top level, a detached ``HEAD``, a modified or staged path, an untracked path
+where the update writes, a sync finding, the branch
 already there) before any network call; finds the newest tag (the lock current or ahead: nothing to do); fetches it and
 the locked one; plans with each release's own ``init`` in a child process (``UPDATE_DRIVER``); decides every path,
 edits ``framework.toml`` as text, reads the release's hand steps and checks the commit message with the repository's
@@ -91,7 +92,7 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
@@ -837,6 +838,10 @@ class Refused(Exception):
 
 #: How many unclean paths a refusal lists before it counts the rest.
 SHOWN_PATHS = 10
+#: How many characters of paths one ``git ls-files`` call is given. A command line has a longest length, 32,767
+#: characters on Windows, and this leaves room for git's own path, the options and a name that is mostly
+#: non-ASCII.
+ASKED_CHARS = 8000
 UPDATE_BRANCH = "template-update/{tag}"
 
 
@@ -854,26 +859,101 @@ def update_report(root: Path, *, which: Callable[[str], str | None] = shutil.whi
         return 2, [f"update: cannot tell: {e}"]
 
 
-def _unclean(git: str, root: Path) -> list[str]:
-    """The paths ``git status`` names (modified, staged or untracked); a git failure raises ``UpstreamError``."""
+def _unclean(git: str, root: Path) -> tuple[list[str], list[str]]:
+    """The paths ``git status`` names, in two lists: modified or staged, and untracked (each file, and a folder git
+    will not look inside, without its trailing ``/``); a git failure raises ``UpstreamError``."""
     out = _git(git, ["status", "--porcelain=v1", "-z", "--untracked-files=all"], root)
     entries = [entry for entry in out.split("\0") if entry]
-    paths: list[str] = []
+    changed: list[str] = []
+    untracked: list[str] = []
     skip = False
     for entry in entries:
         if skip:  # the source of a rename or a copy follows its entry
             skip = False
             continue
-        paths.append(entry[3:])
-        skip = entry[0] in "RC"
-    return paths
+        if entry[:2] == "??":
+            untracked.append(entry[3:].rstrip("/"))
+        else:
+            changed.append(entry[3:])
+        skip = "R" in entry[:2] or "C" in entry[:2]  # in either column: the index, the working tree
+    return changed, untracked
 
 
-def _start(git: str, root: Path) -> tuple[fc.FrameworkConfig, str, dict[str, str], str]:
+def _folders_above(path: str) -> list[str]:
+    """Every folder above ``path``: ``a/b/c`` gives ``a`` and ``a/b``."""
+    parts = path.split("/")
+    return ["/".join(parts[:n]) for n in range(1, len(parts))]
+
+
+def _in_the_way(plan: UpdatePlan, untracked: list[str], gained: Iterable[str] = ()) -> list[str]:
+    """The untracked paths the update would write over, delete, or need a folder at (#328), and those the new
+    lock names for the first time (``gained``).
+
+    An untracked file is not in git, so nothing can restore it: one at a path the update writes or deletes is in the
+    way, and so is one named as a folder the update writes into, or one inside a folder that the update writes as a
+    file. Names are compared without regard to case, since a file system that ignores case writes ``Three.py`` onto
+    ``three.py``. Every other untracked path is not touched: the commit stages the update's own paths by name.
+
+    A path the lock gains is in the way even when nothing writes it: an untracked file that already holds the
+    release's bytes is planned as unchanged, and the commit's lock would then name a file the commit does not
+    hold, which a clone's ``--check`` reports as missing.
+    """
+    targets = {
+        rel.casefold() for rel in [*plan.write, *plan.seeds, *plan.delete, *gained, "framework.lock", "framework.toml"]
+    }
+    folders = {folder for target in targets for folder in _folders_above(target)}
+    found = []
+    for rel in untracked:
+        name = rel.casefold()
+        if name in targets or name in folders or not targets.isdisjoint(_folders_above(name)):
+            found.append(rel)
+    return found
+
+
+def _batches(paths: list[str], chars: int) -> list[list[str]]:
+    """``paths`` in order, in runs of at most ``chars`` characters each, counting one more for each path (the
+    blank between arguments); a path longer than that is a run of its own."""
+    runs: list[list[str]] = []
+    room = 0
+    for rel in paths:
+        if not runs or len(rel) + 1 > room:
+            runs.append([])
+            room = chars
+        runs[-1].append(rel)
+        room -= len(rel) + 1
+    return runs
+
+
+def _kept_out_of_git(git: str, root: Path, paths: Iterable[str]) -> list[str]:
+    """Those of ``paths`` that are on disk and not in the index, an ignored one included.
+
+    ``git status`` does not list an ignored file, and one is as far beyond git's help as any other untracked file:
+    the update would delete it, write over it, or commit a lock that names it without holding it. So the paths the
+    update deletes, the ones the lock gains, the lock and ``framework.toml`` are asked of the index by name, as
+    they are spelled and not as patterns. (A file the update writes over is refused before this when it is
+    ignored.)
+
+    :raises UpstreamError: git failed."""
+    there = [rel for rel in paths if os.path.lexists(root / rel)]
+    tracked: set[str] = set()
+    for asked in _batches(there, ASKED_CHARS):
+        out = _git(git, ["--literal-pathspecs", "ls-files", "-z", "--", *asked], root)
+        tracked.update(entry for entry in out.split("\0") if entry)
+    return [rel for rel in there if rel not in tracked]
+
+
+def _shown(paths: list[str]) -> list[str]:
+    """The first ``SHOWN_PATHS`` of ``paths``, and a line counting the rest."""
+    shown = paths[:SHOWN_PATHS]
+    return [*shown, *([f"... and {len(paths) - len(shown)} more"] if len(paths) > len(shown) else [])]
+
+
+def _start(git: str, root: Path) -> tuple[fc.FrameworkConfig, str, dict[str, str], str, list[str]]:
     """Step 1, before any network call: the repository read and found ready. Returns the configuration, the locked
-    version, the locked files and the starting branch.
+    version, the locked files, the starting branch and the untracked paths, which are judged once the release's
+    files are known (``_in_the_way``).
 
-    :raises Refused: not the top level, a detached ``HEAD``, an unclean tree, or a sync finding.
+    :raises Refused: not the top level, a detached ``HEAD``, a modified or staged path, or a sync finding.
     :raises UpstreamError: a file cannot be read, or git failed."""
     top = _git(git, ["rev-parse", "--show-toplevel"], root).strip()
     if Path(top).resolve() != root.resolve():
@@ -894,22 +974,20 @@ def _start(git: str, root: Path) -> tuple[fc.FrameworkConfig, str, dict[str, str
         words = (head.stderr or "").strip().splitlines()
         raise UpstreamError(f"git symbolic-ref failed ({head.returncode}): {words[0] if words else 'no message'}")
     start = head.stdout.strip()
-    unclean = _unclean(git, root)
+    unclean, untracked = _unclean(git, root)
     if unclean:
-        shown = unclean[:SHOWN_PATHS]
-        more = [f"... and {len(unclean) - len(shown)} more"] if len(unclean) > len(shown) else []
         raise Refused(
-            f"the working tree is not clean ({len(unclean)} path(s)): commit or remove them first", [*shown, *more]
+            f"the working tree is not clean ({len(unclean)} path(s)): commit or remove them first", _shown(unclean)
         )
     found = report(root).findings
     if found:
         raise Refused("the sync check has findings: fix them first", [str(f) for f in found])
-    return config, locked_text, files, start
+    return config, locked_text, files, start, untracked
 
 
 def _update(root: Path, which: Callable[[str], str | None]) -> tuple[int, list[str]]:
     git = _find_git(which)
-    config, locked_text, old_files, start = _start(git, root)
+    config, locked_text, old_files, start, untracked = _start(git, root)
     assert config.upstream is not None  # _start refuses a configuration without one
     url = release_url(config.upstream)
     tags = release_tags(url, git, root, _split(config.upstream)[0])
@@ -949,6 +1027,22 @@ def _update(root: Path, which: Callable[[str], str | None]) -> tuple[int, list[s
         else:
             plan.notes.append(f"{old_tag} has no tag, so no project-owned seed is written")
         _decide(plan, root, git, config, old_files, planned, older)
+        gained = sorted(set(json.loads(plan.lock_text)["files"]) - set(old_files))
+        blocking = _in_the_way(plan, untracked, gained)
+        asked = [*plan.delete, *gained, "framework.lock", "framework.toml"]
+        blocking += [rel for rel in _kept_out_of_git(git, root, asked) if rel not in blocking]
+        _LOGGER.info(f"{len(untracked)} untracked path(s), {len(blocking)} where the update writes")
+        if blocking:
+            raise Refused(
+                f"{len(blocking)} untracked path(s) where the update writes: commit, move or remove them first",
+                _shown(blocking),
+            )
+        if untracked:
+            more = len(untracked) - SHOWN_PATHS
+            plan.notes.append(
+                f"left alone: {len(untracked)} untracked path(s) the update does not write: "
+                f"{', '.join(untracked[:SHOWN_PATHS])}" + (f" and {more} more" if more > 0 else "")
+            )
         return _carry_out(plan, root, git)
     finally:
         remove_tree(scratch)
@@ -1294,11 +1388,21 @@ def _refuse_ignored(git: str, root: Path, paths: list[str]) -> None:
 
 
 class _Written:
-    """What step 6 changed, so that a rollback can undo it: the paths it created, the folders it wrote in."""
+    """What step 6 changed, so that a rollback can undo it: the paths it created, the folders it wrote in, and
+    the ``*.init-tmp`` files that were in each of those folders before the first write there. Those are a
+    person's own, untracked or ignored, and a rollback leaves them."""
 
     def __init__(self) -> None:
         self.created: list[str] = []
         self.folders: set[Path] = set()
+        self.not_ours: set[Path] = set()
+        self.empty: list[Path] = []  # folders that were there and empty: git removes one with its last file
+
+    def writing_in(self, folder: Path) -> None:
+        """Call before each write in ``folder``: the first call records what is already there."""
+        if folder not in self.folders:
+            self.folders.add(folder)
+            self.not_ours.update(folder.glob("*.init-tmp") if folder.is_dir() else [])
 
 
 def _carry_out(plan: UpdatePlan, root: Path, git: str) -> tuple[int, list[str]]:
@@ -1352,10 +1456,12 @@ def _write(plan: UpdatePlan, root: Path, written: _Written) -> list[str]:
         source = _output(out, rel)
         dest = root / rel
         existed = os.path.lexists(dest)
-        written.folders.add(dest.parent)
+        written.writing_in(dest.parent)
         for parent in reversed(dest.relative_to(root).parents):
             if parent != Path(".") and not (root / parent).exists():
                 written.created.append(parent.as_posix() + "/")
+            elif parent != Path(".") and (root / parent).is_dir() and not any((root / parent).iterdir()):
+                written.empty.append(root / parent)
         ini.write_atomic(dest, source.read_bytes(), create_only=rel in plan.seeds, executable=rel in plan.executable)
         if not existed:
             written.created.append(rel)
@@ -1366,7 +1472,7 @@ def _write(plan: UpdatePlan, root: Path, written: _Written) -> list[str]:
         _LOGGER.debug(f"deleted {rel}")
         paths.append(rel)
     for rel, text in (("framework.lock", plan.lock_text), ("framework.toml", plan.toml_text)):
-        written.folders.add(root)
+        written.writing_in(root)
         ini.write_atomic(root / rel, text.encode("utf-8"))
         paths.append(rel)
     _LOGGER.info(
@@ -1398,12 +1504,20 @@ def _commit(plan: UpdatePlan, root: Path, git: str, paths: list[str]) -> None:
 
 def _rollback(plan: UpdatePlan, root: Path, git: str, written: _Written, *, switched: bool = True) -> list[str]:
     """Restore the start: the starting branch checked out by force, every path the run created removed (with any
-    ``*.init-tmp`` left in a folder it wrote to), the new branch deleted. Returns what it could not restore."""
+    ``*.init-tmp`` the run left in a folder it wrote to, and none that was there before), a folder that was
+    there and empty put back, the new branch deleted.
+    Returns what it could not restore."""
     failed: list[str] = []
     if switched:
         result = run_git([git, "switch", "--force", plan.start], root)
         if result.returncode != 0:
             failed.append(f"git switch --force {plan.start} failed: {result.stderr.strip()}")
+    for folder in written.folders:  # before the folders go: one the run made may hold nothing else
+        for leftover in sorted(set(folder.glob("*.init-tmp")) - written.not_ours) if folder.is_dir() else []:
+            try:
+                leftover.unlink()
+            except OSError as e:
+                failed.append(f"{leftover.relative_to(root).as_posix()} could not be removed: {e}")
     for rel in _undo_order(written.created):  # a write can fail before every folder it named was made
         path = root / rel.rstrip("/")
         try:
@@ -1415,12 +1529,11 @@ def _rollback(plan: UpdatePlan, root: Path, git: str, written: _Written, *, swit
             pass
         except OSError as e:
             failed.append(f"{rel} could not be removed: {e}")
-    for folder in written.folders:
-        for leftover in folder.glob("*.init-tmp") if folder.is_dir() else []:
-            try:
-                leftover.unlink()
-            except OSError as e:
-                failed.append(f"{leftover.relative_to(root).as_posix()} could not be removed: {e}")
+    for folder in written.empty:
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as e:
+            failed.append(f"{folder.relative_to(root).as_posix()}/ could not be put back: {e}")
     if switched:
         result = run_git([git, "branch", "-D", plan.branch], root)
         if result.returncode != 0:

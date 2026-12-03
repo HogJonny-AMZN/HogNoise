@@ -186,10 +186,6 @@ def _staged(repo: Path) -> None:
     gu.git(repo, "add", "README.md")
 
 
-def _untracked(repo: Path) -> None:
-    (repo / "scratch.txt").write_text("left lying about\n", encoding="utf-8")
-
-
 def _drifted(repo: Path) -> None:
     (repo / "tools" / "one.py").write_text("print('edited here')\n", encoding="utf-8")
     _commit_all(repo)
@@ -217,7 +213,6 @@ def _branch_exists(repo: Path) -> None:
     [
         (_modified, "README.md"),
         (_staged, "README.md"),
-        (_untracked, "scratch.txt"),
         (_drifted, "[edited] tools/one.py"),
         (_stale_override, "[override-stale] tools/one.py"),
         (_detached, "HEAD is detached"),
@@ -240,7 +235,7 @@ def test_an_unclean_tree_is_refused_before_any_network_call(
     made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo = made()
-    _untracked(repo)
+    _modified(repo)
     calls = _spy_git(monkeypatch)
     assert _update(repo)[0] == 1
     assert _network(calls) == []
@@ -250,11 +245,386 @@ def test_a_dirty_tree_lists_ten_paths_and_counts_the_rest(made: Callable[..., Pa
     repo = made()
     for n in range(12):
         (repo / f"stray-{n:02}.txt").write_text("x\n", encoding="utf-8")
+    _commit_all(repo)
+    for n in range(12):
+        (repo / f"stray-{n:02}.txt").write_text("changed\n", encoding="utf-8")
     code, out = _update(repo)
     assert code == 1
     assert "stray-09.txt" in out
     assert "stray-10.txt" not in out
     assert "12 path(s)" in out
+
+
+# ---- an untracked file (#328): left alone where the update does not write, refused where it does
+def _untrack(repo: Path, rel: str) -> None:
+    """Leave ``rel`` on disk and out of the index, committed so: a file a person keeps untracked on purpose."""
+    gu.git(repo, "rm", "-q", "--cached", rel)
+    gu.git(repo, "commit", "-q", "-m", f"chore: stop tracking {rel}")
+
+
+@pytest.mark.parametrize("stray", ["scratch.txt", "my.code-workspace", "notes/mine/idea.md", "tools/mine.py"])
+def test_an_untracked_file_the_update_never_touches_is_left_alone_and_named(
+    made: Callable[..., Path], stray: str
+) -> None:
+    repo = made()
+    (repo / stray).parent.mkdir(parents=True, exist_ok=True)
+    (repo / stray).write_text("left lying about, on purpose\n", encoding="utf-8")
+    code, out = _update(repo)
+    assert code == 0, out
+    assert (repo / stray).read_text(encoding="utf-8") == "left lying about, on purpose\n"
+    assert gu.git(repo, "status", "--porcelain=v1", "--untracked-files=all").strip() == f"?? {stray}"
+    committed = gu.git(repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert stray not in committed and "tools/three.py" in committed
+    assert f"left alone: 1 untracked path(s) the update does not write: {stray}" in out
+
+
+def test_twelve_untracked_files_are_counted_and_ten_are_named(made: Callable[..., Path]) -> None:
+    repo = made()
+    for n in range(12):
+        (repo / f"stray-{n:02}.txt").write_text("x\n", encoding="utf-8")
+    code, out = _update(repo)
+    assert code == 0, out
+    assert "left alone: 12 untracked path(s)" in out
+    assert "stray-09.txt and 2 more" in out and "stray-10.txt" not in out, out
+
+
+def _added_path(repo: Path) -> str:
+    (repo / "tools" / "three.py").write_text("print('mine, not the release')\n", encoding="utf-8")
+    return "tools/three.py"
+
+
+def _added_path_in_another_case(repo: Path) -> str:
+    (repo / "tools" / "THREE.py").write_text("print('mine')\n", encoding="utf-8")
+    return "tools/THREE.py"
+
+
+def _folder_where_a_file_goes(repo: Path) -> str:
+    (repo / "tools" / "three.py").mkdir()
+    (repo / "tools" / "three.py" / "keep.txt").write_text("x\n", encoding="utf-8")
+    return "tools/three.py/keep.txt"
+
+
+def _added_path_with_the_release_s_own_bytes(repo: Path) -> str:
+    (repo / "tools" / "three.py").write_text(V2["tools/three.py"], encoding="utf-8", newline="\n")
+    return "tools/three.py"
+
+
+def _managed_path(repo: Path) -> str:
+    _untrack(repo, "tools/one.py")  # on disk as the lock has it, so the sync check is clean, and the release changes it
+    return "tools/one.py"
+
+
+def _removed_path(repo: Path) -> str:
+    _untrack(repo, "tools/two.py")  # the release removes it
+    return "tools/two.py"
+
+
+def _the_lock(repo: Path) -> str:
+    _untrack(repo, "framework.lock")
+    return "framework.lock"
+
+
+def _the_configuration(repo: Path) -> str:
+    _untrack(repo, "framework.toml")
+    return "framework.toml"
+
+
+#: The two refusals, each exit 1 with nothing written: the release's own plan refuses a file at a path it adds (it
+#: is not in the lock), and ``_in_the_way`` refuses the rest, which the plan would write over without a word.
+PLAN_REFUSES = "the release's init refuses to plan this repository"
+IN_THE_WAY = "untracked path(s) where the update writes"
+
+
+@pytest.mark.parametrize(
+    ("spoil", "refusal", "named"),
+    [
+        (_added_path, PLAN_REFUSES, "tools/three.py: exists with different content"),
+        (_added_path_in_another_case, PLAN_REFUSES, "'THREE.py', which differs only in capitalisation"),
+        (_folder_where_a_file_goes, PLAN_REFUSES, "tools/three.py: exists in the target and is not a file"),
+        # the fresh review: the plan calls it unchanged and writes nothing, and the commit's lock would name a file
+        # the commit does not hold
+        (_added_path_with_the_release_s_own_bytes, IN_THE_WAY, "\n  tools/three.py"),
+        (_managed_path, IN_THE_WAY, "\n  tools/one.py"),
+        (_removed_path, IN_THE_WAY, "\n  tools/two.py"),
+        (_the_lock, IN_THE_WAY, "\n  framework.lock"),
+        (_the_configuration, IN_THE_WAY, "\n  framework.toml"),
+    ],
+)
+def test_an_untracked_file_where_the_update_writes_is_refused_and_nothing_is_written(
+    made: Callable[..., Path], spoil: Callable[[Path], str], refusal: str, named: str
+) -> None:
+    repo = made()
+    spoil(repo)
+    before = _state(repo)
+    code, out = _update(repo)
+    assert code == 1, out
+    assert refusal in out and named in out, out
+    assert _state(repo) == before
+
+
+def _plan(**paths: list[str]) -> fs.UpdatePlan:
+    plan = fs.UpdatePlan(tag="v2", old_tag="v1", start="main", branch="b", scratch=Path("."), upstream="o/n")
+    plan.write, plan.seeds, plan.delete = paths.get("write", []), paths.get("seeds", []), paths.get("delete", [])
+    return plan
+
+
+@pytest.mark.parametrize(
+    ("untracked", "expected"),
+    [
+        (["tools/three.py"], ["tools/three.py"]),  # written
+        (["Docs/seed.md"], ["Docs/seed.md"]),  # a seed, written create-only
+        (["old/gone.py"], ["old/gone.py"]),  # deleted
+        (["framework.lock", "framework.toml"], ["framework.lock", "framework.toml"]),
+        (["TOOLS/Three.PY"], ["TOOLS/Three.PY"]),  # a file system that ignores case
+        (["tools"], ["tools"]),  # a file where the update needs a folder
+        (["tools/three.py/keep.txt"], ["tools/three.py/keep.txt"]),  # a folder where the update writes a file
+        (["a/b"], ["a/b"]),  # a folder git would not look inside (a nested repository), above a written path
+        (["tools/three.pyc", "tools/three", "tool", "xtools/three.py", "tools/three.py.bak"], []),  # near misses
+        (["scratch.txt", "notes/mine.md", "my.code-workspace"], []),
+        (["tools/new-in-the-lock.py"], ["tools/new-in-the-lock.py"]),  # the lock gains it and nothing writes it
+        (["Tools/New-In-The-Lock.py"], ["Tools/New-In-The-Lock.py"]),
+        ([], []),
+    ],
+)
+def test_what_is_in_the_way_of_an_update(untracked: list[str], expected: list[str]) -> None:
+    plan = _plan(write=["tools/three.py", "a/b/c/d.py"], seeds=["Docs/seed.md"], delete=["old/gone.py"])
+    assert fs._in_the_way(plan, untracked, ["tools/new-in-the-lock.py"]) == expected
+
+
+def test_many_untracked_paths_are_judged_in_linear_time() -> None:
+    plan = _plan(write=[f"tools/f{n}.py" for n in range(20_000)])
+    untracked = [f"scratch/deep/er/s{n}.txt" for n in range(20_000)]
+    started = time.monotonic()
+    assert fs._in_the_way(plan, untracked) == []
+    assert time.monotonic() - started < 30
+
+
+def test_an_untracked_file_where_a_new_folder_goes_is_refused(made: Callable[..., Path]) -> None:
+    repo = made([_release("0.1.0", V1, DAY_A), _release("0.2.0", {**V2, "tools/deep/new.py": "x = 1\n"}, DAY_B)])
+    (repo / "tools" / "deep").write_text("a file where the release makes a folder\n", encoding="utf-8")
+    before = _state(repo)
+    code, out = _update(repo)
+    assert code == 1, out
+    assert "tools/deep" in out, out
+    assert _state(repo) == before
+
+
+def test_untracked_files_in_the_way_and_out_of_it_names_only_the_ones_in_the_way(made: Callable[..., Path]) -> None:
+    repo = made()
+    _managed_path(repo)
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    code, out = _update(repo)
+    assert code == 1, out
+    assert IN_THE_WAY in out and "tools/one.py" in out and "scratch.txt" not in out
+
+
+def test_a_rollback_leaves_an_untracked_file_as_it_was(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = made()
+    (repo / "scratch.txt").write_text("left lying about, on purpose\n", encoding="utf-8")
+    before = _state(repo)
+    _spy_git(monkeypatch, fail="commit")
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("ignored", [False, True])
+def test_a_rollback_removes_only_the_temporary_files_the_run_left(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, ignored: bool
+) -> None:
+    # the fresh review: the rollback removed every *.init-tmp in a folder it wrote to, a person's own included
+    repo = made()
+    if ignored:
+        (repo / ".gitignore").write_text("*.init-tmp\n", encoding="utf-8")
+        _commit_all(repo)
+    for rel in ("notes.init-tmp", "framework.lock.abc.init-tmp", "tools/mine.init-tmp", "notes/keep.init-tmp"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("mine, whatever its name\n", encoding="utf-8")
+    before = _state(repo)
+    _spy_git(monkeypatch, fail="commit")
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+def test_a_rollback_still_removes_a_temporary_file_the_run_left(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = made()
+    (repo / "tools" / "mine.init-tmp").write_text("mine\n", encoding="utf-8")
+    before = _state(repo)
+    real = fs.ini.write_atomic
+
+    def leave_one(dest: Path, data: bytes, **kwargs) -> None:
+        if dest.name == "framework.toml":
+            (dest.parent / "framework.toml.left.init-tmp").write_bytes(b"half written")
+            (repo / "tools" / "three.py.left.init-tmp").write_bytes(b"half written")
+            raise OSError("the disk is full")
+        real(dest, data, **kwargs)
+
+    monkeypatch.setattr(fs.ini, "write_atomic", leave_one)
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+def test_the_log_says_how_many_untracked_paths_were_seen(
+    made: Callable[..., Path], caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = made()
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    with caplog.at_level("INFO", logger="tools.framework_sync"):
+        assert _update(repo)[0] == 0
+    assert any("1 untracked path(s), 0 where the update writes" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("how", ["exclude", "gitignore"])
+@pytest.mark.parametrize(
+    "spoil", [_added_path_with_the_release_s_own_bytes, _removed_path, _the_lock, _the_configuration]
+)
+def test_an_ignored_file_where_the_update_writes_is_refused_too(
+    made: Callable[..., Path], spoil: Callable[[Path], str], how: str
+) -> None:
+    # the second fresh review: git status does not list an ignored file, so the run did not see it. It deleted one,
+    # wrote over two, and committed a lock naming one the commit did not hold
+    repo = made()
+    rel = spoil(repo)
+    if how == "exclude":
+        (repo / ".git" / "info").mkdir(exist_ok=True)
+        with (repo / ".git" / "info" / "exclude").open("a", encoding="utf-8") as f:
+            f.write(f"/{rel}\n")
+    else:
+        (repo / ".gitignore").write_text(f"/{rel}\n", encoding="utf-8")
+        _commit_all(repo)
+    assert rel not in gu.git(repo, "status", "--porcelain=v1", "--untracked-files=all")
+    before = _state(repo)
+    code, out = _update(repo)
+    assert code == 1, out
+    assert IN_THE_WAY in out and f"\n  {rel}" in out, out
+    assert _state(repo) == before
+
+
+def test_a_tracked_file_with_a_pattern_s_characters_in_its_name_is_not_in_the_way(made: Callable[..., Path]) -> None:
+    """The paths are asked of git as they are spelled, not as patterns."""
+    files = {**V1, "tools/[a-z].py": "print('odd')\n", "tools/a.py": "print('a')\n"}
+    repo = made([_release("0.1.0", files, DAY_A), _release("0.2.0", V2, DAY_B)])  # 0.2.0 removes it
+    code, out = _update(repo)
+    assert code == 0, out
+    assert not (repo / "tools" / "[a-z].py").exists() and not (repo / "tools" / "a.py").exists()
+
+
+def test_which_paths_are_kept_out_of_git(made: Callable[..., Path]) -> None:
+    repo = made()
+    (repo / "mine.txt").write_text("x\n", encoding="utf-8")
+    asked = ["tools/one.py", "mine.txt", "not/there.py", "framework.lock"]
+    assert fs._kept_out_of_git(GIT, repo, asked) == ["mine.txt"]
+    assert fs._kept_out_of_git(GIT, repo, []) == []
+    many = [f"none/{n}.py" for n in range(450)] + ["mine.txt"]
+    assert fs._kept_out_of_git(GIT, repo, many) == ["mine.txt"]
+
+
+def test_git_is_asked_about_paths_in_calls_of_a_bounded_length(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Copilot on the pull request: 200 long paths in one call can pass the longest command line Windows takes."""
+    repo = made()
+    mine = [f"mine-{n}.txt" for n in range(7)]
+    for rel in mine:
+        (repo / rel).write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(fs, "ASKED_CHARS", 30)
+    calls = _spy_git(monkeypatch)
+    asked = ["tools/one.py", *mine, "framework.lock", "README.md"]
+    assert fs._kept_out_of_git(GIT, repo, asked) == mine
+    listed = [argv[argv.index("--") + 1 :] for argv in calls if "ls-files" in argv]
+    assert [rel for run in listed for rel in run] == asked and len(listed) > 3
+    assert all(sum(len(rel) + 1 for rel in run) <= 30 for run in listed)
+
+
+@pytest.mark.parametrize(
+    ("paths", "chars", "expected"),
+    [
+        ([], 10, []),
+        (["abc", "de", "f"], 10, [["abc", "de", "f"]]),  # 4 + 3 + 2
+        (["abc", "de", "fg"], 8, [["abc", "de"], ["fg"]]),
+        (["a" * 50, "b", "c" * 50], 8, [["a" * 50], ["b"], ["c" * 50]]),  # a path longer than the bound goes alone
+        (["abcd", "efgh"], 5, [["abcd"], ["efgh"]]),  # exactly the bound
+    ],
+)
+def test_paths_in_runs_of_a_bounded_length(paths: list[str], chars: int, expected: list[list[str]]) -> None:
+    assert fs._batches(paths, chars) == expected
+
+
+V2_IN_A_NEW_FOLDER = {**V2, "tools/fresh/deep/new.py": "print('new')\n"}
+
+
+def test_a_rollback_removes_a_folder_the_run_made_and_left_a_temporary_file_in(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # the second fresh review: the folder was removed before the file in it, so it stayed, empty
+    repo = made([_release("0.1.0", V1, DAY_A), _release("0.2.0", V2_IN_A_NEW_FOLDER, DAY_B)])
+    before = _state(repo)
+    real = fs.ini.write_atomic
+
+    def leave_one(dest: Path, data: bytes, **kwargs) -> None:
+        if dest.name == "new.py":
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            (dest.parent / "new.py.left.init-tmp").write_bytes(b"half written")
+            raise OSError("the disk is full")
+        real(dest, data, **kwargs)
+
+    monkeypatch.setattr(fs.ini, "write_atomic", leave_one)
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize("empty", ["tools/fresh", "tools/fresh/deep"])
+def test_a_rollback_puts_back_an_empty_folder_the_update_wrote_into(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, empty: str
+) -> None:
+    # the second fresh review: git removes a folder with its last tracked file, a person's empty one included
+    repo = made([_release("0.1.0", V1, DAY_A), _release("0.2.0", V2_IN_A_NEW_FOLDER, DAY_B)])
+    (repo / empty).mkdir(parents=True)
+    before = _state(repo)
+    _spy_git(monkeypatch, fail="commit")
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (" M a.py\0?? x.txt\0?? dir/\0", (["a.py"], ["x.txt", "dir"])),
+        ("R  new.md\0old.md\0?? x.txt\0", (["new.md"], ["x.txt"])),
+        (" R new.md\0old.md\0?? x.txt\0", (["new.md"], ["x.txt"])),  # a rename seen in the working tree
+        (" C new.md\0old.md\0 M b.py\0", (["new.md", "b.py"], [])),
+        ("", ([], [])),
+    ],
+)
+def test_what_git_status_names(
+    monkeypatch: pytest.MonkeyPatch, status: str, expected: tuple[list[str], list[str]]
+) -> None:
+    monkeypatch.setattr(fs, "_git", lambda git, args, cwd: status)
+    assert fs._unclean(GIT, Path(".")) == expected
+
+
+def test_a_modified_file_is_still_refused_beside_an_untracked_one(made: Callable[..., Path]) -> None:
+    repo = made()
+    _modified(repo)
+    (repo / "scratch.txt").write_text("x\n", encoding="utf-8")
+    before = _state(repo)
+    code, out = _update(repo)
+    assert code == 1, out
+    assert "1 path(s)" in out and "README.md" in out and "scratch.txt" not in out
+    assert _state(repo) == before
 
 
 def test_a_root_below_the_top_level_is_refused(made: Callable[..., Path]) -> None:
@@ -435,16 +805,18 @@ def test_a_release_whose_init_leaves_a_child_holding_its_output_is_still_stopped
 ) -> None:
     # the review's probe: a timeout that ends only the first process waits for the grandchild holding the pipe
     monkeypatch.setattr(fs, "CHILD_TIMEOUT", 2)
+    # #344: the grandchild sleeps 600 s and the bound is 120 s, so waiting for it fails by minutes and a loaded
+    # machine (46.7 s was seen against the old 30 s bound) does not
     extra = (
         "import subprocess, sys, time\n"
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        "time.sleep(60)"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+        "time.sleep(600)"
     )
     repo, payload = child(_with_init(gu.payload_files("0.2.0", V2), extra))
     started = time.monotonic()
     with pytest.raises(fs.UpstreamError, match="did not finish in 2 s"):
         fs._plan_release(payload, repo, tmp_path / "scratch", "write", "v0.2.0")
-    assert time.monotonic() - started < 30
+    assert time.monotonic() - started < 120
 
 
 def test_run_git_does_not_pass_on_where_another_repository_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

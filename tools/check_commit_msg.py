@@ -32,7 +32,9 @@ sha and subject, and the run ends with a count (exit 2 also when the range canno
 **The pull request's description** (``--pr-body FILE``, with ``--range`` only; #302): the attribution rule, and not the
 sign-off, applies to the description too, line by line outside fenced code blocks (backticks or tildes, inside a block
 quote too), so a description can show the rule's own examples in a fence. A fence that never closes hides nothing: its
-lines are read. A block quote or an HTML comment is read past to the text inside, as a ``#`` line is in a message.
+lines are read, and a fence opened inside a block quote ends with the quote. What markdown puts in front of a
+line is read past to the text (quote, list and heading markers, an HTML tag or comment's opening, a link's
+bracket), emphasis is dropped, and a marker alone on its line is joined to the line under it (#343, #347).
 The count line says whether the description was accepted or rejected; a file that cannot be read is exit 2. CI writes
 the body to the file from the environment, never into the script::
 
@@ -42,11 +44,19 @@ the body to the file from the environment, never into the script::
 own, only when the opener is one of ``BOTS``, the commit's author is that bot, and its sign-off names it: Dependabot
 signs off as itself, which no roster can hold. A commit's author and sign-off are text anyone can write, which is why
 the opener is required; the attribution rule applies to every commit regardless.
+
+**A bot's commit in a release** (#340). A pull request that takes a release by merging its tag brings the
+upstream's commits, Dependabot's among them, and a person opened it. So a commit also keeps a bot's own sign-off
+when its author is one of ``BOTS``, its sign-off names that bot, and a release tag (``vX.Y.Z``) in the checkout
+holds it: it was checked where it was made. Each one is printed with the tag, and counted in the last line.
+Nothing a person authored is accepted this way. What is trusted is whoever can push a tag to the repository;
+the tags are not compared with the upstream's. A bot's commit that no tag holds is rejected, and told so.
 """
 
 from __future__ import annotations
 
 import argparse
+import bisect
 import logging as _logging
 import re
 import subprocess
@@ -87,13 +97,58 @@ AI_NAMES = (
 _AI_RE = re.compile(r"\b(" + "|".join(AI_NAMES) + r")\b|\[bot\]|noreply@anthropic\.com", re.IGNORECASE)
 #: A comment line (``#``) is read like any other: git keeps it when the message is given with ``-m``, so a commented-out
 #: attribution would ship. The hook errs toward rejecting.
-_TRAILER_RE = re.compile(r"^\s*#?\s*(co-authored-by|assisted-by|generated-by)\s*:(.*)$", re.IGNORECASE)
-_GENERATED_RE = re.compile(r"^\s*#?\s*(?:[^\w\s#]\s*)?generated[\s-]+(?:with|by)\b", re.IGNORECASE)
-#: A fence line of a markdown description: three or more backticks or tildes, after any block-quote markers and
-#: indentation. A backtick fence's opening line holds no further backtick, so an inline ```code``` span is not one.
-_FENCE_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(`{3,}|~{3,})(.*)$")
-#: What a description line may start with before its text: block-quote markers, or an HTML comment's opening.
-_MARKUP_PREFIX_RE = re.compile(r"^[ \t]*(?:>[ \t]?)*[ \t]*(?:<!--[ \t]*)?")
+_TRAILER_RE = re.compile(r"^\s*(?:#\s*)?(co-authored-by|assisted-by|generated-by)\s*:(.*)$", re.IGNORECASE)
+_GENERATED_RE = re.compile(r"^\s*(?:#\s*)?(?:[^\w\s#]\s*)?generated[\s-]+(?:with|by)\b", re.IGNORECASE)
+#: A fence line of a markdown description, read where a block may start: three or more backticks or tildes. A
+#: backtick fence's opening line holds no further backtick, so an inline ```code``` span is not one.
+_FENCE_RE = re.compile(r"(`{3,}|~{3,})(.*)$")
+#: One block-quote marker, after at most three blanks: four make indented code, not a quote. Each pattern here
+#: reads blanks in one place only. Two runs of blanks side by side split an indentation every possible way when
+#: the rest of the pattern fails, which made a long blank line quadratic to read (#343).
+_QUOTE_RE = re.compile(r" {0,3}> ?")
+#: A list item's marker after at most three blanks: a bullet, or up to nine digits and a stop, before a blank or
+#: the line's end.
+_LIST_MARKER_RE = re.compile(r" {0,3}([-+*]|[0-9]{1,9}[.)])(?= |$)")
+#: A thematic break: three or more of one of ``-``, ``*`` and ``_``, with blanks between them or not.
+_THEMATIC_RE = re.compile(r"([-*_])(?: *\1){2,} *$")
+_BLANKS_RE = re.compile(" *")
+_HEADING_RE = re.compile(r"#{1,6}(?: |$)")
+#: The line under a paragraph that makes it a heading.
+_SETEXT_RE = re.compile(r"(?:=+|-+) *$")
+#: A tag's opening, for the kind of raw HTML it starts, and a line that is one whole tag and nothing else, as
+#: CommonMark spells an opening and a closing tag.
+_HTML_TAG_RE = re.compile(r"<(/?)([a-z][a-z0-9-]*)")
+_LONE_TAG_RE = re.compile(
+    r"""(?:<[A-Za-z][A-Za-z0-9-]*(?: +[A-Za-z_:][A-Za-z0-9_.:-]*(?: *= *(?:[^ "'=<>`]+|'[^']*'|"[^"]*"))?)* */?>"""
+    r"""|</[A-Za-z][A-Za-z0-9-]* *>) *"""
+)
+#: Tags whose raw HTML runs to a line holding one of these closings, blank lines included (CommonMark's kind 1).
+_LITERAL_TAGS = frozenset({"pre", "script", "style", "textarea"})
+_LITERAL_ENDS = ("</pre>", "</script>", "</style>", "</textarea>")
+#: Tags that start raw HTML wherever they begin a line, a paragraph's included (CommonMark's kind 6).
+_BLOCK_TAGS = frozenset(
+    "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt "
+    "fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li "
+    "link main menu menuitem nav noframes ol optgroup option p search section summary table tbody td tfoot th thead "
+    "title tr track ul".split()
+)
+#: Raw HTML that runs to the next blank line. No line holds a line break, so nothing else ends it.
+_UNTIL_BLANK = ("\n",)
+#: What ends a line, as CommonMark reads one; ``str.splitlines`` splits on eight characters more.
+_LINE_END_RE = re.compile(r"\r\n|\r|\n")
+#: What a description line may start with before its text: block-quote, list and heading markers, a task
+#: item's box, an HTML comment's opening or a tag, a link's bracket, and emphasis. Each turn takes one marker,
+#: so a run of them has one reading.
+_MARKUP_PREFIX_RE = re.compile(r"^(?:[ \t]*(?:<!--|</?[A-Za-z][^<>]*>|\[[ xX]\]|\d+[.)]|[>*_~+#\[-]))*[ \t]*")
+#: Emphasis markers anywhere in a line: ``*`` and ``~`` in runs, and ``_`` at the edge of a word (inside one
+#: it is part of a name). A run of ``_`` is tried once, from its start, so a long one is read in linear time.
+_EMPHASIS_RE = re.compile(r"[*~]+|(?<!\w)_+|(?<!_)_+(?!\w)")
+#: A marker with nothing after it on its line: the name it introduces is on the next one. A bare
+#: ``Generated`` is a heading or a word of prose far more often than half a footer, and is not one.
+_SPLIT_MARKER_RE = re.compile(
+    r"^(?:[^\w\s#]\s*)?(?:generated[\s-]+(?:with|by)|(?:co-authored-by|assisted-by|generated-by)\s*:)\s*$",
+    re.IGNORECASE,
+)
 _SIGNOFF_RE = re.compile(r"^\s*signed-off-by\s*:\s*(.*?)\s*<([^<>]*)>\s*$", re.IGNORECASE)
 #: Any ``Signed-off-by:`` line, well formed or not: the newcomer's line is given only when there is exactly one.
 _SIGNOFF_START_RE = re.compile(r"^\s*signed-off-by\s*:", re.IGNORECASE)
@@ -122,6 +177,8 @@ BOTS = ("dependabot[bot]",)
 #: Seconds a git call may take before the range counts as unreadable.
 GIT_TIMEOUT = 60
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+#: A release's tag, whole: ``v`` and three numbers. A release candidate or any other spelling is not one.
+_RELEASE_TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
 
 
 class RangeError(Exception):
@@ -163,38 +220,221 @@ def _attributions(lines: list[str]) -> list[str]:
     return found
 
 
+def _raw_html(rest: str, para: bool) -> tuple[str, ...] | None:
+    """What ends the raw HTML that ``rest`` starts, as text a line may hold (the line that starts it included);
+    ``None`` when it starts none.
+
+    ``rest`` is a line from where a block starts, and ``para`` says a paragraph is open above it. A comment runs to
+    its ``-->``, a ``<pre>`` (script, style, textarea) to a closing tag, a processing instruction to ``?>``, a
+    declaration to ``>`` and CDATA to ``]]>``; a block-level tag, and any whole tag alone on its line that does not
+    break into a paragraph, runs to the next blank line.
+    """
+    low = rest.lower()
+    if low.startswith("<!--"):
+        return ("-->",)
+    if low.startswith("<?"):
+        return ("?>",)
+    if rest.startswith("<![CDATA["):  # as it is spelled: in small letters it opens nothing
+        return ("]]>",)
+    if low.startswith("<!") and low[2:3].isascii() and low[2:3].isalpha():
+        return (">",)
+    tag = _HTML_TAG_RE.match(low)
+    if not tag:
+        return None
+    name, after = tag.group(2), low[tag.end() : tag.end() + 2]
+    if name in _LITERAL_TAGS and not tag.group(1) and after[:1] in ("", " ", ">"):
+        return _LITERAL_ENDS
+    if name in _BLOCK_TAGS and (after[:1] in ("", " ", ">") or after == "/>"):
+        return _UNTIL_BLANK
+    if not para and (tag.group(1) or name not in _LITERAL_TAGS) and _LONE_TAG_RE.fullmatch(rest):
+        return _UNTIL_BLANK
+    return None
+
+
+def _opens_fence(rest: str) -> re.Match[str] | None:
+    """The match of a fence's opening line at the start of ``rest``, if it is one."""
+    m = _FENCE_RE.match(rest)
+    return m if m and (m.group(1)[0] == "~" or "`" not in m.group(2)) else None
+
+
+def _starts_block(flat: str, pos: int) -> bool:
+    """Whether ``flat`` from ``pos`` starts a block of its own, and so cannot go on a paragraph that what holds
+    the line has stopped holding. Four blanks start nothing there: indented code does not break into a paragraph.
+    A tag alone on the line does start raw HTML there. CommonMark has read that both ways; the forge's parser is
+    taken to read it the older way, and that way reads more."""
+    at = _BLANKS_RE.match(flat, pos).end()
+    rest = flat[at:].rstrip(" ")
+    return at - pos <= 3 and bool(
+        rest.startswith(">")
+        or _opens_fence(rest)
+        or _HEADING_RE.match(rest)
+        or _THEMATIC_RE.match(rest)
+        or _LIST_MARKER_RE.match(flat, pos)
+        or _raw_html(rest, False) is not None
+    )
+
+
+def _still_open(flat: str, end: int, boxes: list[int], quotes: list[int]) -> tuple[int, int]:
+    """How many of ``boxes`` the line ``flat`` goes on, and where its text starts past them.
+
+    A block quote goes on with its marker; a list item with a line indented to its text, or a blank one. ``end`` is
+    where the line's text ends, and ``quotes`` the indexes of the quotes among the boxes. Each blank is read once
+    however many items there are.
+    """
+    pos = n = blanks_end = 0
+    while n < len(boxes):
+        if pos >= end:  # blank from here: every item goes on, and a quote does not
+            later = bisect.bisect_left(quotes, n)
+            return (quotes[later] if later < len(quotes) else len(boxes)), pos
+        if not boxes[n]:
+            marker = _QUOTE_RE.match(flat, pos)
+            if not marker:
+                break
+            pos = marker.end()
+        else:
+            if blanks_end <= pos:
+                blanks_end = _BLANKS_RE.match(flat, pos).end()
+            if blanks_end - pos < boxes[n]:
+                break
+            pos += boxes[n]
+        n += 1
+    return n, pos
+
+
 def _outside_fences(text: str) -> list[str]:
     """The lines of markdown ``text`` outside fenced code blocks; a fence that never closes keeps its lines.
 
-    A fence closes on a fence of the same character, at least as long, with nothing after it, as CommonMark reads
-    one; a fence of the other character inside stays code.
+    A fence is read where CommonMark reads one (#351). Its line starts at most three blanks into what holds it,
+    which is the page, a block quote or a list item, one inside another in any order and opened on the fence's own
+    line or above it; four blanks make indented code, and a line inside raw HTML opens nothing. It closes on a fence
+    of the same character, at least as long, with nothing after it and at most three blanks in; a fence of the
+    other character inside stays code. It also ends where what holds it does: on a line without the quote's marker
+    (#343), or one with text indented less than the list item's. That line is prose again, and is read as one. An
+    empty line stands where each fence was, so the lines either side of it are not neighbours.
+
+    It keeps what CommonMark keeps while reading blocks: the quotes and items open (``boxes``), and whether the
+    innermost holds an open fence, raw HTML or a paragraph. A paragraph matters because a line may go on one
+    without its quote's marker or its item's indentation, and because some blocks cannot break into one. Link
+    definitions, tables and the forge's own extensions are not read, and a tab is four columns wherever it falls.
     """
     out: list[str] = []
     held: list[str] = []
+    boxes: list[int] = []  # what holds the line, outermost first: 0 for a quote, else how far an item's text is in
+    quotes: list[int] = []  # the indexes of the quotes in boxes
     char, length = "", 0
-    for line in text.splitlines():
-        m = _FENCE_RE.match(line)
-        if not char:
-            if m and (m.group(1)[0] == "~" or "`" not in m.group(2)):
-                char, length, held = m.group(1)[0], len(m.group(1)), [line]
+    html: tuple[str, ...] = ()  # what ends the raw HTML the line is in
+    para = bare = False  # a paragraph is open; the innermost box is a list item with nothing in it yet
+    lines = _LINE_END_RE.split(text)
+    for line in lines[:-1] if lines[-1] == "" else lines:  # the last line's end starts no line of its own
+        flat = line.expandtabs(4)
+        end = len(flat.rstrip(" "))
+        n, pos = _still_open(flat, end, boxes, quotes)
+        if n < len(boxes):
+            if para and pos < end and not _starts_block(flat, pos):
+                out.append(line)  # a lazy line: it goes on the paragraph, whatever stopped holding it
+                continue
+            del boxes[n:]
+            while quotes and quotes[-1] >= n:
+                quotes.pop()
+            char, held, html, para, bare = "", [], (), False, False  # a fence ended with what held it was code
+        at = _BLANKS_RE.match(flat, pos).end()
+        if char:
+            closer = _FENCE_RE.match(flat, at) if at - pos <= 3 else None
+            run = closer.group(1) if closer else ""
+            if run[:1] == char and len(run) >= length and at + len(run) >= end:
+                char, held = "", []
             else:
-                out.append(line)
-        elif m and m.group(1)[0] == char and len(m.group(1)) >= length and not m.group(2).strip():
-            char, held = "", []
+                held.append(line)
+            continue
+        out.append(line)
+        if pos >= end:
+            if bare:  # an item may start with one blank line, not two
+                boxes.pop()
+            html, para, bare = () if html == _UNTIL_BLANK else html, False, False
+            continue
+        if html:
+            html = () if any(stop in flat[pos:].lower() for stop in html) else html
+            continue
+        last = flat[end - 1]
+        tail = len(flat[:end].rstrip(last + " ")) if last in "-*_" else end  # from here on, only that character
+        while at - pos <= 3 and not (at >= tail and flat.count(last, at, end) >= 3):  # a thematic break is no item
+            if flat[at] == ">":
+                quotes.append(len(boxes))
+                boxes.append(0)
+                pos, para, bare = _QUOTE_RE.match(flat, pos).end(), False, False
+            else:
+                marker = _LIST_MARKER_RE.match(flat, pos)
+                if not marker:
+                    break
+                text_at = _BLANKS_RE.match(flat, marker.end()).end()
+                empty, gap = text_at >= end, text_at - marker.end()
+                first = marker.group(1)[0] in "-+*" or int(marker.group(1)[:-1]) == 1
+                if para and (empty or not first):
+                    break  # only a bullet or a 1, with text, breaks into a paragraph
+                step = marker.end() - pos + (gap if not empty and gap <= 4 else 1)
+                boxes.append(step)
+                pos, para, bare = min(pos + step, len(flat)), False, empty
+            at = _BLANKS_RE.match(flat, pos).end()
+            if at >= end:
+                break
+        rest = flat[at:end]
+        if not rest:
+            continue  # an item's empty first line
+        bare = False
+        if at - pos > 3:
+            continue  # indented: code, or more of the paragraph
+        opening = _opens_fence(rest)
+        if opening:
+            out[-1] = ""
+            char, length, held, para = opening.group(1)[0], len(opening.group(1)), [line], False
+            continue
+        ends = _raw_html(rest, para)
+        if ends is not None:
+            html, para = () if any(stop in rest.lower() for stop in ends) else ends, False
+        elif _HEADING_RE.match(rest) or (at >= tail and flat.count(last, at, end) >= 3):
+            para = False
+        elif para and _SETEXT_RE.match(rest):
+            para = False
         else:
-            held.append(line)
+            para = True
     return out + (held if char else [])
+
+
+def _joined(lines: list[str]) -> list[str]:
+    """``lines``, with a marker that ends its line also read together with the line under it.
+
+    Markdown reads a single line break as a space, so ``Generated by`` on one line and a name on the next is one
+    footer to a reader. Only a line that is nothing but the marker is joined: joining every pair would read a name
+    in the next sentence as the footer's. The line under it is still read on its own, so a marker above an
+    attribution cannot hide it.
+    """
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        if _SPLIT_MARKER_RE.match(line.strip()) and i + 1 < len(lines) and lines[i + 1].strip():
+            out.append(f"{line.strip()} {lines[i + 1].strip()}")
+        else:
+            out.append(line)
+    return out
+
+
+def _bare(line: str) -> str:
+    """A description line as its text: what markdown puts in front of it read past, and emphasis dropped."""
+    return _EMPHASIS_RE.sub("", line[_MARKUP_PREFIX_RE.match(line).end() :])
 
 
 def check_description(text: str) -> list[str]:
     """The reasons a pull request's description must be rejected: the attribution rule, outside fenced code (#302).
 
-    A line's block-quote markers and an HTML comment's opening are read past, so a quoted or commented footer is
-    found. No sign-off is asked of a description. An empty one is accepted.
+    A line is read as its text, not its markdown: quote, list and heading markers, an HTML tag or a comment's
+    opening and a link's bracket are read past, emphasis is dropped, and a marker alone on its line is joined to the
+    line under it (#343, #347). So a quoted, commented, emphasised or wrapped footer is found. It narrows what a
+    reviewer reads and does not replace reading the description: a break inside the name, a table cell and a
+    character reference are not read through. No sign-off is asked of a description. An empty one is accepted. A
+    commit message is plain text and is not read this way.
 
     :param text: The description as the forge holds it; CRLF or LF.
     """
-    return _attributions([line[_MARKUP_PREFIX_RE.match(line).end() :] for line in _outside_fences(text)])
+    return _attributions(_joined([_bare(line) for line in _outside_fences(text)]))
 
 
 def check_message(
@@ -261,6 +501,7 @@ def _roster(root: Path) -> tuple[fc.Person, ...]:
 def _git(root: Path, *args: str) -> str:
     """Run git under ``root`` with no input and a timeout; its standard output, or ``RangeError`` naming the failure."""
     argv = ["git", "-C", str(root), *args]
+    verb = next((arg for arg in args if not arg.startswith("-")), args[0])  # past any option given before it
     try:
         done = subprocess.run(
             argv,
@@ -273,10 +514,10 @@ def _git(root: Path, *args: str) -> str:
             check=False,
         )
     except subprocess.TimeoutExpired as e:
-        raise RangeError(f"git {args[0]} took longer than {GIT_TIMEOUT}s") from e
+        raise RangeError(f"git {verb} took longer than {GIT_TIMEOUT}s") from e
     if done.returncode != 0:
         words = done.stderr.strip().splitlines()
-        raise RangeError(f"git {args[0]} failed: {words[0] if words else f'exit {done.returncode}'}")
+        raise RangeError(f"git {verb} failed: {words[0] if words else f'exit {done.returncode}'}")
     return done.stdout
 
 
@@ -328,11 +569,33 @@ def bot_signoff(author: str, message: str, opened_by: str | None) -> tuple[tuple
     """
     if opened_by not in BOTS or author != opened_by:
         return ()
+    return own_signoff(author, message)
+
+
+def own_signoff(author: str, message: str) -> tuple[tuple[str, str], ...]:
+    """``((name, email),)`` from the sign-off line in ``message`` that names ``author``, or ``()``."""
     for line in message.splitlines():
         match = _SIGNOFF_RE.match(line)
-        if match and match.group(1) == opened_by:
+        if match and match.group(1) == author:
             return ((match.group(1), match.group(2)),)
     return ()
+
+
+def release_tag(root: Path, sha: str) -> str | None:
+    """The earliest release tag (``vX.Y.Z``) in the checkout that holds commit ``sha``, or ``None``.
+
+    A tag's name is text whoever pushed it chose: only a whole ``vX.Y.Z`` counts, whatever else the pattern
+    given to git lets through. Git ends each name with a line feed, and only that is read as its end: a name
+    may hold a line separator, which ``str.splitlines`` would cut it at. The repository's own settings are
+    not let in either: no columns, and no replaced objects, which can graft a commit under a tag.
+
+    :raises RangeError: git cannot list the tags.
+    """
+    listed = _git(
+        root, "--no-replace-objects", "tag", "--no-column", "--list", "v[0-9]*", "--sort=version:refname",
+        "--contains", sha,
+    )  # fmt: skip
+    return next((tag for tag in listed.split("\n") if _RELEASE_TAG_RE.fullmatch(tag)), None)
 
 
 def _check_range(
@@ -358,16 +621,42 @@ def _check_range(
         f"read {revision_range} under {root}: {len(found)} commit(s); opened by {opened_by}; "
         f"accepted identities: {len(accepted_identities(project, people))}"
     )
-    rejected = 0
+    rejected = released = 0
     for sha, author, message in found:
         bot = bot_signoff(author, message, opened_by)
+        unreleased = False
         if bot:
             _LOGGER.info(f"{sha[:7]}: accepted {bot[0][0]}'s own sign-off (the pull request's opener and the author)")
         reasons = check_message(message, project, people, bot, root=root)
+        own = () if bot or author not in BOTS else own_signoff(author, message)
+        as_the_bot = check_message(message, project, people, own, root=root) if own and reasons else reasons
+        if as_the_bot != reasons:  # the bot's own sign-off is what the commit lacks: only then is git asked
+            try:
+                tag = release_tag(root, sha)
+            except RangeError as e:
+                print(f"commit-msg: cannot run: {e}", file=sys.stderr)
+                return 2
+            unreleased = tag is None
+            if tag:
+                reasons = as_the_bot
+                _LOGGER.info(f"{sha[:7]}: accepted {author}'s own sign-off (the author; released in {tag})")
+            if tag and not reasons:  # said only of a commit that is accepted: another rule may still reject it
+                released += 1
+                subject = _first_line(message)
+                print(f"[commit-msg] {sha[:7]} {subject}: accepted {author}'s own sign-off, released in {tag}")
         for reason in reasons:
             print(f"[commit-msg] {sha[:7]} {_first_line(message)}: {reason}", file=sys.stderr)
+        if reasons and unreleased:
+            print(
+                f"[commit-msg] {sha[:7]} {author}'s own sign-off is accepted on a pull request it opened, or when a "
+                "release holds the commit: no release tag (vX.Y.Z) in this checkout holds it. A pull request that "
+                "takes a release needs that release's tag in the repository",
+                file=sys.stderr,
+            )
         rejected += bool(reasons)
     summary = f"commit-msg: {len(found)} commit(s) checked, {rejected} rejected"
+    if released:
+        summary += f"; {released} a bot's, accepted under a release tag"
     described = [] if body is None else check_description(body)
     for reason in described:
         print(f"[commit-msg] the pull request's description: {reason}", file=sys.stderr)
