@@ -406,6 +406,11 @@ def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     assert "HEAD: ${{ github.event.pull_request.head.sha }}" in job
     assert "OPENED_BY: ${{ github.event.pull_request.user.login }}" in job  # GitHub's record, not the commit's text
     commands = workflow_commands(job)
-    want = 'uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY"'
+    assert "PR_BODY: ${{ github.event.pull_request.body }}" in job  # through the environment, never the script (#302)
+    assert 'printf \'%s\' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"' in commands
+    want = (
+        'uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY" '
+        '--pr-body "$RUNNER_TEMP/pr-body.md"'
+    )
     assert want in commands
     assert not [c for c in commands if "${{" in c], "an expression in a run line runs text an author controls"

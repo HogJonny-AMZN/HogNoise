@@ -140,7 +140,7 @@ it.
 **Files:** Modify `packages/python/hog-noise/src/hog_noise/conformance.py:410-434`,
 `packages/python/hog-noise/tests/test_conformance.py`, `vectors/tolerance/wgpu.json`.
 
-- [ ] **Step 1: the tests first.** In `test_conformance.py`, `write_tolerance` writes the format the module reads:
+- [x] **Step 1: the tests first.** In `test_conformance.py`, `write_tolerance` writes the format the module reads:
 
 ```text
     data = {
@@ -191,13 +191,13 @@ def test_a_continuous_rule_with_within_holds_a_fraction_to_its_tight_bound(tmp_p
     assert not past.ok and "1 of 4 points past the bound" in past.results[0].detail
 ```
 
-- [ ] **Step 2: run them; three fail.**
+- [x] **Step 2: run them; three fail.**
 
 Run: `uv run pytest -q packages/python/hog-noise/tests/test_conformance.py -k "tolerance or continuous"`
 Expected: `3 failed, 17 passed`: the two parameter rows (the old message; format 1 read without complaint) and the new
 test.
 
-- [ ] **Step 3: the code.** In `conformance.py`, replace `TOLERANCE_FORMAT = 1` and the top of `_points_rule`, down to
+- [x] **Step 3: the code.** In `conformance.py`, replace `TOLERANCE_FORMAT = 1` and the top of `_points_rule`, down to
 its `if kind == "discrete":` line, with:
 
 ```python
@@ -228,9 +228,9 @@ def _points_rule(rule: Mapping[str, object]) -> dict[str, object]:
 
 The discrete branch and the rest are unchanged.
 
-- [ ] **Step 4: run them; they pass.** Same command. Expected: `20 passed`.
+- [x] **Step 4: run them; they pass.** Same command. Expected: `20 passed`.
 
-- [ ] **Step 5: the committed file in format 2.** Every GPU test now refuses `wgpu.json` (format 1). Re-derive it from
+- [x] **Step 5: the committed file in format 2.** Every GPU test now refuses `wgpu.json` (format 1). Re-derive it from
 its own record with the tool, so the format line is the only change:
 
 ```bash
@@ -241,10 +241,10 @@ git diff --stat vectors/
 Expected: `vectors/tolerance/wgpu.json | 2 +-` and nothing else (`portability-gpu.md` and `record.md` are rewritten
 identical; a line-ending warning is not a change).
 
-- [ ] **Step 6: the suite.** `uv run pytest -q`. Expected: no failure (the trial: 3,134 passed before Step 5's file,
+- [x] **Step 6: the suite.** `uv run pytest -q`. Expected: no failure (the trial: 3,134 passed before Step 5's file,
 with 9 GPU errors and 1 failure on the format, all gone after it).
 
-- [ ] **Step 7: commit.** `git add packages/python/hog-noise/src/hog_noise/conformance.py
+- [x] **Step 7: commit.** `git add packages/python/hog-noise/src/hog_noise/conformance.py
 packages/python/hog-noise/tests/test_conformance.py vectors/tolerance/wgpu.json`, message "Tolerance format 2: a
 continuous rule may hold a within".
 
@@ -253,7 +253,7 @@ continuous rule may hold a within".
 **Files:** Modify `apps/hog-noise-tools/src/hog_noise_tools/measure_gpu.py` (the imports, the constants after
 `MAX_CORRELATION`, `measure` at :90, `run` at :298), `apps/hog-noise-tools/tests/test_measure_gpu.py`.
 
-- [ ] **Step 1: the tests first.** In `test_measure_gpu.py`, the imports become:
+- [x] **Step 1: the tests first.** In `test_measure_gpu.py`, the imports become:
 
 ```python
 import dataclasses
@@ -363,13 +363,13 @@ def test_numpy_reproduces_the_hog_set_on_a_scatter_a_warp_and_a_grid_case(hog_ve
     m.check_reference(_only(hog_vectors, *picked), m.reference())
 ```
 
-- [ ] **Step 2: run them; the new ones fail.**
+- [x] **Step 2: run them; the new ones fail.**
 
 Run: `uv run pytest -q apps/hog-noise-tools/tests/test_measure_gpu.py`
 Expected: the 8 new tests fail on `AttributeError` (no `fresh_reach`, `fresh_points`, `fresh_grids`,
 `measure_fresh`, `check_reference`, `reference`); the 49 before them pass.
 
-- [ ] **Step 3: the code.** In `measure_gpu.py`, add `import zlib` after `import sys`, and after
+- [x] **Step 3: the code.** In `measure_gpu.py`, add `import zlib` after `import sys`, and after
 `from hog_noise.conformance import Bound`:
 
 ```python
@@ -568,9 +568,9 @@ In `run`, replace from `sample, warp = conformance.renderings("wgpu")` to the en
     }
 ```
 
-- [ ] **Step 4: run them; they pass.** Same command. Expected: `57 passed`.
+- [x] **Step 4: run them; they pass.** Same command. Expected: `57 passed`.
 
-- [ ] **Step 5: one real run, outside `vectors/`.** It must finish and write a record with a `fresh` block on every
+- [x] **Step 5: one real run, outside `vectors/`.** It must finish and write a record with a `fresh` block on every
 case; the second trial took 21 s on the 5090's Vulkan.
 
 ```bash
@@ -580,14 +580,14 @@ uv run hog-noise-measure-gpu run --out "$TMP/fresh-trial"
 
 Expected: the log line "numpy gives the hog set bit for bit" and "measured 368 hog cases". Delete the folder after.
 
-- [ ] **Step 6: commit.** `git add` the two files, message "measure-gpu run: 65,536 fresh points a hog case against
+- [x] **Step 6: commit.** `git add` the two files, message "measure-gpu run: 65,536 fresh points a hog case against
 numpy, beside the vectors' own".
 
 ### Task 3: `derive` reads both samples
 
 **Files:** Modify `measure_gpu.py` (`floor3` at :76, `derive` at :141), `test_measure_gpu.py`.
 
-- [ ] **Step 1: the tests first.** After `test_a_measurement_that_is_not_finite_is_a_finding_not_the_tightest_rule`, add:
+- [x] **Step 1: the tests first.** After `test_a_measurement_that_is_not_finite_is_a_finding_not_the_tightest_rule`, add:
 
 ```python
 def test_floor4_rounds_down_to_four_places_and_never_up():
@@ -711,11 +711,11 @@ def test_a_fresh_measurement_that_is_not_finite_is_a_finding(field):
         m.derive([record("a", {"hog/fnl/f/scatter_3d": stats("fnl/f", fresh=fresh(**{field: float("nan")}))})])
 ```
 
-- [ ] **Step 2: run them.** `uv run pytest -q apps/hog-noise-tools/tests/test_measure_gpu.py`. Expected: `10 failed,
+- [x] **Step 2: run them.** `uv run pytest -q apps/hog-noise-tools/tests/test_measure_gpu.py`. Expected: `10 failed,
 57 passed`: every new test, since `derive` ignores the fresh numbers and has no `floor4`. The trial mutated Step 3's
 cap away; `test_fresh_points_inside_the_tight_bound_still_leave_1_in_10_000_for_the_next_sample` failed, alone.
 
-- [ ] **Step 3: the code.** After `floor3`, add:
+- [x] **Step 3: the code.** After `floor3`, add:
 
 ```python
 def floor4(x: float) -> float:
@@ -810,17 +810,17 @@ def derive(records: list[dict[str, Any]]) -> list[dict[str, Any]]:
 The warp branch and the continuous branch were the same arithmetic with different messages; they are one branch now,
 and both messages are kept, since the existing tests match them.
 
-- [ ] **Step 4: run them; they pass.** Same command. Expected: `67 passed`, the committed-file tests among them: the
+- [x] **Step 4: run them; they pass.** Same command. Expected: `67 passed`, the committed-file tests among them: the
 `5340a3f` records have no fresh points, so they derive as before.
 
-- [ ] **Step 5: commit.** Message "measure-gpu derive: a tight bound from the vectors for a measured fraction of points,
+- [x] **Step 5: commit.** Message "measure-gpu derive: a tight bound from the vectors for a measured fraction of points,
 a fixed ceiling for every point".
 
 ### Task 4: the tables show the fresh worst
 
 **Files:** Modify `measure_gpu.py` (`_tables` at :321), `test_measure_gpu.py`.
 
-- [ ] **Step 1: the test first.** Before `test_a_fresh_measurement_that_is_not_finite_is_a_finding`, add:
+- [x] **Step 1: the test first.** Before `test_a_fresh_measurement_that_is_not_finite_is_a_finding`, add:
 
 ```python
 def test_the_tables_show_the_fresh_worst_beside_the_vectors_worst_only_when_measured():
@@ -834,10 +834,10 @@ def test_the_tables_show_the_fresh_worst_beside_the_vectors_worst_only_when_meas
     assert "| fnl/f | 2.03e-06, 1.20e-05 fresh |" in per_feature
 ```
 
-- [ ] **Step 2: run it; it fails** on the second `assert` (no fresh column). `uv run pytest -q
+- [x] **Step 2: run it; it fails** on the second `assert` (no fresh column). `uv run pytest -q
 apps/hog-noise-tools/tests/test_measure_gpu.py -k tables`. Expected: `1 failed`.
 
-- [ ] **Step 3: the code.** In `_tables`, replace from the `tight = {...}` line to the end of the per-case loop with:
+- [x] **Step 3: the code.** In `_tables`, replace from the `tight = {...}` line to the end of the per-case loop with:
 
 ```text
     tight = {r["feature"]: f"{r['within']['scale']:.0e}" for r in rules if r["kind"] == "discrete"}
@@ -878,10 +878,10 @@ apps/hog-noise-tools/tests/test_measure_gpu.py -k tables`. Expected: `1 failed`.
             per_case.append(row)
 ```
 
-- [ ] **Step 4: run them; they pass.** `uv run pytest -q apps/hog-noise-tools/tests/test_measure_gpu.py`. Expected: `68
+- [x] **Step 4: run them; they pass.** `uv run pytest -q apps/hog-noise-tools/tests/test_measure_gpu.py`. Expected: `68
 passed`; the committed `5340a3f` tables are unchanged, since they have no fresh points.
 
-- [ ] **Step 5: commit.** Message "measure-gpu derive: the tables show the fresh worst".
+- [x] **Step 5: commit.** Message "measure-gpu derive: the tables show the fresh worst".
 
 ### Task 5: the tight tier bites on the GPU
 
@@ -890,7 +890,7 @@ passed`; the committed `5340a3f` tables are unchanged, since they have no fresh 
 `test_a_rule_at_0_9_of_its_worst_fails` replaces `fnl/simplex_fbm`'s bound with 0.9 of this adapter's worst and expects
 a failure. Nothing shows the same for a `within` on a continuous rule, which is what Task 1 lets the file hold.
 
-- [ ] **Step 1: the test.** At the end of that test, add:
+- [x] **Step 1: the test.** At the end of that test, add:
 
 ```text
     # the same worst as a continuous rule's within, under its own outer bound: the tight tier bites too
@@ -901,22 +901,22 @@ a failure. Nothing shows the same for a `within` on a continuous rule, which is 
     assert not report.ok and all("past the bound" not in r.detail for r in report.results), report.table()
 ```
 
-- [ ] **Step 2: prove it can give the other answer.** Run it: `HOG_NOISE_REQUIRE_GPU=1 uv run pytest -q
+- [x] **Step 2: prove it can give the other answer.** Run it: `HOG_NOISE_REQUIRE_GPU=1 uv run pytest -q
 packages/python/hog-noise/tests/test_gpu.py -k 0_9`. Expected: `1 passed`. Change `"fraction": 1.0` to `0.0` and run
 again. Expected: `1 failed` on `assert (not True)`: with no fraction asked for, nothing fails. Change it back.
 
-- [ ] **Step 3: commit.** Message "The GPU test's 0.9-of-worst mutation, on a within too".
+- [x] **Step 3: commit.** Message "The GPU test's 0.9-of-worst mutation, on a within too".
 
 ### Task 6: measure every adapter, as a draft pull request
 
 The seven records must come from one commit: this branch's head after Task 5. CI measures its three on the pull
 request; the four local ones are measured here at the same commit.
 
-- [ ] **Step 1: the gate, then push and open a draft.** `make check`, unpiped; push; `gh pr create --draft` with the
+- [x] **Step 1: the gate, then push and open a draft.** `make check`, unpiped; push; `gh pr create --draft` with the
 template filled (*Not covered* names Tasks 7 to 10 as to come). The commit the records name is the head:
 `git rev-parse --short HEAD`, called `<commit>` below.
 
-- [ ] **Step 2: the four local adapters,** into the folder the derivation will read:
+- [x] **Step 2: the four local adapters,** into the folder the derivation will read:
 
 ```bash
 uv sync --group gpu
@@ -929,7 +929,7 @@ ls vectors/reports/gpu/<commit>/
 
 Expected: four records. The second trial's times: 21, 54, 21 and 81 s.
 
-- [ ] **Step 3: CI's three.** Wait for the run (`gh pr checks <n> --watch`). Its *Measure the wgpu rung* step runs on
+- [x] **Step 3: CI's three.** Wait for the run (`gh pr checks <n> --watch`). Its *Measure the wgpu rung* step runs on
 WARP, llvmpipe and Metal, each record naming `<commit>`. Record each GPU leg's time against `b008c5f`'s run (the CI
 WARP leg took 7 min 13 s there): the fresh points cost the CI legs about as much as WARP's 113 s here, and that is the
 only new cost to every pull request. Then:
@@ -947,10 +947,10 @@ landed between measurements: measure again.
 
 ### Task 7: derive, check, and the far probe
 
-- [ ] **Step 1: derive.** `uv run hog-noise-measure-gpu derive vectors/reports/gpu/<commit>`. Expected: "derived 125
+- [x] **Step 1: derive.** `uv run hog-noise-measure-gpu derive vectors/reports/gpu/<commit>`. Expected: "derived 125
 rules from 7 adapters", no finding. A finding stops the pull request for the owner.
 
-- [ ] **Step 2: say what moved.** Run `summary_c2.py` (below) on the folder and paste its output into the pull
+- [x] **Step 2: say what moved.** Run `summary_c2.py` (below) on the folder and paste its output into the pull
 request. It derives the same records with their fresh numbers removed, so it separates what the fresh sample changed
 from what the new records changed. Write it to the session's scratchpad, never into the repository, and run it with
 `uv run python -I <path> vectors/reports/gpu/<commit>`:
@@ -1000,7 +1000,7 @@ features below it; no tight bound moved; about 6 discrete fractions lower; the w
 the ceiling. The three CI records may move any of these. A continuous fraction below 0.998 is more than 1 point in 1,000
 past its tight bound: name it in the pull request.
 
-- [ ] **Step 3: check.** The suite on every local adapter, against the derived file:
+- [x] **Step 3: check.** The suite on every local adapter, against the derived file:
 
 ```bash
 uv run pytest -q
@@ -1010,7 +1010,7 @@ WGPU_BACKEND_TYPE=D3D12 HOG_NOISE_WGPU_ADAPTER="Microsoft Basic Render Driver" H
 
 Expected: no failure. CI checks its three after the push in Step 5.
 
-- [ ] **Step 4: the far probe, its own seed and points,** on the three adapters it ran on before, into a new folder:
+- [x] **Step 4: the far probe, its own seed and points,** on the three adapters it ran on before, into a new folder:
 
 ```bash
 uv run python -I Spikes/far_coordinates/probe.py Spikes/far_coordinates/after-fresh-bounds
@@ -1023,7 +1023,7 @@ Expected: the control holds (242 probes); in [0, 4,096), every probe passes on a
 246, at most 0.04 of the bound). A probe failing there is a finding: stop. Write what it found under a new section of
 `Spikes/far_coordinates/README.md`, *After the fresh-sample bounds (date)*, as the warp rules' section does.
 
-- [ ] **Step 5: commit and push.** `git add vectors/reports/gpu/<commit> vectors/tolerance/wgpu.json
+- [x] **Step 5: commit and push.** `git add vectors/reports/gpu/<commit> vectors/tolerance/wgpu.json
 vectors/portability-gpu.md Spikes/far_coordinates/after-fresh-bounds Spikes/far_coordinates/README.md`, message "The
 rules re-derived from seven adapters, with 65,536 fresh points a case". Read CI: every GPU leg passes the new file.
 
@@ -1039,48 +1039,48 @@ git grep -n -i -E "on the vectors|measured over|twice the worst|tight bound|oute
 
 Accepted plans under `Docs/superpowers/plans/` and the journal are records of their time and are not edited.
 
-- [ ] **`vectors/README.md`:** the tolerance example's `"format": 1` (the second one; the first is the manifest's)
+- [x] **`vectors/README.md`:** the tolerance example's `"format": 1` (the second one; the first is the manifest's)
 becomes 2, and its continuous rule gains a `within` under the ceiling; the **`continuous`** bullet says the bound is
 the ceiling and the `within` the vectors' tight bound, met by at least the stated fraction of points (each rule's
 own, at most 0.9999); **How a number
 is set** says how `run` draws fresh points and how `derive` uses them, why the bound is a fixed ceiling and not a
 sample's worst (the first trial), and names the new record folder, its seven adapters and what moved from `5340a3f`.
-- [ ] **`README.md`**, *What it claims*: on fresh points anywhere in the range, every point within the ceiling, and at
+- [x] **`README.md`**, *What it claims*: on fresh points anywhere in the range, every point within the ceiling, and at
 least each rule's stated fraction within its tight bound: 0.9999 for most continuous rules and lower where it was
 measured lower (the second trial: seven Perlin rules at 0.9993 to 0.9996, so up to 7 points in 10,000 past). Quote the
 range of fractions from the derived file, never a single limit; the probe's re-run is the evidence.
-- [ ] **`Docs/glossary.md`:** the **Tolerance file** row (a continuous rule is a tight bound for a fraction under the
+- [x] **`Docs/glossary.md`:** the **Tolerance file** row (a continuous rule is a tight bound for a fraction under the
 ceiling); the **Measurement record** row (it holds fresh-point numbers too); the **Fresh points**, **Tight bound** and
 **Ceiling** rows the plan's pull request added lose "Proposed", "not yet built" and "under the plan".
-- [ ] **`Docs/standards/testing-project.md`**, *The judge*: a record holds fresh points, and re-measuring takes under
+- [x] **`Docs/standards/testing-project.md`**, *The judge*: a record holds fresh points, and re-measuring takes under
 two minutes on WARP.
-- [ ] **`apps/hog-noise-tools/README.md`**, the `hog-noise-measure-gpu` row: `run` measures fresh points too.
-- [ ] **`Docs/superpowers/specs/2026-11-14-gpu-port.md`**, *The tolerance* and *How a number is fixed*: a dated
+- [x] **`apps/hog-noise-tools/README.md`**, the `hog-noise-measure-gpu` row: `run` measures fresh points too.
+- [x] **`Docs/superpowers/specs/2026-11-14-gpu-port.md`**, *The tolerance* and *How a number is fixed*: a dated
 amendment, as the 2026-11-15 ones, naming this plan and the format.
-- [ ] **`Docs/design/2026-11-20-gpu-fast-track-account.md`:** line 74's "C2's bounds hold on the vectors' points"
+- [x] **`Docs/design/2026-11-20-gpu-fast-track-account.md`:** line 74's "C2's bounds hold on the vectors' points"
 gets a dated amendment, as line 52's has. (That C2 is the account's claim 2, not this plan's option C2.)
-- [ ] Run both searches again. Expected: every remaining hit is true, or in a dated record.
-- [ ] `make check`; commit, message "The documents: fresh points, a tight bound for a fraction, a ceiling".
+- [x] Run both searches again. Expected: every remaining hit is true, or in a dated record.
+- [x] `make check`; commit, message "The documents: fresh points, a tight bound for a fraction, a ceiling".
 
 ### Task 9: the row, the handoff, the journal, the ledger
 
-- [ ] **The row:** State Landed with the pull request linked once merged (P-11: a status a merge changes is fixed on
+- [x] **The row:** State Landed with the pull request linked once merged (P-11: a status a merge changes is fixed on
 main in the next pull request); until then, "In review". **The HLSL row**'s *Waits on* the fresh-sample bounds goes.
-- [ ] **`Docs/handoffs/CURRENT.md`:** the lead, and the agreed order's next item, the HLSL build.
-- [ ] **The journal:** a section for the build; the trials and their numbers are in this plan, so it links here.
-- [ ] **The ledger,** `Docs/standards/failure-modes-project.md`: the next P-number, the lesson the first trial taught.
+- [x] **`Docs/handoffs/CURRENT.md`:** the lead, and the agreed order's next item, the HLSL build.
+- [x] **The journal:** a section for the build; the trials and their numbers are in this plan, so it links here.
+- [x] **The ledger,** `Docs/standards/failure-modes-project.md`: the next P-number, the lesson the first trial taught.
 Trigger: a bound is derived from the worst of a sample. Do: before trusting it, measure a second, independent sample
 with another seed and the drawing the claim covers, and see whether the first sample's worst bounds it; for a heavy
 tail, state a rate, not a worst. Because: this plan's first design derived outer bounds from 65,536 points a case, and
 the far probe's own 65,536 failed them at up to 4.5 times. Mechanised: the far probe is the acceptance check (Task 7,
 Step 4).
-- [ ] **LargeWorlds:** nothing. Its pin and canary cover the numpy rung, and this changes no numpy output; say so in
+- [x] **LargeWorlds:** nothing. Its pin and canary cover the numpy rung, and this changes no numpy output; say so in
 the pull request's *Not covered*.
-- [ ] Commit, message "The fresh-sample bounds: the row, the handoff, the journal, ledger P-<n>".
+- [x] Commit, message "The fresh-sample bounds: the row, the handoff, the journal, ledger P-<n>".
 
 ### Task 10: review, then out of draft
 
-- [ ] Run the `local-review` skill on the branch; paste its table into the pull request's *Review* section and act on
+- [x] Run the `local-review` skill on the branch; paste its table into the pull request's *Review* section and act on
 each finding. `make check`, unpiped. Update the body (test counts, what moved). Then `gh pr ready <n>`.
 
 ## Built

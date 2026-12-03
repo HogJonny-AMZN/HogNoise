@@ -268,7 +268,9 @@ check can hold it, and name the check in the entry.
 **Because:** Six commits landed before the journal existed. "It slipped exactly where the work got fast." The mechanised
 documentation kept up perfectly, because it is checked; the owner asking "are we keeping up on journalling?" was the only
 detector.
-**Mechanised by:** `journal-index` and `journal-day` hold the journal; the board's *Updated* line is judgment.
+**Mechanised by:** `journal-index`, `journal-day` and `journal-branch` hold the journal (the last asks that a branch's
+own commits bring a session file, since another session's file satisfies `journal-day`); the board's *Updated* line is
+judgment.
 
 ### 19 · A rule written in many places drifts
 
@@ -407,9 +409,12 @@ a map, an index, the board, the handoff or a README.
 and a historical mention says "was".
 **Because:** Eight times in pull requests 21 to 47 a copy was left behind when the owning document moved, and three ledger
 entries (10, 19 and the project's P-1) already described the class, and it recurred. A status that was never moved in the
-owning document (a merge that did not change its header) is judgment, not a check.
+owning document (a merge that did not change its header) was judgment until a document named its board row; what the
+row cannot show is judgment still.
 **Mechanised by:** `status-copy` holds the copy against the document's own status line, in three forms: after a link, before
-one, and a table cell beside the row's one governed link.
+one, and a table cell beside the row's one governed link. `landed-docs` holds a design, spec or plan's own status
+against its board row: once the row has landed, the document is not `Proposed`, does not say the work is open, and has
+no unticked task left without its reason.
 
 ### 33 · A row for another repository's work
 

@@ -162,6 +162,7 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     write_repo(tmp_path, files, framework=toml(extra=ROSTER))
     (tmp_path / "Docs" / "bad.md").write_bytes(b"\xff\xfe not utf-8")  # corpus
     ctx = cd.load_context(tmp_path)
+    ctx = dataclasses.replace(ctx, branch_changed=frozenset({"src/thing.py"}))  # journal-branch
     # The checks that read row files see nothing on a hand-kept board, so they get a directory-form board of their own
     rows = directory_board()
     rows[f"{BOARD_DIR}/2026-10-08-landed-in-next.md"] = _row("next", "L", "@ada", "Landed as #74")  # board-state
@@ -169,11 +170,14 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
         "icebox", "W", "none", "Iceboxed", ICEBOX_LINES + "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n"
     )  # waits-on
     with_design(rows, None)  # row-ref
+    rows["Docs/superpowers/plans/p.md"] = _landed_doc("Accepted. Built 2026-10-01, in review.")  # landed-docs
+    rows["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
     directory_ctx = cd.load_context(write_repo(tmp_path / "directory", rows))
     directory_ctx = dataclasses.replace(directory_ctx, base_rows=frozenset({"2026-10-01-gone"}))  # row-kept
     assert list(cd.CHECKS) == list(dict.fromkeys(cd.CHECKS))
     for name, check in cd.CHECKS.items():
-        found = check(directory_ctx if name in ("board-state", "waits-on", "row-ref", "row-kept") else ctx)
+        on_rows = name in ("board-state", "waits-on", "row-ref", "row-kept", "landed-docs")
+        found = check(directory_ctx if on_rows else ctx)
         assert found, f"{name} found nothing on a corpus broken for it"
         assert {f.check for f in found} == {name}, [str(f) for f in found]
 
@@ -1814,12 +1818,12 @@ def test_the_root_ones_and_the_allowed_ones_are_fine(tmp_path: Path) -> None:
 HELD = {
     10: {"status", "single-status", "handoff", "journal-day"},
     11: {"corpus", "fences"},
-    18: {"journal-index", "journal-day"},
+    18: {"journal-index", "journal-day", "journal-branch"},
     19: {"nested-instructions"},
     20: {"terms", "glossary-row", "vocabulary"},
     26: {"links"},
     27: {"orphan"},
-    32: {"status-copy"},
+    32: {"status-copy", "landed-docs"},
     34: {"board-state", "waits-on"},
 }
 
@@ -3586,18 +3590,24 @@ DONE_BELOW = "\nThe body.\n\n**Waits on:** [Done thing](2026-09-30-done-thing.md
 
 def test_a_wait_on_done_work_written_below_the_body_is_a_finding_that_says_to_move_it(tmp_path: Path) -> None:
     found = _waiting_with_body(tmp_path, "", DONE_BELOW)
-    assert [(f.check, f.location) for f in found] == [("waits-on", BAD_ROW)], [str(f) for f in found]
-    assert "which is done" in found[0].detail and "move it into the header" in found[0].detail
+    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW), ("waits-on", BAD_ROW)], [
+        str(f) for f in found
+    ]
+    waits = found[1]
+    assert "which is done" in waits.detail and "move it into the header" in waits.detail
 
 
 def test_a_wait_on_an_open_row_written_below_the_body_is_not_a_finding(tmp_path: Path) -> None:
     body = "\nThe body.\n\n**Waits on:** [Build it](2026-10-02-build-it.md)\n"
-    assert _waiting_with_body(tmp_path, "", body) == []
+    found = _waiting_with_body(tmp_path, "", body)
+    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]  # #308's, not a wait
 
 
 def test_a_header_wait_is_read_and_a_second_below_the_body_is_not(tmp_path: Path) -> None:
     found = _waiting_with_body(tmp_path, "**Waits on:** [Build it](2026-10-02-build-it.md)\n", DONE_BELOW)
-    assert found == [], [str(f) for f in found]  # the header is the row's data; the body line is prose
+    # the header is the row's data, so waits-on reads only it; the second line is #308's finding, not a wait
+    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]
+    assert "`Waits on`" in found[0].detail and "again" in found[0].detail
 
 
 def test_a_wait_line_inside_a_code_block_in_the_body_is_not_read(tmp_path: Path) -> None:
@@ -3615,6 +3625,76 @@ def test_a_header_named_line_in_the_body_is_kept_below_and_out_of_the_header() -
     row = cd.parse_row(BAD_ROW, _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES) + DONE_BELOW)
     assert "Waits on" not in row.lines and row.problems == ()
     assert row.below == {"Waits on": "[Done thing](2026-09-30-done-thing.md)"}
+
+
+def _board_only(tmp: Path, body: str) -> list[cd.Finding]:
+    """The board findings on an Icebox row with ``body`` after its header."""
+    return [f for f in _waiting_with_body(tmp, "", body) if f.check == "board"]
+
+
+@pytest.mark.parametrize("name", cd.ROW_NAMES)
+def test_each_header_line_written_below_the_body_is_a_board_finding_that_names_it(tmp_path: Path, name: str) -> None:
+    found = _board_only(tmp_path, f"\nThe body.\n\n**{name}:** a value\n")
+    assert [f.location for f in found] == [BAD_ROW], [str(f) for f in found]
+    assert f"`{name}`" in found[0].detail and "below the body" in found[0].detail
+
+
+def test_a_header_line_below_the_body_is_named_whatever_its_case_and_spacing(tmp_path: Path) -> None:
+    found = _board_only(tmp_path, "\nThe body.\n\n**waits   ON:** [Build it](2026-10-02-build-it.md)\n")
+    assert len(found) == 1 and "`Waits on`" in found[0].detail, [str(f) for f in found]
+
+
+def test_a_header_line_wrapped_onto_two_ends_the_header_and_the_finding_says_so(tmp_path: Path) -> None:
+    files = directory_board()
+    files[BAD_ROW] = _row(
+        "icebox",
+        "The row",
+        "none",
+        "Iceboxed",
+        "**Cost:** 2 d, and\nmore of it\n**Verdict:** Good\n**Raised:** [said](../../README.md)\n",
+    )
+    found = [f for f in findings_of(write_repo(tmp_path, files)) if f.check == "board"]
+    details = " | ".join(f.detail for f in found)
+    assert "`Verdict` is below the body" in details and "`Raised` is below the body" in details, details
+    assert "wrapped" in details
+
+
+def test_a_header_line_the_header_has_written_again_below_the_body_is_a_board_finding(tmp_path: Path) -> None:
+    found = _board_only(tmp_path, "\nThe body.\n\n**Cost:** 5 d\n")  # the Icebox row's header has a Cost
+    assert len(found) == 1 and "`Cost`" in found[0].detail and "again" in found[0].detail, [str(f) for f in found]
+
+
+def test_two_header_lines_below_the_body_are_two_findings_one_for_each(tmp_path: Path) -> None:
+    found = _board_only(tmp_path, "\nThe body.\n\n**State:** Started\n\nMore.\n\n**Owner:** @ada\n")
+    assert sorted(("`State`" in f.detail, "`Owner`" in f.detail) for f in found) == [(False, True), (True, False)]
+
+
+def test_a_header_name_written_twice_below_the_body_is_one_finding(tmp_path: Path) -> None:
+    found = _board_only(tmp_path, "\nThe body.\n\n**State:** Started\n\n**State:** Landed\n")
+    assert len(found) == 1, [str(f) for f in found]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "\nAn example:\n\n```markdown\n**State:** Started\n```\n",  # fenced code
+        "\nAn example:\n\n~~~\n**Cost:** 5 d\n~~~\n",  # a tilde fence
+        "\nAn example:\n\n    **State:** Started\n",  # indented code
+        "\nAn example:\n\n\t**State:** Started\n",  # indented with a tab
+        "\nThe body.\n\n**Note:** bold prose with a name no header has\n",
+        "\nThe body says **State:** inline, mid-sentence.\n",
+    ],
+)
+def test_a_header_like_line_in_code_or_prose_in_the_body_is_not_a_board_finding(tmp_path: Path, body: str) -> None:
+    assert _waiting_with_body(tmp_path, "", body) == []
+
+
+def test_a_header_line_below_the_body_is_kept_even_when_the_header_has_it_and_the_header_is_unchanged() -> None:
+    row = cd.parse_row(
+        BAD_ROW, _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES) + "\nThe body.\n\n**Cost:** 5 d\n"
+    )
+    assert row.lines["Cost"] == "2 d" and row.problems == ()
+    assert row.below == {"Cost": "5 d"}
 
 
 @pytest.mark.parametrize("state", ["Closed 2026-10-01 by the owner", "Dropped: superseded"])
@@ -4320,6 +4400,203 @@ def test_with_real_git_a_row_renamed_on_a_branch_is_found(tmp_path: Path, capsys
     assert f"[row-kept] {BOARD_DIR}/2026-10-03-then-this.md" in capsys.readouterr().out
 
 
+# ---- journal-branch (#303): the branch's own commits touch a journal file
+CODE = "src/thing.py"
+DIFF = "diff|--name-only|-z|{base}...HEAD"
+AUTHORS = "log|--no-merges|--format=%an|{base}..HEAD"
+STAGED = "diff|--cached|--name-only|--diff-filter=d|-z"  # a staged deletion is not a staged entry
+BOT = "dependabot[bot]"
+
+
+def _branch(tmp: Path, changed: set[str] | None, authors: set[str] = frozenset({"Ada"}), **kw: str) -> list[cd.Finding]:
+    files = base_files()
+    assert SESSION in files  # the corpus has one session file, which a branch may or may not have written
+    ctx = cd.load_context(write_repo(tmp, files, framework=toml(**kw)))
+    changed = None if changed is None else frozenset(changed)
+    ctx = dataclasses.replace(ctx, branch_changed=changed, branch_authors=frozenset(authors))
+    return cd.check_journal_branch(ctx)
+
+
+def test_a_branch_whose_commits_touch_no_journal_file_is_a_finding(tmp_path: Path) -> None:
+    found = _branch(tmp_path, {CODE, "README.md"})
+    assert [(f.check, f.location) for f in found] == [("journal-branch", "Docs/journal")]
+    assert "2 file(s)" in found[0].detail and "another session's" in found[0].detail
+
+
+def test_a_branch_that_adds_or_edits_a_session_file_passes(tmp_path: Path) -> None:
+    assert _branch(tmp_path, {CODE, SESSION}) == []
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {CODE, "Docs/journal/README.md"},  # the index is not a session file
+        {CODE, "Docs/journal/2026-10-01-session-01.md"},  # deleted on the branch: not in the tree
+        {CODE, "Docs/journal/notes.md"},
+        {CODE, "Docs/elsewhere/2026-10-11-session-01.md"},  # session-shaped, outside the journal
+    ],
+    ids=["index-only", "deleted-session", "stray-file", "outside-the-journal"],
+)
+def test_only_a_session_file_in_the_tree_and_in_its_place_counts(tmp_path: Path, changed: set[str]) -> None:
+    assert len(_branch(tmp_path, changed)) == 1
+
+
+@pytest.mark.parametrize("changed", [None, set()], ids=["no-base", "no-commits"])
+def test_with_no_base_or_no_commits_journal_branch_is_silent(tmp_path: Path, changed: set[str] | None) -> None:
+    assert _branch(tmp_path, changed) == []
+
+
+def test_with_the_journal_module_off_journal_branch_is_silent(tmp_path: Path) -> None:
+    assert _branch(tmp_path, {CODE}, journal="off") == []
+
+
+def test_a_branch_only_a_bot_wrote_needs_no_journal_file(tmp_path: Path) -> None:
+    assert _branch(tmp_path, {"uv.lock"}, {BOT}) == []
+
+
+@pytest.mark.parametrize("authors", [{BOT, "Ada"}, {"Dependabot"}, {"dependabot[bot] "}, set()])
+def test_a_person_on_the_branch_or_a_name_like_a_bots_is_held_to_it(tmp_path: Path, authors: set[str]) -> None:
+    assert len(_branch(tmp_path, {"uv.lock"}, authors)) == 1
+
+
+def test_the_bots_exempt_from_the_journal_are_the_ones_whose_signoff_ci_accepts() -> None:
+    import check_commit_msg as ccm
+
+    assert cd.BOT_AUTHORS == ccm.BOTS
+
+
+def test_in_ci_the_base_carries_what_the_branch_changed_and_who_wrote_it(tmp_path: Path) -> None:
+    answers = _work_tree(
+        tmp_path,
+        {
+            CI_LS: (0, LS),
+            DIFF.format(base="origin/main"): (0, f"{CODE}\0Docs/a b.md\0"),
+            AUTHORS.format(base="origin/main"): (0, "Ada Example\nAda Example\ndependabot[bot]\n"),
+        },
+    )
+    base = cd.read_base(tmp_path, BOARD_DIR, _ci(tmp_path), FakeGit(answers))
+    assert base.changed == frozenset({CODE, "Docs/a b.md"})
+    assert base.authors == frozenset({"Ada Example", BOT})
+
+
+def test_locally_the_branch_is_read_against_the_merge_base(tmp_path: Path) -> None:
+    answers = _work_tree(
+        tmp_path,
+        {
+            "symbolic-ref|--quiet|--short|refs/remotes/origin/HEAD": (0, "origin/main\n"),
+            "merge-base|HEAD|origin/main": (0, "abc123\n"),
+            f"ls-tree|--name-only|abc123|--|{BOARD_DIR}/": (0, LS),
+            DIFF.format(base="abc123"): (0, ""),
+            AUTHORS.format(base="abc123"): (0, ""),
+        },
+    )
+    base = cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit(answers))
+    assert base.changed == frozenset() and base.authors == frozenset()  # on the default branch: nothing of its own
+
+
+@pytest.mark.parametrize(
+    ("staged", "found"),
+    [
+        ({SESSION}, 0),  # the commit being made brings the entry: the hook lets it through
+        ({CODE}, 1),  # staged code is not an entry
+        ({"Docs/journal/stray.md"}, 1),  # nor is a staged file that is not a session file in its place
+        ({"Docs/journal/2026-01/2026-01-01-gone-0000.md"}, 1),  # nor a staged deletion: it is not in the tree
+        (set(), 1),
+    ],
+)
+def test_a_staged_session_file_answers_a_branch_whose_commits_brought_none(
+    tmp_path: Path, staged: set[str], found: int
+) -> None:
+    # A branch with one commit and no entry could never commit one: the hook judged the commits alone (0.12.0).
+    ctx = cd.load_context(write_repo(tmp_path, base_files()))
+    ctx = dataclasses.replace(
+        ctx, branch_changed=frozenset({CODE}), branch_authors=frozenset({"Ada"}), branch_staged=frozenset(staged)
+    )
+    assert len(cd.check_journal_branch(ctx)) == found
+
+
+def test_staged_work_alone_is_not_a_branch_with_commits(tmp_path: Path) -> None:
+    ctx = cd.load_context(write_repo(tmp_path, base_files()))
+    ctx = dataclasses.replace(ctx, branch_changed=frozenset(), branch_staged=frozenset({CODE}))
+    assert cd.check_journal_branch(ctx) == []  # quiet until the first commit, as before
+
+
+def test_the_base_carries_what_is_staged(tmp_path: Path) -> None:
+    local = {
+        "symbolic-ref|--quiet|--short|refs/remotes/origin/HEAD": (0, "origin/main\n"),
+        "merge-base|HEAD|origin/main": (0, "abc123\n"),
+        f"ls-tree|--name-only|abc123|--|{BOARD_DIR}/": (0, LS),
+        DIFF.format(base="abc123"): (0, f"{CODE}\0"),
+        AUTHORS.format(base="abc123"): (0, "Ada\n"),
+    }
+    answers = _work_tree(tmp_path, {**local, STAGED: (0, "Docs/a b.md\0x.py\0")})
+    assert cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit(answers)).staged == frozenset({"Docs/a b.md", "x.py"})
+    # git gave no answer about the index: nothing is staged, and the commits are judged as they are
+    base = cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit(_work_tree(tmp_path, local)))
+    assert base.staged == frozenset() and base.changed == frozenset({CODE})
+
+
+def test_a_git_that_fails_on_the_index_stops_the_run(tmp_path: Path) -> None:
+    answers = _work_tree(
+        tmp_path,
+        {
+            CI_LS: (0, LS),
+            DIFF.format(base="origin/main"): (0, ""),
+            AUTHORS.format(base="origin/main"): (0, ""),
+            STAGED: (128, ""),
+        },
+    )
+    with pytest.raises(cd.BaseError, match="--cached"):
+        cd.read_base(tmp_path, BOARD_DIR, _ci(tmp_path), FakeGit(answers))
+
+
+def test_a_branch_git_cannot_describe_is_unknown_not_empty(tmp_path: Path) -> None:
+    base = cd.read_base(tmp_path, BOARD_DIR, _ci(tmp_path), FakeGit(_work_tree(tmp_path, {CI_LS: (0, LS)})))
+    assert base.changed is None  # the diff gave no answer: journal-branch is silent, never satisfied by a guess
+
+
+def test_with_no_base_the_branch_is_unknown(tmp_path: Path) -> None:
+    assert cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit({})).changed is None
+
+
+def test_a_git_that_fails_on_the_branch_stops_the_run(tmp_path: Path) -> None:
+    answers = _work_tree(tmp_path, {CI_LS: (0, LS), DIFF.format(base="origin/main"): (128, "")})
+    with pytest.raises(cd.BaseError, match="diff"):
+        cd.read_base(tmp_path, BOARD_DIR, _ci(tmp_path), FakeGit(answers))
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
+def test_with_real_git_a_branch_with_no_journal_file_is_found_and_one_with_it_passes(tmp_path: Path, capsys) -> None:
+    write_repo(tmp_path, base_files())
+
+    def git(*args: str) -> None:
+        cmd = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.org", *args]
+        subprocess.run(cmd, check=True, capture_output=True)
+
+    git("init", "-q", "-b", "main")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    assert cd.main([str(tmp_path)], env={}) == 0  # on the default branch: no commits of its own
+    git("checkout", "-q", "-b", "work")
+    (tmp_path / "notes with a space.txt").write_text("x\n", encoding="utf-8")
+    assert cd.main([str(tmp_path)], env={}) == 0  # not committed yet: the journal is written before the commit
+    git("add", "-A")
+    git("commit", "-q", "-m", "work")
+    capsys.readouterr()
+    assert cd.main([str(tmp_path)], env={}) == 1
+    assert "[journal-branch] Docs/journal: this branch's commits change 1 file(s)" in capsys.readouterr().out
+    session = tmp_path / SESSION
+    session.write_text(session.read_text(encoding="utf-8") + "\nMore, from this branch.\n", encoding="utf-8")
+    git("rm", "-q", "--cached", SESSION)
+    assert cd.main([str(tmp_path)], env={}) == 1  # staged for deletion, its copy still in the tree: no entry
+    git("reset", "-q", "--", SESSION)
+    assert cd.main([str(tmp_path)], env={}) == 1  # written and not staged: the commit would not bring it
+    git("add", SESSION)
+    assert cd.main([str(tmp_path)], env={}) == 0  # staged: what the pre-commit hook sees of the commit being made
+    git("commit", "-q", "-m", "journal")
+    assert cd.main([str(tmp_path)], env={}) == 0
+
+
 @pytest.mark.parametrize(
     ("value", "links", "problems"),
     [
@@ -4339,3 +4616,219 @@ def test_a_setext_heading_ends_a_file_header_and_any_heading_ends_an_entry_heade
     assert [line for _, line in cd.header_lines(text)] == ["# T", "", "**Status:** Living.", ""]
     entry = "# S\n\n### One\n**By:** @ada · **Agent:** none\n## Day two\n**Board:** body\n"
     assert [[line for _, line in h] for h in cd.entry_headers(entry)] == [["**By:** @ada · **Agent:** none"]]
+
+
+# --------------------------------------------------------------------------- landed-docs (#297)
+LANDED_ID = "2026-09-30-done-thing"
+OPEN_ID = "2026-10-02-build-it"
+PLAN = "Docs/superpowers/plans/p.md"
+
+
+def _landed_doc(status: str = "Accepted.", body: str = "", board: str | None = None) -> str:
+    """A plan whose ``**Board:**`` line names the landed row unless ``board`` says otherwise."""
+    line = _board(LANDED_ID, prefix="../../plan/board/") if board is None else board
+    return f"# A plan\n\n**Status:** {status}\n{line}\n\nDate: 2026-10-11.\n\n{body}## Terms introduced\n\nNone.\n"
+
+
+def landed_docs(tmp: Path, text: str, *, rows: dict[str, str] | None = None) -> list[cd.Finding]:
+    """Every finding on the directory-form corpus with ``text`` as its one plan; anything but landed-docs fails."""
+    files = directory_board()
+    files.update(rows or {})
+    files[PLAN] = text
+    files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
+    found = findings_of(write_repo(tmp, files))
+    assert {f.check for f in found} <= {"landed-docs"}, [str(f) for f in found]
+    return found
+
+
+def test_a_plan_whose_row_landed_and_says_nothing_open_passes(tmp_path: Path) -> None:
+    assert landed_docs(tmp_path, _landed_doc("Accepted. Landed 2026-10-01 as #12.", "- [x] task one\n\n")) == []
+
+
+@pytest.mark.parametrize("phrase", ["in review", "In Review", "in progress", "being built", "in  review"])
+def test_a_status_that_says_the_work_is_open_after_its_row_landed_is_a_finding(tmp_path: Path, phrase: str) -> None:
+    found = landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01, {phrase}: tasks 1 to 7 done."))
+    assert [f.location for f in found] == [f"{PLAN}:3"]
+    said = " ".join(phrase.split())  # reported with single spaces, however it was wrapped
+    assert f"`{said}`" in found[0].detail and f"`{LANDED_ID}`" in found[0].detail and "Landed" in found[0].detail
+
+
+def test_the_phrase_is_found_on_a_later_line_of_the_status_paragraph(tmp_path: Path) -> None:
+    found = landed_docs(tmp_path, _landed_doc("Accepted. Built 2026-10-01,\nstill in review."))
+    assert [f.location for f in found] == [f"{PLAN}:4"]
+
+
+def test_the_status_paragraph_ends_at_the_next_header_line_and_at_a_blank_line(tmp_path: Path) -> None:
+    board = _board(LANDED_ID, prefix="../../plan/board/")
+    text = (
+        f"# A plan\n\n**Status:** Accepted.\n{board}\n**Reviewed:** it was in review for a day.\n\n"
+        "The work was in progress for a week, on `feat/thing`.\n\n## Terms introduced\n\nNone.\n"
+    )
+    assert landed_docs(tmp_path, text) == []
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["on `feat/c3b-2-render-cross-check`", "on the branch `c3b`", "on branch `c3b`", "on `template-update/v0.11.5`"],
+)
+def test_a_status_that_names_the_branch_after_its_row_landed_is_a_finding(tmp_path: Path, words: str) -> None:
+    found = landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01 {words}."))
+    assert [f.location for f in found] == [f"{PLAN}:3"]
+    assert "branch" in found[0].detail and words.split("`")[1] in found[0].detail
+
+
+@pytest.mark.parametrize(
+    "words",
+    ["on `main`", "on `tools/check_docs.py`", "on `Docs/plan/`", "`feat/thing` was its branch", "based on feat/thing"],
+)
+def test_what_is_not_a_branch_after_on_is_not_a_finding(tmp_path: Path, words: str) -> None:
+    assert landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01 {words}.")) == []
+
+
+def test_one_status_line_with_a_phrase_and_a_branch_is_two_findings(tmp_path: Path) -> None:
+    found = landed_docs(tmp_path, _landed_doc("Accepted. Built on `feat/thing`, in review."))
+    assert len(found) == 2 and {f.location for f in found} == {f"{PLAN}:3"}
+
+
+def test_a_plan_whose_row_has_not_landed_may_say_it_is_open(tmp_path: Path) -> None:
+    board = _board(OPEN_ID, prefix="../../plan/board/")
+    text = _landed_doc("Accepted. Built on `feat/thing`, in review.", "- [ ] task one\n\n", board)
+    assert landed_docs(tmp_path, text) == []
+
+
+def test_a_document_for_several_rows_is_judged_once_every_row_has_landed(tmp_path: Path) -> None:
+    text = _landed_doc("Accepted. In review.", board=_board(LANDED_ID, OPEN_ID, prefix="../../plan/board/"))
+    assert landed_docs(tmp_path / "half", text) == []
+    landed = {f"{BOARD_DIR}/{OPEN_ID}.md": _row("now", "Build it", "@ada", "Landed 2026-10-12 as #13")}
+    found = landed_docs(tmp_path / "both", text, rows=landed)
+    assert len(found) == 1 and f"`{LANDED_ID}`" in found[0].detail and f"`{OPEN_ID}`" in found[0].detail
+
+
+def test_a_document_that_names_no_row_is_not_judged(tmp_path: Path) -> None:
+    text = _landed_doc("Accepted. In review.", "- [ ] task\n\n", "**Board:** none (a standing note)")
+    assert landed_docs(tmp_path, text) == []
+
+
+@pytest.mark.parametrize("status", ["Superseded by [d](../../README.md), in review.", "Abandoned while in review."])
+def test_a_superseded_or_abandoned_document_keeps_its_history(tmp_path: Path, status: str) -> None:
+    assert landed_docs(tmp_path, _landed_doc(status, "- [ ] never done\n\n")) == []
+
+
+def test_unticked_boxes_after_the_row_landed_are_one_finding_that_counts_them(tmp_path: Path) -> None:
+    body = "- [x] one\n- [ ] two\n  - [ ] two and a half\n> * [ ] quoted\n- [X] four\n\n"
+    found = landed_docs(tmp_path, _landed_doc("Accepted. Landed as #12.", body))
+    assert [f.location for f in found] == [PLAN]
+    assert "3 unticked" in found[0].detail and "line 9" in found[0].detail and f"`{LANDED_ID}`" in found[0].detail
+    assert "(not done: " in found[0].detail
+
+
+def test_an_unticked_box_that_says_why_and_one_in_a_fence_are_not_findings(tmp_path: Path) -> None:
+    body = (
+        "- [ ] the review *(not done: the change was 40 lines)*\n- [ ] ported (Not done: no second forge)\n\n"
+        "```\n- [ ] an example\n```\n\nWrite `- [ ]` for a task.\n\n"
+    )
+    assert landed_docs(tmp_path, _landed_doc("Accepted. Landed as #12.", body)) == []
+
+
+def test_the_reason_may_be_on_a_later_line_of_the_item_and_not_past_its_end(tmp_path: Path) -> None:
+    wrapped = "- [ ] 8. the real read, by hand, a long task\n      that wraps *(not done: it needs the instance)*\n\n"
+    assert landed_docs(tmp_path / "in", _landed_doc("Accepted. Landed as #12.", wrapped)) == []
+    for n, after in enumerate(
+        ("- [ ] one\n- [x] two (not done: x)\n\n", "- [ ] one\n\n(not done: x)\n\n", "- [ ] one\n1. (not done: x)\n\n")
+    ):
+        found = landed_docs(tmp_path / f"past{n}", _landed_doc("Accepted. Landed as #12.", after))
+        assert len(found) == 1 and "1 unticked" in found[0].detail, after
+
+
+def test_a_proposed_document_whose_row_landed_is_a_finding(tmp_path: Path) -> None:
+    found = landed_docs(tmp_path, _landed_doc("Proposed (with its spec)."))
+    assert [f.location for f in found] == [f"{PLAN}:3"]
+    assert "`Proposed`" in found[0].detail and "`Accepted`" in found[0].detail and f"`{LANDED_ID}`" in found[0].detail
+
+
+def test_a_proposed_document_whose_row_is_open_is_not_a_finding(tmp_path: Path) -> None:
+    board = _board(OPEN_ID, prefix="../../plan/board/")
+    assert landed_docs(tmp_path, _landed_doc("Proposed.", board=board)) == []
+
+
+def test_not_done_with_no_reason_does_not_excuse_a_box(tmp_path: Path) -> None:
+    found = landed_docs(tmp_path, _landed_doc("Accepted. Landed as #12.", "- [ ] the review (not done: )\n\n"))
+    assert len(found) == 1 and "1 unticked" in found[0].detail
+
+
+def test_a_row_reference_that_reaches_no_row_is_left_to_row_ref(tmp_path: Path) -> None:
+    files = directory_board()
+    files[PLAN] = _landed_doc("Accepted. In review.", board="**Board:** [`gone`](../../plan/board/gone.md)")
+    files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
+    found = findings_of(write_repo(tmp_path, files))
+    assert {f.check for f in found} == {"row-ref", "links"} or {f.check for f in found} == {"row-ref"}
+
+
+def test_an_adr_and_a_journal_entry_that_name_a_landed_row_are_not_judged(tmp_path: Path) -> None:
+    files = directory_board()
+    board = _board(LANDED_ID, prefix="../plan/board/")
+    files["Docs/decisions/ADR-001-first.md"] = f"# ADR\n\n**Status:** Accepted, in review.\n{board}\n\n- [ ] x\n"
+    assert findings_of(write_repo(tmp_path, files)) == []
+
+
+def test_a_hand_kept_board_has_no_row_ids_so_the_check_stands_down(tmp_path: Path) -> None:
+    files = with_glossary(base_files())
+    files[PLAN] = "# P\n\n**Status:** Accepted, in review.\n\n- [ ] x\n\n## Terms introduced\n\nNone.\n"
+    files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
+    ctx = cd.load_context(write_repo(tmp_path, files))
+    assert cd.check_landed_docs(ctx) == []
+
+
+def test_a_plan_with_no_status_line_is_left_to_the_status_check(tmp_path: Path) -> None:
+    board = _board(LANDED_ID, prefix="../../plan/board/")
+    files = directory_board()
+    files[PLAN] = f"# P\n\n{board}\n\nIn review.\n\n## Terms introduced\n\nNone.\n"
+    ctx = cd.load_context(write_repo(tmp_path, files))
+    assert cd.check_landed_docs(ctx) == []
+
+
+def test_a_document_that_could_not_be_read_is_passed_over(tmp_path: Path) -> None:
+    files = directory_board()
+    root = write_repo(tmp_path, files)
+    (root / PLAN).parent.mkdir(parents=True, exist_ok=True)
+    (root / PLAN).write_bytes(b"# P\n\n**Status:** Accepted, in review \xff\xfe\n")
+    ctx = cd.load_context(root)
+    assert cd.check_landed_docs(ctx) == []
+    assert "corpus" in {f.check for f in cd.run(ctx)}
+
+
+@pytest.mark.parametrize(
+    ("status", "line", "said"),
+    [
+        ("Accepted. Built 2026-10-01, still in\nreview.", 3, "`in review`"),
+        ("Accepted. Built 2026-10-01 on\n`feat/thing`.", 3, "`feat/thing`"),
+        ("Accepted. Built 2026-10-01 on the\nbranch `c3b`.", 3, "`c3b`"),
+        ("Accepted.\nLanded, then being\nbuilt again.", 4, "`being built`"),
+    ],
+)
+def test_a_claim_wrapped_over_two_lines_is_found_on_the_line_it_starts(
+    tmp_path: Path, status: str, line: int, said: str
+) -> None:
+    found = landed_docs(tmp_path, _landed_doc(status))
+    assert [f.location for f in found] == [f"{PLAN}:{line}"] and said in found[0].detail
+
+
+def test_a_wrapped_claim_in_a_block_quote_is_found(tmp_path: Path) -> None:
+    board = _board(LANDED_ID, prefix="../../plan/board/")
+    text = f"# A plan\n\n> **Status:** Accepted, in\n> review.\n\n{board}\n\n## Terms introduced\n\nNone.\n"
+    found = landed_docs(tmp_path, text)
+    assert [f.location for f in found] == [f"{PLAN}:3"]
+
+
+def test_records_are_not_judged_when_terms_dirs_is_wide_enough_to_hold_them(tmp_path: Path) -> None:
+    files = directory_board()
+    board = _board(LANDED_ID, prefix="../plan/board/")
+    files["Docs/decisions/ADR-001-first.md"] = f"# ADR\n\n**Status:** Proposed, in review.\n{board}\n\n- [ ] x\n"
+    session = "Docs/journal/2026-10/2026-10-11-ada-0930.md"
+    month = _board(LANDED_ID, prefix="../../plan/board/")
+    files[session] = f"# Session\n\n**Status:** Proposed, in review.\n{month}\n\n- [ ] x\n"
+    top = _board(LANDED_ID, prefix="plan/board/")
+    files["Docs/notes.md"] = f"# N\n\n**Status:** Proposed.\n{top}\n"
+    root = write_repo(tmp_path, files, framework=toml(extra='[docs]\nterms_dirs = ["Docs"]\n'))
+    found = cd.check_landed_docs(cd.load_context(root))
+    assert [f.location for f in found] == ["Docs/notes.md:3"]

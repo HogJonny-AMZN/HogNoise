@@ -1,7 +1,8 @@
 # The GPU fast track, accounted for: what holds it up, and what does not yet
 
-**Status:** Proposed. The evidence is as measured. The verdicts on the gaps are recommendations, and each one waits on
-the owner.
+**Status:** Accepted, by the owner's merge of [PR #39](https://github.com/HogJonny-AMZN/HogNoise/pull/39) on
+2026-11-21 (UTC, `efb910a`). The evidence is as measured. The verdicts on the gaps were recommendations, each the
+owner's to take: gaps 6, 1, 3 and 4 have been taken since, and the rest wait on the owner (the handoff's *In flight*).
 **Board:** [`2026-11-18-harden-the-gpu-fast-track`](../plan/board/2026-11-18-harden-the-gpu-fast-track.md)
 
 The owner, 2026-11-18: having fast-tracked [the GPU work](2026-11-01-gpu-fast-track.md), "know what shored it up and

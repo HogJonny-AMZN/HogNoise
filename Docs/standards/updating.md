@@ -105,7 +105,9 @@ the same trust as step 3's render, which runs the release's code too.
   their text in the report, read by *Several releases at once*: each *Take* is marked as the render it did, the
   seeds it wrote are named, so a step that copies one is done, and a
   skipped release's *Check it* as waiting for the one check against B; the sync the repository's CI runs, extras included (`make sync` syncs the `dev` group
-  only, so it removes them, and `make check` then skips their tests without a finding), and `make check` on the branch; and
+  only, so it removes them, and `make check` then skips their tests without a finding), and `make check` on the branch;
+  a journal entry staged on the branch before `make check`, whose one commit brings none (`journal-branch` counts
+  a staged session file), and committed with the hand steps' repairs, since the hook runs the whole docs check; and
   step 7: push the branch and open one pull request with *Template findings*. It pushes nothing.
 - **What it does not take.** A release whose plan refuses this repository, a path the repository's `.gitignore`
   ignores, a `framework.toml` it cannot edit by plain lines (an override in an inline table), and a message the
@@ -816,7 +818,8 @@ says, or pass over it where the repository removed or rewrote the file.
   [#301](https://github.com/HogJonny-AMZN/ai-first-template/issues/301)): the settings file the [compatibility
   matrix](compatibility-matrix.md) names for the inline-script hook sets `attribution` to `{"commit": "", "pr": "",
   "sessionUrl": false}` and `includeCoAuthoredBy` to `false`, so an agent adds no attribution line to a commit or a pull
-  request. Merge the two keys into the repository's own file, from the one the render seeded. The shorter
+  request. Merge the two keys into the repository's own file, from the release's copy under `payload/` at its tag
+  (`--update` leaves no render to read when the repository already has the file). The shorter
   `"attribution": false` needs a newer harness, and an older one skips the whole file that holds it.
 
 1. **Take 0.11.5.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start from
@@ -825,3 +828,61 @@ says, or pass over it where the repository removed or rewrote the file.
    names a row whose `Waits on` line sits below its body and links a row that is done, or one the board does not have:
    the line was never checked before. Correct the link, or remove the line. A command the inline-Python hook now refuses
    ran Python inline all along: write the Python to a file, as framework ledger entry 48 says.
+
+## 0.12.0: four checks on what the records say
+
+0.12.0 is a minor: a repository's gate can turn red on the day it takes it, in three ways, and one step is done by
+hand. `board` refuses a header line written below a row's body, where nothing reads it
+([PR #321](https://github.com/HogJonny-AMZN/ai-first-template/pull/321), [#308](https://github.com/HogJonny-AMZN/ai-first-template/issues/308)). `journal-branch` is a new finding: a branch whose commits change
+anything brings a session file in those commits ([PR #326](https://github.com/HogJonny-AMZN/ai-first-template/pull/326), [#303](https://github.com/HogJonny-AMZN/ai-first-template/issues/303)). `landed-docs` is a
+new finding: a design, spec or plan stops saying its work is open once its board row has landed
+([PR #327](https://github.com/HogJonny-AMZN/ai-first-template/pull/327), [#297](https://github.com/HogJonny-AMZN/ai-first-template/issues/297)). The `commits` job holds a pull request's description to the
+attribution rule, with `tools/check_commit_msg.py --pr-body`
+([PR #322](https://github.com/HogJonny-AMZN/ai-first-template/pull/322), [#302](https://github.com/HogJonny-AMZN/ai-first-template/issues/302)); the job is in your own `ci.yml`, so that one is the hand step.
+`--update`'s report says to commit a journal entry on the branch it made, and a staged session file answers
+`journal-branch`, so that commit passes the hook ([PR #329](https://github.com/HogJonny-AMZN/ai-first-template/pull/329)). Framework ledger entries 18 and 32 name the
+two new findings; no entry is new. It gains no stage. A repository on 0.11.4 or older takes the earlier releases' hand
+steps too, by *Several releases at once*.
+
+**Seeds it fixed.** Each is project-owned, so the update leaves it alone: port it by hand as *Seeds it fixed* above
+says, from the release's copy under `payload/` at the tag `v0.12.0`, or pass over it where the repository removed or
+rewrote the file.
+
+- The board's README ([PR #321](https://github.com/HogJonny-AMZN/ai-first-template/pull/321), [#308](https://github.com/HogJonny-AMZN/ai-first-template/issues/308)): `Docs/plan/board/README.md` says where a
+  row's header ends. After "`Waits on` is refused on `now` and on a gate." it gains: "The header ends at the first
+  blank line after it, and a header line written below that, in the prose, is refused too: nothing reads it there. One
+  in fenced or indented code is an example, and is not read."
+- The mock project's build backend ([PR #324](https://github.com/HogJonny-AMZN/ai-first-template/pull/324)): `apps/your-project-name/pyproject.toml` and
+  `packages/python/your-project-name-core/pyproject.toml` require `uv_build>=0.13.10,<0.14`.
+
+1. **Take 0.12.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start from
+   (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **Write your journal entry on the update's branch, and stage it.** The branch has one commit and no session
+   file, so `make check` reports `journal-branch` until the branch brings an entry. Write the entry for the update
+   and `git add` it: a staged session file counts
+   ([PR #329](https://github.com/HogJonny-AMZN/ai-first-template/pull/329)). Do not commit it alone. The hook runs
+   the whole docs check, so while steps 4 and 5 have findings it refuses any commit; do those steps, run
+   `make check`, and commit the entry with the repairs. The copy of `--update` you run for this release does not
+   say so yet; from 0.12.0 on its report does. The same finding on any other branch has the same answer: append an
+   entry to your session file, stage it and commit it. A branch every commit of which Dependabot wrote is exempt.
+3. **The `commits` job reads the description.** `.github/workflows/ci.yml` is your own, so the update does not change
+   it. In its `commits` job, replace the last step, *Commit messages*, with the one in the release's
+   `payload/.github/workflows/ci.yml`: it adds `PR_BODY` to the step's `env`, writes it to a file under `RUNNER_TEMP`,
+   and passes that file as `--pr-body`. A repository with no `commits` job copies the whole job, as 0.8.0's section
+   says. Until the step is copied nothing checks a description. After it, a pull request whose description carries an
+   AI attribution outside fenced code is refused: edit the description, then push again, since the job runs on a push
+   and not on an edit. A tool that adds the line when it opens a pull request is turned off in its own settings
+   (0.11.5's *Seeds it fixed* names the keys for one).
+4. **A `board` finding for a header line below a row's body.** "`Cost` is below the body, where nothing reads it" names
+   a header line (`Section`, `Owner`, `State`, `Cost`, `Verdict`, `Raised`, `Waits on` and the rest) written after the
+   header ended, at its first blank line or at a line that is not a header line. Move the line up into the header. A
+   header line wrapped onto two lines ends the header at its second: join it into one line. "`Cost` is given again
+   below the body" names a second copy: remove the one in the body. A line in fenced or indented code is an example and
+   is not read.
+5. **`landed-docs` findings.** Each names a design, spec or plan whose `**Board:**` rows have all landed. A status that
+   is still `Proposed`: the merge accepted it, so say `Accepted` and how the work landed. A status paragraph that says
+   `in review`, `in progress` or `being built`, or names a branch in backticks after "on": say how the work landed, with
+   its pull request. An unticked `- [ ]` item: tick it if it was done, or say in the item why it was not, as
+   `*(not done: reason)*`, on one line. A document that was replaced or dropped says `Superseded` or `Abandoned`, and is
+   then not read. A repository whose board is one page has no row ids, and sees none of these.
+6. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.12.0 locked`.
