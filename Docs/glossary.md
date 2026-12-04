@@ -78,6 +78,7 @@ refused as current.
 | **Two-way door** | A decision cheap to reverse, taken and recorded in the pull request's *Decisions* table; the merge is the review, by whoever merges. |
 | **One-way door** | A decision a person on the roster makes, never an agent, asked of the person the agent works for: a new ADR, a change to a locked design, anything outward-facing or expensive to reverse. |
 | **Autonomy protocol** | Keep going until a human decision is needed: decide a two-way door and log it, stop and ask at a one-way door; more than eight logged decisions in one pull request means split it. |
+| **Gist** | A request that is a sentence or a few bullets of intent, or that its author calls one: incomplete on purpose. It is analysed before anything is designed or built: the request restated, the options and an alternative, their pros and cons, the open questions, a recommendation; the person's pick starts the design (`Docs/standards/workflow.md`, *The stages*) |
 | **Design** (pre-spec) | A hand-written lock of what was discussed and decided, under `Docs/design/`; a person on the roster accepts it (its status moves to `Accepted`) and the spec follows. |
 | **Spec**, **Plan** | One increment's deliverable and its ordered, verifiable tasks. A task is ticked when its verification ran, never when its code was written. |
 | **UX mock pass** | The stage between the lock and the spec for anything a person will touch: a mock reviewed and accepted on its own before the widget or screen is built. |

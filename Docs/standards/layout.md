@@ -99,7 +99,7 @@ included). Between members the shape is the rule:
 | --- | --- |
 | `app-import` | a package root's module imports an app root's package |
 | `app-to-app` | an app root's module imports another app root's package |
-| `undeclared` | a member imports another member's package that its manifest does not depend on |
+| `undeclared` | a member imports another member's package that its manifest does not depend on. A member named in an extra (`[project.optional-dependencies]`) is depended on; an install may leave it out, so its import is guarded where it is used |
 | `experiment-import` | an app or a package imports an experiment's package |
 | `duplicate` | two members provide a package of the same name: one install would hide the other |
 | `unreached` | a `src/` with Python under `apps/`, `packages/` or `experiments/` that no member reaches |
@@ -109,12 +109,33 @@ included). Between members the shape is the rule:
 
 ## Launchers
 
-`launchers/` holds one wrapper per entry point, for each platform: `<name>.cmd` (`uv run <name> %*`) and `<name>.sh`
-(`exec uv run <name> "$@"`, executable). Each passes on every argument it was given, so `launchers/acme-tools.sh --help`
+`launchers/` holds one wrapper per entry point, for each platform:
+
+- `<name>.cmd` is `uv run --project "%~dp0.." <name> %*`;
+- `<name>.sh` is `exec uv run --project "$(dirname "$0")/.." <name> "$@"`, and is executable.
+
+`--project` names the repository by the launcher's own place. Without it `uv run` looks for the project from the
+folder it was started in, so a launcher works on a double-click in its own folder and fails from a shortcut, a menu
+entry or any other folder. Arguments that are paths still count from the folder the launcher was started in.
+
+Each passes on every argument it was given, so `launchers/acme-tools.sh --help`
 asks the tool for help. The entry point is a script in the member's manifest (`[project.scripts]`). `tools/` is the
 framework's in every repository made from the template, so launchers never go there. Windows records no executable
 bit: a repository committed from Windows runs `git add --chmod=+x launchers/*.sh` once, or a teammate on Linux or
 macOS gets "Permission denied".
+
+**A desktop app.** On Windows a `.cmd` always has a console, and it stays open beside the app's window for as long
+as the app runs. A desktop app's launcher is therefore:
+
+- **`<name>.cmd`:** `start "" uvw run --project "%~dp0.." <name> %*`. `uvw` is uv's executable with no console,
+  installed beside `uv` on Windows, and `start` lets the launcher's own console close at once. That console still
+  shows for a moment; only a shortcut file or a script host avoids it.
+- **`<name>-debug.cmd` and `<name>-debug.sh`:** the plain form above, in a console, with the app's debug variable
+  set. The `.cmd` ends with `if errorlevel 1 pause`, so a traceback stays on screen.
+- **The debug variable** is one the app already reads, so a developer in a terminal sets it and needs no launcher.
+- **The app's logging** attaches a console handler only when there is a stream to write to: an app started with no
+  console can have no `sys.stderr` (a GUI script, which runs under `pythonw`, has none). The reference,
+  [examples/tool_root_logging.py](examples/tool_root_logging.py), does this.
 
 ## The mock project
 

@@ -1,2 +1,2 @@
 #!/bin/sh
-exec uv run hog-noise-vectors "$@"
+exec uv run --project "$(dirname "$0")/.." hog-noise-vectors "$@"

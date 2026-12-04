@@ -48,7 +48,7 @@ deliberate: a page that does not mention a path is not proof that the harness ig
 - **Claude Code's native `AGENTS.md` reading is no reason to drop `CLAUDE.md`**: it applies only when no `CLAUDE.md` exists, and
   only from the version named, so a one-line `CLAUDE.md` is the fallback for older versions and for a repository that
   already has one.
-- **Claude Code refuses an inline script before it runs** (ledger entry 48): `.claude/hooks/no_inline_python.py` is a
+- **Claude Code refuses an inline script before it runs** (the framework ledger's entry 48, *An interpreter started with nothing to read*): `.claude/hooks/no_inline_python.py` is a
   `PreToolUse` hook on its shell tools, and refuses Python started with `-c`, `-`, or no script file. It is wired in
   `.claude/settings.json`, which is seeded only where a repository has none; one that has its own adds this under
   `"hooks"`, beside any `PreToolUse` it already has, and `tests/test_no_inline_python_hook.py` fails until it does.

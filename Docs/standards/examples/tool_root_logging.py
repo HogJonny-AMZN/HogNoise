@@ -22,8 +22,8 @@ if sys.platform != "win32":
     import fcntl  # Linux and macOS delete a file another process holds open: a lock is what marks it in use
 
 _MODULE_NAME = "acme_viewer.main"  # the import path, under the tool-root logger
-__version__ = "0.1.3"
-__updated__ = "2026-11-11"
+__version__ = "0.1.4"
+__updated__ = "2026-12-03"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 _TOOL_LOGGER = _LOGGER  # the same logger, for messages meant for users
 
@@ -181,6 +181,9 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
 
     Exactly one App in a process passes ``owns_process=True``: the one that started it. Inside a host it is False.
 
+    An App started with no console (a GUI script under ``pythonw``, some windowless launchers) has no ``sys.stderr``:
+    no console handler is attached then, and the files are the record.
+
     :raises OSError: the log folder cannot be created, or the log file cannot be opened: an App that cannot keep its
         log does not start silently.
     """
@@ -199,9 +202,14 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
         staged.append(_marked(handler, level, formatter))
         return handler
 
+    def on_console(level: int) -> list[_logging.Handler]:
+        """One console handler, or none where there is no console: a handler on a stream that is ``None`` fails
+        on every record, and logging then has nowhere to say so."""
+        return [stage(_logging.StreamHandler(sys.stderr), level, console)] if sys.stderr is not None else []
+
     try:
         tool_handlers = [
-            stage(_logging.StreamHandler(sys.stderr), _logging.DEBUG if verbose else _logging.INFO, console),
+            *on_console(_logging.DEBUG if verbose else _logging.INFO),
             stage(_logging.FileHandler(path, encoding="utf-8"), _logging.DEBUG, plain),
         ]
         libraries: dict[str, list[_logging.Handler]] = {}
@@ -211,10 +219,10 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
                     stage(
                         _logging.FileHandler(folder / f"{name}-{path.name}", encoding="utf-8"), _logging.DEBUG, plain
                     ),
-                    stage(_logging.StreamHandler(sys.stderr), _logging.WARNING, console),
+                    *on_console(_logging.WARNING),
                 ]
         # Python's root shows a capped vendor's warnings in this App's format, never its INFO
-        owner = stage(_logging.StreamHandler(sys.stderr), _logging.WARNING, console) if owns_process else None
+        owner = on_console(_logging.WARNING) if owns_process else None
         # lifted, the vendor's DEBUG records go to this launch's file, which then holds what the SDK logs (request
         # bodies included) for as long as the file is kept
         vendor_files = (
@@ -252,8 +260,9 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
     if owner is not None:
         # The owner's marker is the same in every App, so a second App that (wrongly) also owns the process replaces
         # this handler rather than doubling it
-        setattr(owner, _OWNER_MARK, True)
-        _replace_handlers(root, [owner], mark=_OWNER_MARK)
+        for handler in owner:
+            setattr(handler, _OWNER_MARK, True)
+        _replace_handlers(root, owner, mark=_OWNER_MARK)
         for vendor in _THIRD_PARTY:
             logger = _logging.getLogger(vendor)
             level = _logging.DEBUG if lifted else _logging.WARNING

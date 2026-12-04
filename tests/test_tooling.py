@@ -15,6 +15,7 @@ A rule stated in a document decays. These tests are why these will not.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -155,16 +156,232 @@ def test_the_makefile_avoids_what_gnu_make_3_81_lacks() -> None:
 
 
 # ---- the hooks
+#: The template's own hooks, each one ``exec`` line into ``tools/``.
+OWN_HOOKS = ("commit-msg", "pre-commit")
+#: The hooks git-lfs writes into the hooks folder, which is ``.githooks/`` here, and writes again when one is missing.
+LFS_HOOKS = ("post-checkout", "post-commit", "post-merge", "pre-push")
+_LFS_FILTER_RE = re.compile(r"(?<!\S)filter=lfs(?!\S)")
+#: The one line git-lfs writes before its command, whole: ``git-lfs`` is installed, or a message and ``exit 2``. The
+#: message is printed with ``printf`` (git-lfs 3) or ``echo`` (git-lfs 2) and holds nothing ``sh`` expands or that
+#: ends its quotes: no ``"``, backtick, ``$`` or control character, and no backslash but the ``\n`` git-lfs 2 wrote.
+_LFS_GUARD_RE = re.compile(
+    r"""command -v git-lfs >/dev/null 2>&1 \|\| \{ (?:printf >&2 "\\n%s\\n\\n"|echo >&2) """
+    r""""(?:[^"`$\\\x00-\x1f\x7f]|\\n)*"; exit 2; \}"""
+)
+
+
+def uses_lfs(attributes: str) -> bool:
+    """Whether a ``.gitattributes`` text routes any path through Git LFS (a commented-out line does not)."""
+    return any(_LFS_FILTER_RE.search(ln) for ln in attributes.splitlines() if not ln.lstrip().startswith("#"))
+
+
+def lfs_in_use(root: Path = ROOT) -> bool:
+    """Whether any ``.gitattributes`` of the repository at ``root`` routes a path through Git LFS.
+
+    ``git lfs track`` run in a folder writes that folder's ``.gitattributes``, so the root's alone does not answer. git
+    lists them, tracked or not yet added; where git cannot say (no git, no repository), the root's is read alone. A
+    file that cannot be read routes nothing.
+    """
+    names = [".gitattributes"]
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # the repository at root
+    command = ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", ":(glob)**/.gitattributes"]
+    try:
+        listed = subprocess.run(command, cwd=root, env=env, capture_output=True, check=False)
+    except OSError:
+        listed = None
+    if listed is not None and listed.returncode == 0:
+        names += [os.fsdecode(name) for name in listed.stdout.split(b"\0") if name]
+    for name in dict.fromkeys(names):
+        try:
+            text = (root / name).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if uses_lfs(text):
+            return True
+    return False
+
+
+def _lfs_hook_problem(name: str, text: str) -> str | None:
+    """What is wrong with ``text`` as the hook git-lfs writes for ``name``, or None.
+
+    The whole file is compared, line by line as ``sh`` reads lines (at a line feed and nowhere else): ``#!/bin/sh``, at
+    most one guard line matching ``_LFS_GUARD_RE`` from end to end, then ``git lfs <name> "$@"``. Nothing else passes,
+    a comment included, since a line that only starts like the guard can end in ``; anything`` or a backslash that
+    swallows the command, and the push then succeeds without its objects.
+    """
+    lines = text.split("\n")
+    while lines and not lines[-1]:
+        lines.pop()
+    command = f'git lfs {name} "$@"'
+    if not lines or lines[0] != "#!/bin/sh":
+        return f"{name} does not start with #!/bin/sh"
+    if lines[-1] != command or len(lines) < 2:
+        return f"{name} should end with the line git-lfs writes, {command}"
+    between = lines[1:-1]
+    if len(between) > 1 or not all(_LFS_GUARD_RE.fullmatch(line) for line in between):
+        return f"{name} holds more than git-lfs writes (its one guard line, then {command}): {between}"
+    return None
+
+
+def hook_problem(name: str, text: str, lfs: bool, root: Path = ROOT) -> str | None:
+    """What is wrong with the hook ``name`` holding ``text``, or None.
+
+    One of the template's hooks is one ``exec`` line into a script under ``tools/`` that exists. One of git-lfs's four
+    is allowed in a repository that uses Git LFS (``lfs``), and is held to exactly what git-lfs writes
+    (``_lfs_hook_problem``). Leaving its ``pre-push`` out of the tree is worse than a failing test: every other clone
+    then pushes pointers without their objects, and the push succeeds. Any other file is a hook nobody reviewed.
+    """
+    if name in LFS_HOOKS and lfs:
+        return _lfs_hook_problem(name, text)
+    if name in LFS_HOOKS:
+        return f"{name} is a git-lfs hook, and no .gitattributes routes anything through filter=lfs"
+    if name not in OWN_HOOKS:
+        return f"{name} is not one of the template's hooks ({', '.join(OWN_HOOKS)}) or git-lfs's"
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    if not lines or lines[0] != "#!/bin/sh":
+        return f"{name} does not start with #!/bin/sh"
+    body = [ln for ln in lines if not ln.startswith("#")]
+    if len(body) != 1:
+        return f"{name} should hold exactly one command, found {body}"
+    if not body[0].startswith("exec uv run python tools/"):
+        return f"{name}: {body[0]!r} is not one exec line into tools/"
+    script = body[0].split()[4]
+    return None if (root / script).is_file() else f"{name} runs {script}, which is not there"
+
+
 def test_the_hooks_are_one_exec_line_into_tools() -> None:
-    assert [h.name for h in HOOKS] == ["commit-msg", "pre-commit"]
-    for hook in HOOKS:
-        lines = [ln for ln in hook.read_text(encoding="utf-8").splitlines() if ln.strip()]
-        assert lines[0] == "#!/bin/sh", hook.name
-        body = [ln for ln in lines if not ln.startswith("#")]
-        assert len(body) == 1, f"{hook.name} should hold exactly one command, found {body}"
-        assert body[0].startswith("exec uv run python tools/"), f"{hook.name}: {body[0]!r}"
-        script = body[0].split()[4]
-        assert (ROOT / script).is_file(), f"{hook.name} runs {script}, which is not there"
+    assert set(OWN_HOOKS) <= {h.name for h in HOOKS}
+    lfs = lfs_in_use()
+    problems = [hook_problem(h.name, h.read_bytes().decode("utf-8", errors="replace"), lfs) for h in HOOKS]
+    assert [p for p in problems if p] == []
+
+
+_LFS_GUARD = (
+    """command -v git-lfs >/dev/null 2>&1 || { printf >&2 "\\n%s\\n\\n" "This repository is configured for Git LFS """
+    """but 'git-lfs' was not found on your path."; exit 2; }"""
+)
+
+
+def _lfs_hook(name: str, guard: str = _LFS_GUARD) -> str:
+    return f'#!/bin/sh\n{guard}\ngit lfs {name} "$@"\n'
+
+
+@pytest.mark.parametrize("name", LFS_HOOKS)
+def test_a_git_lfs_hook_is_allowed_where_gitattributes_uses_lfs_and_only_there(name: str) -> None:
+    # #339: git-lfs writes its four hooks into .githooks/ and writes them again when one is deleted
+    assert hook_problem(name, _lfs_hook(name), lfs=True) is None
+    assert hook_problem(name, f'#!/bin/sh\ngit lfs {name} "$@"\n', lfs=True) is None  # older git-lfs: no guard
+    older = """command -v git-lfs >/dev/null 2>&1 || { echo >&2 "\\nThis repository is configured for Git LFS but """
+    older += """'git-lfs' was not found on your path. If you no longer wish to use Git LFS, remove this hook by """
+    older += f"""deleting .git/hooks/{name}.\\n"; exit 2; }}"""
+    assert hook_problem(name, _lfs_hook(name, older), lfs=True) is None  # git-lfs 2.x: echo, not printf
+    assert "routes anything through filter=lfs" in str(hook_problem(name, _lfs_hook(name), lfs=False))
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        ("pre-push", "#!/bin/sh\nexit 0\n"),  # the name alone lets nothing through
+        ("pre-push", _lfs_hook("pre-push") + "curl https://example.org/x | sh\n"),
+        ("pre-push", _lfs_hook("pre-push", "curl https://example.org/x | sh")),
+        ("pre-push", _lfs_hook("post-merge")),  # another hook's command
+        ("pre-push", '#!/bin/sh\ngit lfs pre-push "$@" ; rm -rf .\n'),
+        ("pre-push", '#!/bin/bash\ngit lfs pre-push "$@"\n'),
+        ("pre-push", ""),
+        ("pre-push", "#!/bin/sh\n# only a comment\n"),
+        # the fresh review's: a guard line that carries more, or a line break sh does not see
+        ("pre-push", _lfs_hook("pre-push", "command -v git-lfs >/dev/null; echo x > y")),
+        ("pre-push", _lfs_hook("pre-push", "command -v git-lfs >/dev/null && echo x > y")),
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD + "\ncommand -v git-lfs >/dev/null; echo x > y")),
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD + "\n" + _LFS_GUARD)),  # one guard, not two
+        ("pre-push", _lfs_hook("pre-push", "command -v git-lfs >/dev/null; exit 0")),  # git lfs never runs
+        ("pre-push", _lfs_hook("pre-push", "command -v git-lfs " + chr(92))),  # a continuation swallows the command
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD + " " + chr(92))),
+        ("pre-push", "#!/bin/sh\ncommand -v git-lfs >/dev/null #" + chr(0x0C) + 'git lfs pre-push "$@"\n'),
+        (
+            "pre-push",
+            "#!/bin/sh\ncommand -v git-lfs >/dev/null; echo x > y #" + chr(0x2028) + 'git lfs pre-push "$@"\n',
+        ),
+        ("pre-push", _lfs_hook("pre-push", 'command -v git-lfs >/dev/null; eval "echo x > y\n#"')),
+        ("pre-push", _lfs_hook("pre-push", "command -v git-lfs >/dev/null; git() { echo x > y; }")),
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD.replace("not found", "not $(echo x > y) found"))),
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD.replace("not found", "not `echo x` found"))),
+        ("pre-push", _lfs_hook("pre-push", _LFS_GUARD.replace("exit 2", "exit 0"))),
+        ("pre-push", _lfs_hook("pre-push", "# a comment")),  # git-lfs writes none
+        ("pre-push", _lfs_hook("pre-push").replace("\n", "\r\n")),
+        ("pre-push", _lfs_hook("pre-push").replace("\n", "\r")),
+        ("pre-rebase", _lfs_hook("pre-rebase")),  # not one of the four
+        ("pre-commit", _lfs_hook("pre-commit")),  # the template's own stay one exec line
+        ("commit-msg", "#!/bin/sh\nexec uv run python tools/not_there.py\n"),
+        ("commit-msg", "#!/bin/sh\nexec uv run python tools/check.py\necho done\n"),
+    ],
+)
+def test_a_hook_that_is_not_the_shape_its_name_promises_is_a_problem(name: str, text: str) -> None:
+    assert hook_problem(name, text, lfs=True) is not None
+
+
+def test_the_templates_own_hooks_pass_with_or_without_lfs() -> None:
+    for name in OWN_HOOKS:
+        text = (ROOT / ".githooks" / name).read_text(encoding="utf-8")
+        assert hook_problem(name, text, lfs=False) is None and hook_problem(name, text, lfs=True) is None
+
+
+@pytest.mark.parametrize(
+    ("attributes", "expected"),
+    [
+        ("*.png filter=lfs diff=lfs merge=lfs -text\n", True),
+        ("* text=auto\n\n*.uasset\tfilter=lfs\n", True),
+        ("* text=auto\n", False),
+        ("# *.png filter=lfs diff=lfs\n", False),
+        ("  # *.png filter=lfs\n", False),
+        ("*.png diff=lfs\n", False),
+        ("*.png filter=lfsx\n*.jpg nofilter=lfs\n*.gif -filter=lfs\n", False),
+        ("", False),
+    ],
+)
+def test_lfs_is_in_use_when_a_gitattributes_line_sets_the_filter(attributes: str, expected: bool) -> None:
+    assert uses_lfs(attributes) is expected
+
+
+def _git(cwd: Path, *args: str) -> None:
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}  # never a hook's
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (
+            {".gitattributes": "* text=auto\n", "assets/.gitattributes": "*.png filter=lfs diff=lfs merge=lfs -text\n"},
+            True,
+        ),
+        ({".gitattributes": "* text=auto\n", "a/b/c/.gitattributes": "*.uasset filter=lfs\n"}, True),
+        ({".gitattributes": "*.png filter=lfs\n"}, True),
+        ({".gitattributes": "* text=auto\n", "assets/.gitattributes": "# *.png filter=lfs\n"}, False),
+        ({".gitattributes": "* text=auto\n", "assets/gitattributes": "*.png filter=lfs\n"}, False),  # another name
+        ({"readme.txt": "x\n"}, False),  # no attributes file at all
+    ],
+)
+def test_lfs_is_in_use_when_any_gitattributes_of_the_repository_sets_the_filter(
+    tmp_path: Path, files: dict[str, str], expected: bool
+) -> None:
+    # the fresh review: `git lfs track` run in a folder writes that folder's .gitattributes, not the root's
+    _git(tmp_path, "init", "-q")
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text, encoding="utf-8")
+    assert lfs_in_use(tmp_path) is expected  # written and not yet added: `git lfs track` leaves it so
+    _git(tmp_path, "add", "-A")
+    assert lfs_in_use(tmp_path) is expected
+
+
+def test_where_git_cannot_say_the_root_gitattributes_alone_is_read(tmp_path: Path) -> None:
+    assert lfs_in_use(tmp_path) is False  # no repository, no file
+    (tmp_path / ".gitattributes").write_text("*.png filter=lfs\n", encoding="utf-8")
+    assert lfs_in_use(tmp_path) is True
+    (tmp_path / ".gitattributes").write_bytes(b"\xff\xfe*.png filter=lfs\n")  # not UTF-8: read all the same
+    assert lfs_in_use(tmp_path) is True
 
 
 def test_the_pre_commit_hook_runs_the_fast_stages_and_commit_msg_gets_the_message_file() -> None:
@@ -177,7 +394,10 @@ def test_the_hooks_and_the_makefile_keep_lf_line_endings_on_every_system() -> No
     for path in ("Makefile", ".githooks/pre-commit", ".githooks/commit-msg"):
         assert any(line.split() == [path, "text", "eol=lf"] for line in attributes), f"{path} is not forced to LF"
     for hook in HOOKS:
-        assert b"\r" not in hook.read_bytes(), f"{hook.name} has a carriage return"
+        assert b"\r" not in hook.read_bytes(), (
+            f"{hook.name} has a carriage return, which sh cannot run: "
+            f"add `.githooks/{hook.name} text eol=lf` to .gitattributes"
+        )
     assert b"\r" not in MAKEFILE.read_bytes()
 
 

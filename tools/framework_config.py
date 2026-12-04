@@ -518,6 +518,8 @@ class Member:
     ``name`` and ``dependencies`` are normalised as packaging compares distribution names (lower case, runs of ``-``,
     ``_`` and ``.`` as one ``-``); ``packages`` are the top-level packages of its ``src/``, the names its code imports.
     ``authors`` is its manifest's ``[project] authors``, read leniently: absent or not a list is ``()``.
+    ``extras`` are the names under ``[project.optional-dependencies]``, every group together and normalised as
+    ``dependencies`` are: what the member declares and an install may leave out.
     """
 
     path: str
@@ -525,6 +527,7 @@ class Member:
     dependencies: tuple[str, ...]
     packages: tuple[str, ...]
     authors: tuple[Author, ...] = ()
+    extras: tuple[str, ...] = ()
 
 
 _DIST_SEPARATORS_RE = re.compile(r"[-_.]+")
@@ -542,24 +545,33 @@ def _toml_file(path: Path, field: str) -> dict[str, Any]:
         raise ConfigError(field, f"cannot be read: {e}") from e
 
 
+def _requirement_names(entries: object) -> list[str]:
+    """The distribution names of a list of requirement strings; anything else in it, or in its place, is passed
+    over, as a manifest the build would refuse is not this reader's to report."""
+    names: list[str] = []
+    for requirement in entries if isinstance(entries, list) else []:
+        found = _REQUIREMENT_NAME_RE.match(requirement) if isinstance(requirement, str) else None
+        if found:
+            names.append(_distribution_name(found.group(1)))
+    return names
+
+
 def _member_at(root: Path, folder: Path) -> Member:
     rel = folder.relative_to(root).as_posix()
     manifest = _toml_file(folder / "pyproject.toml", f"{rel}/pyproject.toml")
     project = manifest.get("project", {}) if isinstance(manifest.get("project"), dict) else {}
     name = project.get("name") if isinstance(project.get("name"), str) else folder.name
-    dependencies: list[str] = []
-    for requirement in project.get("dependencies", []) if isinstance(project.get("dependencies"), list) else []:
-        found = _REQUIREMENT_NAME_RE.match(requirement) if isinstance(requirement, str) else None
-        if found:
-            dependencies.append(_distribution_name(found.group(1)))
+    optional = project.get("optional-dependencies")
+    groups = list(optional.values()) if isinstance(optional, dict) else []
     raw_authors = project.get("authors")
     authors = raw_authors if isinstance(raw_authors, list) else []
     return Member(
         rel,
         _distribution_name(name),
-        tuple(dependencies),
+        tuple(_requirement_names(project.get("dependencies"))),
         tuple(src_packages(folder / "src")),
         tuple(_author(entry) for entry in authors),
+        tuple(name for group in groups for name in _requirement_names(group)),
     )
 
 

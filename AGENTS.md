@@ -36,7 +36,9 @@ and this is the map. It carries no status, counts or phase; the state is in the 
   to where it was said, in the same session it was said. It is built when a person on the roster says so, when it blocks work in flight, or when it is smaller than the
   conversation about it. Ask "pull it forward now?" in those words before building an Icebox row.
 - **The design chain.** Converse and lock a design, then a spec, then a plan, then test-first code; for anything a person
-  will touch, a UX mock pass comes after the lock and before the spec. A board yes is not a lock.
+  will touch, a UX mock pass comes after the lock and before the spec. A board yes is not a lock. A request that is
+  just the gist is analysed first (options, alternatives, their pros and cons, a recommendation), and the person
+  picks before anything is designed or built.
 - **Two kinds of door.** A two-way door (cheap to reverse) is decided, recorded in the pull request's *Decisions* table,
   and continued past; more than eight in one pull request means split it. A one-way door (expensive to reverse,
   outward-facing, or a person's call) is asked of the person you work for. Anyone on the roster merges, their own work

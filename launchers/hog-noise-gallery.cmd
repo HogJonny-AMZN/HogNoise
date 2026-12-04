@@ -1,1 +1,1 @@
-@uv run hog-noise-gallery %*
+@uv run --project "%~dp0.." hog-noise-gallery %*

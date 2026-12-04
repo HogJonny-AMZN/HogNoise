@@ -110,6 +110,32 @@ def test_the_workflow_has_every_stage_including_the_ux_mock_pass_and_a_persons_m
 
 
 @pins("Docs/standards/workflow.md")
+def test_the_workflow_says_a_gist_is_analysed_first_and_how_to_ask_for_that() -> None:
+    """#357: the rule names what a gist is and the report's five parts, and a person's pick starts the design."""
+    workflow = (STANDARDS / "workflow.md").read_text(encoding="utf-8")
+    flat = " ".join(workflow.split())
+    assert "**A gist is analysed before anything is designed or built.**" in flat
+    assert "a sentence or a few bullets of intent, or when its author calls it one" in flat
+    assert "This looks like just the gist; should I help you think it through?" in flat  # it may ask
+    parts = re.findall(r"^([1-5])\. (.+);?$", workflow.split("The answer to a gist is a report")[1], re.MULTILINE)[:5]
+    assert [number for number, _ in parts] == ["1", "2", "3", "4", "5"]
+    words = ("restated", "alternative", "pros and cons", "open questions", "recommendation")
+    for (_, said), word in zip(parts, words, strict=True):
+        assert word in said, (word, said)
+    assert "The report ends in the recommendation" in flat
+    assert "the person's pick, not the report, starts the design" in flat
+    assert "**How to ask.**" in flat and "This is just the gist, help me think it through." in flat
+
+
+@pins("AGENTS.md")
+def test_the_entry_file_carries_the_gist_rule() -> None:
+    """Every harness reads ``AGENTS.md``; not every one opens the workflow."""
+    flat = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "A request that is just the gist is analysed first" in flat
+    assert "the person picks before anything is designed or built" in flat
+
+
+@pins("Docs/standards/workflow.md")
 def test_the_workflow_names_what_each_record_owns() -> None:
     workflow = (STANDARDS / "workflow.md").read_text(encoding="utf-8")
     owners = re.findall(r"^\| \*\*([^*]+)\*\* \| ", workflow, re.MULTILINE)

@@ -80,7 +80,9 @@ Instruct it to score every applicable metric 1 to 10, mark inapplicable ones `n/
 reading), not modify tracked files, and return the filled output template as its final result. **Fill the template's
 *Error paths* table** for every function the change has that reads the filesystem, runs a subprocess, calls the network
 or parses text it did not write: each case of `testing.md`'s *Error paths* checklist, and the test that covers it or
-"missing". A checklist the reviewer is only told to consult is one a reviewer skips (framework 18, 42 and 43).
+"missing". A checklist the reviewer is only told to consult is one a reviewer skips (the framework
+ledger's entries 18, 42 and 43: *An unmechanised discipline, under pressure*, *A parser of text someone else controls,
+tested only on well-formed input* and *A check that reads the filesystem, tested only on what it could read*).
 
 ## 5. Relay, then act on the findings
 

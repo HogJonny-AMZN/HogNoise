@@ -1,2 +1,2 @@
 #!/bin/sh
-exec uv run hog-noise-emit-shaders "$@"
+exec uv run --project "$(dirname "$0")/.." hog-noise-emit-shaders "$@"

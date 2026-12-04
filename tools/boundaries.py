@@ -21,7 +21,9 @@ project code and needs the environment) and reports, as ``[rule] path:line: deta
 ``app-import``     a package root (``packages/``) imports an app root's package (``apps/``)
 ``app-to-app``     an app root imports another app root's package
 ``experiment-import`` an app or a package imports an experiment's package (``experiments/``)
-``undeclared``     a member imports another member's package that its manifest does not depend on
+``undeclared``     a member imports another member's package that its manifest does not depend on (a
+                   member named in any extra, ``[project.optional-dependencies]``, is depended on: the
+                   import of one an install may leave out is the importer's to guard)
 ``duplicate``      two members provide a package of the same name
 ``unreached``      a ``src/`` with Python under ``apps/``, ``packages/`` or ``experiments/`` that no member reaches
 ``legacy-src``     a root ``src/`` holds a package: the layout before 0.7.0
@@ -341,7 +343,7 @@ def _cycles(graph: dict[str, set[str]]) -> list[list[str]]:
 @dataclass(frozen=True)
 class _Owner:
     """The workspace member a package belongs to: its folder, its kind (``app``, ``package`` or ``experiment``, from the
-    folder's first part) and the distribution names its manifest depends on."""
+    folder's first part) and the distribution names its manifest depends on, its extras' names included."""
 
     path: str
     kind: str
@@ -680,7 +682,7 @@ def scan_workspace(root: Path, layers: fc.LayersConfig | None) -> list[Finding]:
     members."""
     members = fc.workspace_members(root)
     owners = {
-        package: _Owner(m.path, _KINDS.get(m.path.split("/")[0], "other"), m.dependencies, m.name)
+        package: _Owner(m.path, _KINDS.get(m.path.split("/")[0], "other"), m.dependencies + m.extras, m.name)
         for m in members
         for package in m.packages
     }

@@ -30,6 +30,13 @@ reads what tests set runs in the controller, while the tests run in workers, so 
 failure. A time bound measured on an idle machine fails in parallel too, once every core is busy: set it from a
 loaded run, with room, or measure something other than the wall clock. Without pytest-xdist installed, pytest stops with `unrecognized arguments: -n`.
 
+**A test of logging counts the handlers its own code attached, not every handler of a type.** While a test runs,
+pytest keeps handlers of its own on the root logger, a `logging.FileHandler` subclass on the null device among
+them; which runs show it depends on the pytest version and on whether the test is in a parallel worker. So
+`isinstance(handler, logging.FileHandler)` counts pytest's too, and a count that was right in one run is one
+too many in another. Leave pytest's out (`not type(handler).__module__.startswith("_pytest.")`), or compare
+with the handlers that were there before the code ran ([#341](https://github.com/HogJonny-AMZN/ai-first-template/issues/341)).
+
 **`python -m pytest` puts the working directory on `sys.path`. The console script does not, and the console script is what CI
 runs.** So a root-relative import passes locally and fails on CI, and an import failure at collection takes down the whole
 suite, not one file. Run the console script once before pushing anything that imports outside the installed packages.

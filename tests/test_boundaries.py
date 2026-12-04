@@ -697,6 +697,43 @@ def test_importing_a_declared_member_is_not_undeclared(tmp_path: Path) -> None:
     assert _wscan(root, layers) == []
 
 
+def _with_extras(tmp_path: Path, extras: str) -> list[str]:
+    """The ``undeclared`` findings when the app imports the extra member and its manifest ends with ``extras``."""
+    root = _ws(tmp_path)
+    _put(root, f"{EXTRA}/pyproject.toml", _manifest("acme-tools-extra"))
+    _put(root, f"{EXTRA}/src/acme_tools_extra/__init__.py", "")
+    _put(root, f"{APP}/pyproject.toml", _manifest("acme-tools", ("acme-tools-core",)) + extras)
+    _put(root, f"{APP}/src/acme_tools/store.py", "import acme_tools_extra\n")
+    layers = _ws_layers(order=("acme_tools_core", "acme_tools_extra", "acme_tools"))
+    return [f for f in _wscan(root, layers) if f.startswith("[undeclared]")]
+
+
+@pytest.mark.parametrize(
+    "extras",
+    [
+        '\n[project.optional-dependencies]\nfast = ["Acme_Tools.Extra>=0.1"]\n',
+        '\n[project.optional-dependencies]\na = ["numba"]\nb = ["x", "acme-tools-extra[x]; os_name != \'nt\'"]\n',
+    ],
+)
+def test_a_member_declared_in_an_extra_is_not_undeclared(tmp_path: Path, extras: str) -> None:
+    # #349: an optional member-to-member dependency is declared, and its import is the importer's to guard
+    assert _with_extras(tmp_path, extras) == []
+
+
+@pytest.mark.parametrize(
+    "extras",
+    [
+        '\n[project.optional-dependencies]\nfast = ["numba"]\n',  # an extra that names something else
+        'optional-dependencies = "acme-tools-extra"\n',  # not a table
+        '\n[project.optional-dependencies]\nfast = "acme-tools-extra"\n',  # a group that is not a list
+        '\n[project.optional-dependencies]\nfast = [7, ["acme-tools-extra"]]\n',  # entries that are not text
+        '\n[dependency-groups]\ndev = ["acme-tools-extra"]\n',  # a development group is not what the package needs
+    ],
+)
+def test_an_extra_that_does_not_name_the_member_leaves_it_undeclared(tmp_path: Path, extras: str) -> None:
+    assert len(_with_extras(tmp_path, extras)) == 1
+
+
 def test_a_src_no_member_reaches_is_unreached(tmp_path: Path) -> None:
     root = _put(_ws(tmp_path), "apps/acme-web/backend/src/acme_web/__init__.py", "")
     _put(root, "apps/acme-web/backend/pyproject.toml", _manifest("acme-web"))

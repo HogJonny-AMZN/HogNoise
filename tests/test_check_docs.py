@@ -2434,28 +2434,30 @@ def _author_problems(session: str) -> list[str]:
 @pytest.mark.parametrize(
     "hostile",
     [
-        "### a" + " " * 4000 + "x\n**By:** @ada · **Agent:** x\n",
-        "### A\n**By:**" + " " * 4000 + "\n",
-        "### A\n**By:** @ada" + " · " * 2000 + "\n",
-        "**Summary:**" + " " * 4000 + "\n### A\n**By:** @ada · **Agent:** x\n",
-        "### A\n**By:** @ada · **Agent:** x\n**Said by:**" + " @ada" * 3000 + "\n",
+        "### a" + " " * 100_000 + "x\n**By:** @ada · **Agent:** x\n",
+        "### A\n**By:**" + " " * 100_000 + "\n",
+        "### A\n**By:** @ada" + " · " * 50_000 + "\n",
+        "**Summary:**" + " " * 100_000 + "\n### A\n**By:** @ada · **Agent:** x\n",
+        "### A\n**By:** @ada · **Agent:** x\n**Said by:**" + " @ada" * 50_000 + "\n",
     ],
 )
 def test_a_whitespace_heavy_line_cannot_stall_the_check(hostile: str) -> None:
     import time
 
+    # #344: 100,000 where it was 4,000, and 30 s where it was 2: a quadratic reading takes minutes here and this
+    # one a fraction of a second, so a loaded machine cannot fail it and a regression cannot pass it
     started = time.perf_counter()
     _author_problems("**Summary:** s\n" + hostile)
-    assert time.perf_counter() - started < 2.0
+    assert time.perf_counter() - started < 30.0
 
 
 def test_the_entry_scan_is_linear_in_the_number_of_entries() -> None:
     import time
 
-    session = "**Summary:** s\n" + "### A\n**By:** @ada · **Agent:** x\n\nProse.\n" * 6000
+    session = "**Summary:** s\n" + "### A\n**By:** @ada · **Agent:** x\n\nProse.\n" * 60_000
     started = time.perf_counter()
     assert _author_problems(session) == []
-    assert time.perf_counter() - started < 2.0
+    assert time.perf_counter() - started < 60.0  # #344: ten times the entries, thirty times the bound
 
 
 def test_a_summary_of_exactly_two_hundred_characters_passes_and_two_hundred_and_one_does_not() -> None:
@@ -4683,6 +4685,89 @@ def test_a_status_that_names_the_branch_after_its_row_landed_is_a_finding(tmp_pa
 )
 def test_what_is_not_a_branch_after_on_is_not_a_finding(tmp_path: Path, words: str) -> None:
     assert landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01 {words}.")) == []
+
+
+@pytest.mark.parametrize(
+    "status",
+    [
+        "Accepted. Built 2026-10-01 on `feat/thing`; landed 2026-10-02 as #12.",
+        "Accepted; built on the branch `c3b`, landed as [#12](https://example.org/pull/12) and tagged `v0.3.0`.",
+        "Accepted by the merge of #11; built 2026-10-01 on `feat/thing`, its notes at the end; landed\n2026-10-02 as [#12](https://example.org/pull/12).",
+        "Accepted. Built on `feat/thing`, LANDED as #12.",
+        "Accepted. Built on `feat/thing`; landed as [PR #12](https://example.org/pull/12).",
+        "Accepted. Built on `feat/thing` and landed as PR #12.",
+        "Accepted. Built on `feat/thing`, then landed as pull request #12.",
+        'Accepted. Built on `feat/thing` ("the renderer"); landed as #12.',  # a quotation that closes before it
+        "Accepted. Built on `feat/thing`; it's landed as #12.",  # a contraction that is no negation
+    ],
+)
+def test_a_branch_named_before_the_status_says_it_landed_as_a_number_is_history(tmp_path: Path, status: str) -> None:
+    # #346: "built on `x`; landed as #N" says how the work landed, which is what the finding asks for
+    assert landed_docs(tmp_path, _landed_doc(status)) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "said"),
+    [
+        ("Accepted. Built on `feat/thing`; landed.", "feat/thing"),  # no number
+        ("Accepted. Built on `feat/thing`; landed 2026-10-02.", "feat/thing"),
+        ("Accepted. Landed as #12; the rest continues on `feat/more`.", "feat/more"),  # named after it landed
+        ("Accepted. Built on `feat/thing`. Not landed. Filed as #9.", "feat/thing"),  # another sentence's number
+        ("Accepted. Built on `feat/thing`; `landed as #12` is what it will say.", "feat/thing"),  # in a code span
+        ("Accepted. Built on `feat/thing`; landed as number 12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; unlanded as #12.", "feat/thing"),
+        # the fresh review's: the landing is another sentence's, or is not a landing
+        ("Accepted. Step 2 continues on `feat/more`. Step 1 landed as #12.", "feat/more"),
+        ("Accepted. Open on the branch `wip`. Unrelated: the design landed as #3.", "wip"),
+        ("Accepted. Built on `feat/thing`; not landed as #12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; it has not yet landed as #12.", "feat/thing"),
+        ("Accepted. Work is on `feat/thing`; to be landed as #12.", "feat/thing"),
+        ("Accepted. Work is on `feat/thing` and will be landed as #12 next week.", "feat/thing"),
+        ("Accepted. Work is on `feat/thing`; never landed as #12, which was closed.", "feat/thing"),
+        ("Accepted. Resume on `feat/thing`: what landed as #12 was reverted in #13.", "feat/thing"),
+        ("Accepted. Still open on `feat/thing`, unlike the spec, which landed as #12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing` <!-- landed as #12 -->.", "feat/thing"),
+        ('Accepted. Built on `feat/thing`; "landed as #12" is what it should say.', "feat/thing"),
+        ("Accepted. Built on `feat/thing`; see [why](https://example.org/landed as #12).", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; landed on the board as #7 of the queue.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; if landed as #12 it closes.", "feat/thing"),
+        # Copilot's, on the pull request: a quotation with a subject, and a contraction
+        ('Accepted. Work on `feat/thing`; "Work landed as #12" is the desired status.', "feat/thing"),
+        (
+            "Accepted. Work on `feat/thing`; " + chr(0x201C) + "Work landed as #12" + chr(0x201D) + " is the aim.",
+            "feat/thing",
+        ),
+        ("Accepted. Built on `feat/thing`; it hasn't landed as #12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; it hasn" + chr(0x2019) + "t landed as #12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; it wasn't landed as #12.", "feat/thing"),
+        ("Accepted. Built on `feat/thing`; it cannot have landed as #12.", "feat/thing"),
+    ],
+)
+def test_a_branch_is_still_a_finding_where_the_status_does_not_say_it_landed_as_a_number_after_it(
+    tmp_path: Path, status: str, said: str
+) -> None:
+    found = landed_docs(tmp_path, _landed_doc(status))
+    assert len(found) == 1 and f"`{said}`" in found[0].detail, [str(f) for f in found]
+
+
+def test_each_branch_is_judged_by_its_own_sentence(tmp_path: Path) -> None:
+    status = "Accepted. Built on `feat/a`; landed as #12. Follow-up on `feat/b`. That also landed as #13."
+    found = landed_docs(tmp_path, _landed_doc(status))
+    assert len(found) == 1 and "`feat/b`" in found[0].detail, [str(f) for f in found]
+
+
+def test_a_status_that_says_it_landed_and_is_in_review_is_still_a_finding(tmp_path: Path) -> None:
+    found = landed_docs(tmp_path, _landed_doc("Accepted. Built on `feat/thing`, in review; landed as #12."))
+    assert len(found) == 1 and "`in review`" in found[0].detail
+
+
+def test_a_long_status_of_landed_words_is_read_in_linear_time(tmp_path: Path) -> None:
+    import time
+
+    status = "Accepted. Built on `feat/thing`; " + "landed as " * 40_000
+    started = time.perf_counter()
+    assert len(landed_docs(tmp_path, _landed_doc(status))) == 1
+    assert time.perf_counter() - started < 60.0
 
 
 def test_one_status_line_with_a_phrase_and_a_branch_is_two_findings(tmp_path: Path) -> None:

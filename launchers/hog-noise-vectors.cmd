@@ -1,1 +1,1 @@
-@uv run hog-noise-vectors %*
+@uv run --project "%~dp0.." hog-noise-vectors %*

@@ -232,6 +232,23 @@ def checkout_payload(upstream: Upstream, tag: str, dest: Path) -> Path:
     return dest / "payload"
 
 
+def exit_note(code: int) -> str:
+    """What a failure's message adds when ``code`` is the system's and not the command's (#344), or nothing.
+
+    On Windows an exit code of ``0xC0000000`` or above is an NTSTATUS error: the system stopped the process.
+    ``0xC000012D`` (no memory left to commit) was seen from a child on a loaded machine, with nothing printed, and
+    read as the command failing. Python may give such a code as a negative number; a small negative one is a
+    POSIX signal and gets no note.
+    """
+    unsigned = code + 0x100000000 if code < -0xFF else code
+    if not 0xC0000000 <= unsigned <= 0xFFFFFFFF:
+        return ""
+    return (
+        f", 0x{unsigned:08X}: the system stopped the process (on Windows a code of 0xC0000000 or above is the "
+        "system's, such as memory running out on a loaded machine), so run it again before reading the command"
+    )
+
+
 def make_repository(upstream: Upstream, tag: str, base: Path, answers: dict | None = None) -> Path:
     """A repository made from ``tag``'s payload with that payload's ``init new``, committed on ``main``, with a git
     identity configured in it. The tag's own ``tools/init.py`` runs, in a child process (``-B``: no ``__pycache__`` in
@@ -252,7 +269,9 @@ def make_repository(upstream: Upstream, tag: str, base: Path, answers: dict | No
         timeout=120,
         check=False,
     )
-    assert made.returncode == 0, f"init new from {tag} failed ({made.returncode}):\n{made.stdout}\n{made.stderr}"
+    assert made.returncode == 0, (
+        f"init new from {tag} failed ({made.returncode}){exit_note(made.returncode)}:\n{made.stdout}\n{made.stderr}"
+    )
     git(target, "init", "-q", "-b", "main")
     git(target, "config", "user.name", IDENTITY[0])
     git(target, "config", "user.email", IDENTITY[1])
