@@ -1,2 +1,2 @@
 #!/bin/sh
-exec uv run hog-noise-measure-gpu "$@"
+exec uv run --project "$(dirname "$0")/.." hog-noise-measure-gpu "$@"

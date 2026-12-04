@@ -29,6 +29,7 @@
 | [standards/python-project.md](standards/python-project.md), [testing-project.md](standards/testing-project.md), [definition-of-done-project.md](standards/definition-of-done-project.md) | HogNoise's additions to the template's standards: the package boundary, the vectors as the oracle, claims that follow the vectors |
 | [plan/board/README.md](plan/board/README.md) | how a board row is written |
 | [standards/layout.md](standards/layout.md) | adding an app or a library, or asking where code lives: the workspace members (the library is `packages/python/hog-noise/`) |
+| [standards/workflow.md](standards/workflow.md), *How to ask* | asking for something you have not thought through yet: say it is just the gist, and the answer is the options, their pros and cons and a recommendation, not a build |
 | [standards/compatibility-matrix.md](standards/compatibility-matrix.md) | which coding harnesses the framework supports, and how well |
 | [standards/compatibility-matrix-project.md](standards/compatibility-matrix-project.md) | the DCC hosts HogNoise imports into, on their own Python and numpy: the floors, the CI points, what is supported |
 | [standards/harness-probes.md](standards/harness-probes.md) | the conformance probe each enabled harness must pass |

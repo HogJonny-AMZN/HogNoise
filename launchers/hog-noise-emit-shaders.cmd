@@ -1,1 +1,1 @@
-@uv run hog-noise-emit-shaders %*
+@uv run --project "%~dp0.." hog-noise-emit-shaders %*
