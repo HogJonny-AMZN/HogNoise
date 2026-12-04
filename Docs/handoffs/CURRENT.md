@@ -16,13 +16,7 @@ call with more points than the device binds in one buffer (2,147,483,644 bytes o
 before any upload, with a `ValueError` naming the method, the most points it takes and the adapter; before, wgpu
 refused it in its own terms, after the axes were uploaded. **That was the last of the four the owner set before PyPI;
 the release waits on the owner's go and credentials.** Ledger P-30 records the plan's "before any upload" claim, which
-its first trial could not test and Copilot's review caught. Before it, the same day: **the HLSL runs**
-([PR #59](https://github.com/HogJonny-AMZN/HogNoise/pull/59), `3a83792`). `noise.hlsl`, compiled by FXC `cs_5_0` and DXC
-`cs_6_0`, runs on WARP through D3D11 and D3D12 in a C++ harness written from the shaders README, and passes every hog
-case within `wgpu.json` unmodified, locally and in CI's new `hlsl` job. That meets the PyPI condition's HLSL; the
-release is still the owner's go. Next was [the buffer limit](../plan/board/2026-11-21-a-call-past-the-devices-buffer-limit.md),
-then PyPI on the owner's go; [the SPIR-V on lavapipe](../plan/board/2026-11-23-the-emitted-spirv-runs-on-lavapipe.md)
-has its plan to write. Before it, the same day: **the fresh-sample bounds landed** ([PR #58](https://github.com/HogJonny-AMZN/HogNoise/pull/58), `8e77673`). Tolerance
+its first trial could not test and Copilot's review caught. Before it, the same day: **the HLSL runs** ([PR #59](https://github.com/HogJonny-AMZN/HogNoise/pull/59), `3a83792`; the journal has it). Before it: **the fresh-sample bounds landed** ([PR #58](https://github.com/HogJonny-AMZN/HogNoise/pull/58), `8e77673`). Tolerance
 format 2: a continuous rule's tight bound, from the vectors, is held for the fraction measured on 65,536 fresh points a
 case (at most 0.9999) under a ceiling of 1e-2 a unit; the far probe passes 246 of 246 inside the range on three
 adapters; ledger P-28. Its plan merged in [PR #56](https://github.com/HogJonny-AMZN/HogNoise/pull/56) (`620750a`), form C2 on the owner's "I'll take your best
@@ -129,6 +123,11 @@ holds. A person's session truth (their branch, what is mid-build, what their nex
   HogSDF does not import `hog_noise`; its samplers mirror HogNoise's calls (its `ADR-2026-11-30-samplers-mirror-hognoise`).
   When a change lands that adds or changes a call, or a field of a public parameter record, tell HogSDF's session what it
   means there; with no session running, say so to the owner rather than skip it.
+- **Reply to and resolve every automated review thread, whenever possible** (2026-12-04, on
+  [PR #84](https://github.com/HogJonny-AMZN/HogNoise/pull/84)): *"always reply to and resolve copilot reviews when
+  possible; make this a durable and shared project memory"*. Check for the review after a push; reply with the evidence,
+  and resolve, unasked. A go still pending (to file upstream, say) is no reason to leave a thread open; only a question to
+  the owner is. LargeWorlds' `owner-preferences.md` holds the same.
 - **The outcome the work is for** (2026-11-13): "the outcome driven value stream is the most modern and every
   language version of fastnoise". A change earns its place by moving toward that: a more modern FastNoise, in more
   of its languages, each checked against the same vectors.
