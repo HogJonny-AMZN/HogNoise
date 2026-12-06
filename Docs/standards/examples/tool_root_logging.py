@@ -22,8 +22,8 @@ if sys.platform != "win32":
     import fcntl  # Linux and macOS delete a file another process holds open: a lock is what marks it in use
 
 _MODULE_NAME = "acme_viewer.main"  # the import path, under the tool-root logger
-__version__ = "0.1.4"
-__updated__ = "2026-12-03"
+__version__ = "0.1.5"
+__updated__ = "2026-12-04"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 _TOOL_LOGGER = _LOGGER  # the same logger, for messages meant for users
 
@@ -37,6 +37,7 @@ _HOLD_TRIES = 5  # attempts at locking a launch file another instance's prune ho
 _FORMAT = "%(asctime)s [%(levelname)s][%(name)s] >> %(message)s ::(%(filename)s:%(lineno)d)"
 _MARK = "_acme_viewer_handler"  # set on each handler this module attaches
 _OWNER_MARK = "_process_owner_handler"  # the same in every App: the one console handler on Python's root
+_LIBRARY_MARK = "_shared_library_console_handler"  # the same in every App: a shared library's one console handler
 _STAMP = r"[0-9]{8}T[0-9]{12}Z"  # a launch's UTC time, to the microsecond: names sort as times (ASCII digits only)
 # Every character str.splitlines() breaks on, shown on the console as its escape (a line feed as the two characters \n)
 _BREAKS = {ord(c): ascii(c)[1:-1] for c in "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"}
@@ -176,8 +177,9 @@ def _launch_file(folder: Path) -> tuple[Path, bool]:
 
 
 def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_dir: Path | None = None) -> Path:
-    """Configure the tool-root logger, each shared library's root (once per process) and, when this App owns the
-    process, the third-party cap. Returns this launch's log file.
+    """Configure the tool-root logger, each shared library's root (its file once per process, its console handler
+    as the console is on this call) and, when this App owns the process, the third-party cap. Returns this launch's
+    log file.
 
     Exactly one App in a process passes ``owns_process=True``: the one that started it. Inside a host it is False.
 
@@ -213,14 +215,36 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
             stage(_logging.FileHandler(path, encoding="utf-8"), _logging.DEBUG, plain),
         ]
         libraries: dict[str, list[_logging.Handler]] = {}
-        for name in _SHARED_LIBRARIES:  # once per process: the first App to configure it wins
-            if getattr(_logging.getLogger(name), "_configured_by", None) is None:
+        library_consoles: dict[str, list[_logging.Handler]] = {}
+        for name in _SHARED_LIBRARIES:  # its file once per process: the first App to configure it wins
+            library = _logging.getLogger(name)
+            if getattr(library, "_configured_by", None) is None:
                 libraries[name] = [
                     stage(
                         _logging.FileHandler(folder / f"{name}-{path.name}", encoding="utf-8"), _logging.DEBUG, plain
                     ),
-                    *on_console(_logging.WARNING),
                 ]
+                library_consoles[name] = on_console(_logging.WARNING)
+                continue
+            # Configured already, by this App or another: its console handler follows the console as it is now
+            # (#382), found by a marker that is the same in every App. An unmarked stream handler that is not a
+            # file's is an older copy's or a host's, of whatever class, and cannot be told apart: it stays, and
+            # nothing is added beside it. A marked one that no longer follows the console goes either way.
+            ours = [h for h in library.handlers if getattr(h, _LIBRARY_MARK, False)]
+            unmarked = [
+                h
+                for h in library.handlers
+                if isinstance(h, _logging.StreamHandler) and not isinstance(h, _logging.FileHandler) and h not in ours
+            ]
+            current = all(h.stream is sys.stderr for h in ours)
+            if unmarked:
+                if ours and (sys.stderr is None or not current):
+                    library_consoles[name] = []
+            elif len(ours) != (sys.stderr is not None) or not current:
+                library_consoles[name] = on_console(_logging.WARNING)
+        for handlers in library_consoles.values():
+            for handler in handlers:
+                setattr(handler, _LIBRARY_MARK, True)
         # Python's root shows a capped vendor's warnings in this App's format, never its INFO
         owner = on_console(_logging.WARNING) if owns_process else None
         # lifted, the vendor's DEBUG records go to this launch's file, which then holds what the SDK logs (request
@@ -256,6 +280,8 @@ def configure_logging(*, verbose: bool = False, owns_process: bool = True, log_d
         for handler in handlers:
             library.addHandler(handler)
         library._configured_by = _TOOL_NAME  # type: ignore[attr-defined]
+    for name, handlers in library_consoles.items():
+        _replace_handlers(_logging.getLogger(name), handlers, mark=_LIBRARY_MARK)
     root = _logging.getLogger()
     if owner is not None:
         # The owner's marker is the same in every App, so a second App that (wrongly) also owns the process replaces

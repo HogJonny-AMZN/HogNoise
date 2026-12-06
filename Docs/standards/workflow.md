@@ -35,7 +35,7 @@ result that would stop the work are stated first, the code is frozen under `Spik
 written up in the spike's README, and nothing in production imports it. A **roadmap** is the order of tracks and phases; the
 **board** is the status of each.
 
-A board yes is not a lock. A row with a cost and a verdict is permission to open the conversation, not the design.
+A board yes is not a lock. A ticket with a cost and a verdict is permission to open the conversation, not the design.
 
 **A gist is analysed before anything is designed or built.** A request is a gist when it is a sentence or a few
 bullets of intent, or when its author calls it one ("this is just the gist", "help me think it through"). It is
@@ -94,21 +94,40 @@ A program of several increments has several records, and each owns one thing. Du
 
 ## Standing rules at every stage
 
-- **A mentioned feature is not a work order.** Search the board first (the row files under `Docs/plan/board/`, or the
+- **A mentioned feature is not a work order.** Search the board first (the ticket files under `Docs/plan/board/`, or the
   rendered page), so two people do not start one idea. It goes on the board's Icebox with a cost (a number and its unit, or `unsized: <reason>` when no one can size it yet), a reason it
   is not built now and a verdict, and the idea links to where it was said (the journal entry, design, spec or pull request;
-  a pull request or issue as its full URL), unless a person on the roster says build it or it blocks work in flight. Ask "pull it forward now?" before building an Icebox row.
-  Pulling it forward moves its row file to *Now* (the board README, *Moving a row*); it never writes a second row. A
-  row whose decision waits on other work says so in a `Waits on` line that links that row.
-- **A row's id is its file name, and every artifact names it.** The id is the row file's name without `.md`
-  (`YYYY-MM-DD-<slug>`, the **UTC** day it was written, as a journal file's time is UTC); once the row is on the
-  default branch its file is never renamed or deleted, though its title may change (`row-kept`). Every design, spec
-  and plan names its row in a `**Board:**` header line, ``**Board:** [`<id>`](<the row file>)``, or
-  `**Board:** none (reason)`; an ADR, a journal entry and a pull request may (`row-ref`). The board page lists each
-  row's artifacts. When you mention a row, give its id beside its title.
+  a pull request or issue as its full URL), unless a person on the roster says build it or it blocks work in flight. Ask "pull it forward now?" before building an Icebox ticket.
+  Pulling it forward moves its ticket file to *Now* (the board README, *Moving a ticket*); it never writes a second ticket. A
+  ticket whose decision waits on other work says so in a `Waits on` line that links that ticket.
+- **A ticket's id is its file name, and every artifact names it.** The id is the ticket file's name without `.md`
+  (`YYYY-MM-DD-<slug>`, the **UTC** day it was written, as a journal file's time is UTC); once the ticket is on the
+  default branch its file is never renamed or deleted, though its title may change (`ticket-kept`). Every design, spec
+  and plan names its ticket in a `**Board:**` header line, ``**Board:** [`<id>`](<the ticket file>)``, or
+  `**Board:** none (reason)`; an ADR, a journal entry and a pull request may (`ticket-ref`). The board page lists each
+  ticket's artifacts. When you mention a ticket, give its id beside its title.
+- **Every reference is a link that opens.** The person who merges reviews by opening what is mentioned; a bare number
+  or a file name makes them go looking.
+  - In a reply to a person, a pull request's description, and a comment on a pull request or an issue, **every pull
+    request and every issue mentioned is a link to it**, never a bare `#12`. The one exception is the `Closes #N` line,
+    which stays bare because that is what closes the issue.
+  - There too, **every document or artifact mentioned** (a design, the handoff, a journal entry, a ticket, a log, a
+    source file) **is a link to the file itself on its branch**, so the reader sees the file and not a diff: on GitHub,
+    `https://<host>/<owner>/<repo>/blob/<branch>/<path>`. A file that exists only on an open pull request's branch
+    links that branch; once the pull request merges, link the default branch. A relative link does not do it: a
+    description does not resolve one against the repository's files, so it opens nothing.
+  - **Inside the repository's own files, a link to another of its files stays relative**, because the docs check
+    verifies those. A file in another repository is linked by its address on its branch.
+- **Independent, decided tickets are built as one batch.** A gate run, a CI run and a person's read cost about the same
+  whether a pull request holds one change or six, so tickets that are independent of each other and already decided (a
+  fix whose issue names it, a change whose design, spec or plan is accepted) share one branch, one gate run, one CI
+  run and one read by a person, with a block per ticket in the description. Three kinds of change never go in a batch:
+  a one-way door; a rename or a rewrite across many files; and a change to the gate, a check or the CI workflow,
+  which can hide a fault in every other ticket. A batch stops at six tickets or eight decisions, whichever comes first, and
+  its release tier is its highest ticket's. The procedure is the `batch` skill.
 - **The board holds this repository's work.** An idea whose change is in another repository (its layout, its retrofit, a
-  standard only it and its siblings use) goes on that repository's board, wherever it was said. A row here may name another
-  repository as the evidence for a change to this one, and links to that repository's row when this one waits on it.
+  standard only it and its siblings use) goes on that repository's board, wherever it was said. A ticket here may name another
+  repository as the evidence for a change to this one, and links to that repository's ticket when this one waits on it.
 - **Two-way doors are decided and recorded in the pull request's *Decisions* table; one-way doors are asked.** The autonomy
   protocol is in [definition-of-done.md](definition-of-done.md).
 - **Never stop a process you did not start.**

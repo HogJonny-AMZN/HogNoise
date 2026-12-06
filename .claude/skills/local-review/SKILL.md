@@ -72,6 +72,11 @@ continuing. Its brief contains:
 - The discovered standards, or their relevant sections, quoted.
 - The gathered scope for the mode, including the gate and hygiene results.
 
+**When you cannot start one** (no subagent, no second session, no other model): do not review your own work in the
+context that wrote it and call it this review. Say that the review is owed and was not run, keep the pull request a
+draft, and ask a person on the roster, by name, to start a reviewer with this brief. "Not run" on a significant
+increment is a pull request that is not ready, not a note for whoever merges.
+
 **Leave out your own summary of the change and your reasoning for it**: the reviewer judges the code, and a curated account
 contaminates exactly the fresh eyes this review exists for.
 

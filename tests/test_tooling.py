@@ -499,16 +499,180 @@ def test_the_step_splitter_keeps_a_steps_keys_together() -> None:
     assert workflow_steps(two_jobs) == ["      - run: uv x", "      - run: uv y"]
 
 
-def test_no_stage_step_can_fail_silently_or_be_skipped() -> None:
-    """A stage with ``continue-on-error`` or an ``if:`` stays green in CI while it fails or never runs."""
+def _job(text: str, name: str) -> str:
+    """The text of one job under ``jobs:``, from its key to the next job's key or the end of the file."""
+    lines = text.splitlines()
+    key = f"  {name}:"
+    assert key in lines, f"no {name!r} job in the workflow"
+    body = [key]
+    for line in lines[lines.index(key) + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= 2 and not line.lstrip().startswith("#"):
+            break  # the next job, or a top-level key
+        body.append(line)
+    return "\n".join(body)
+
+
+#: The one condition a stage step may carry, and only the tests stage: a pull request that changes only records
+#: skips the suite (Docs/standards/ci.md, tools/records_only.py; #295).
+RECORDS_ONLY_IF = "steps.changes.outputs.records_only != 'true'"
+RECORDS_ONLY_COMMAND = "uv run --no-sync python tools/records_only.py"
+_KEY_RE = r"^\s*(?:- )?{key}\s*:\s*(.*?)\s*$"
+
+
+def _values(step: str, key: str) -> list[str]:
+    """The values a step gives ``key``, one for each line that sets it."""
+    return re.findall(_KEY_RE.format(key=re.escape(key)), step, flags=re.MULTILINE)
+
+
+def _tests_command() -> str | None:
+    return next((check.shell_form(s.argv) for s in check.stages(ROOT) if s.name == "tests"), None)
+
+
+def guarded_stage_steps(text: str) -> list[str]:
+    """The stage steps of a workflow that can fail silently or be skipped: any with ``continue-on-error``, and any
+    with an ``if:``, except that the tests stage may carry exactly ``RECORDS_ONLY_IF``, once."""
     stages = set(_stage_commands())
-    guarded = [
-        step
-        for step in workflow_steps(WORKFLOW.read_text(encoding="utf-8"))
-        if set(workflow_commands(step)) & stages
-        and re.search(r"^\s*(?:- )?(?:continue-on-error|if)\s*:", step, flags=re.MULTILINE)
-    ]
+    guarded = []
+    for step in workflow_steps(text):
+        commands = set(workflow_commands(step))
+        if not commands & stages:
+            continue
+        conditions = _values(step, "if")
+        # the tests stage alone: a step that runs another stage beside it would skip that stage too
+        allowed = (commands & stages) == {_tests_command()} and conditions == [RECORDS_ONLY_IF]
+        if _values(step, "continue-on-error") or (conditions and not allowed):
+            guarded.append(step)
+    return guarded
+
+
+def records_step_problems(text: str) -> list[str]:
+    """What is wrong with the *Records only* step of a workflow whose tests step waits on it, or ``[]``.
+
+    A repository's workflow is its own: one that has not copied the step, and one that copied it and took the
+    ``if:`` off the tests step again, are both asked nothing. Where the ``if:`` is, the step it reads must be whole,
+    or the suite is skipped on an answer nothing gave."""
+    steps = workflow_steps(_job(text, "check") if "  check:" in text.splitlines() else text)
+    waiting = [i for i, step in enumerate(steps) if RECORDS_ONLY_IF in _values(step, "if")]
+    if not waiting:
+        return []
+    deciding = [i for i, step in enumerate(steps) if _values(step, "id") == ["changes"]]
+    if len(deciding) != 1:
+        return [f"the tests step waits on steps.changes, and {len(deciding)} steps have `id: changes` (want one)"]
+    step = steps[deciding[0]]
+    problems = []
+    if deciding[0] > waiting[0]:
+        problems.append("the step with `id: changes` comes after the step that waits on it")
+    if _values(step, "if") != ["github.event_name == 'pull_request'"]:
+        problems.append("its `if:` is not `github.event_name == 'pull_request'`")
+    for name in ("base", "head"):
+        if _values(step, name.upper()) != [f"${{{{ github.event.pull_request.{name}.sha }}}}"]:
+            problems.append(f"its env does not take {name.upper()} from the pull request's {name} commit")
+    commands = workflow_commands(step)
+    if commands != [RECORDS_ONLY_COMMAND]:
+        problems.append(f"its run line is not `{RECORDS_ONLY_COMMAND}` alone: {commands}")
+    if any("$" in command for command in commands):
+        problems.append("its run line holds a `$`: the commits reach the tool through the environment only")
+    return problems
+
+
+def test_no_stage_step_can_fail_silently_or_be_skipped() -> None:
+    """A stage with ``continue-on-error`` or an ``if:`` stays green in CI while it fails or never runs. The one
+    ``if:`` allowed is the tests stage's, for a pull request that changes only records."""
+    guarded = guarded_stage_steps(WORKFLOW.read_text(encoding="utf-8"))
     assert guarded == [], f"a stage step that can fail silently or be skipped: {guarded}"
+
+
+def test_the_records_only_step_is_whole_where_the_tests_step_waits_on_it() -> None:
+    assert records_step_problems(WORKFLOW.read_text(encoding="utf-8")) == []
+
+
+_RECORDS_STEP = """\
+      - name: Records only
+        id: changes
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: uv run --no-sync python tools/records_only.py
+"""
+
+
+def _a_workflow(records_step: str = "", tests_if: str = "", lint_extra: str = "") -> str:
+    """A workflow's text with every stage of the check runner, the tests step carrying ``tests_if``."""
+    text = "jobs:\n  check:\n    steps:\n      - name: Set up Python\n        run: uv python install\n"
+    text += records_step + "      - name: Sync dependencies\n        run: uv sync --group dev\n"
+    for stage in check.stages(ROOT):
+        text += f"      - name: {stage.name}\n"
+        if stage.name == "tests" and tests_if:
+            text += f"        if: {tests_if}\n"
+        if stage.name == "lint":
+            text += lint_extra
+        text += f"        run: {check.shell_form(stage.argv)}\n"
+    return text + "  commits:\n    if: github.event_name == 'pull_request'\n    steps:\n      - run: uv x\n"
+
+
+def _needs_a_tests_stage() -> None:
+    if _tests_command() is None:
+        pytest.skip("the check runner has no tests stage here, so no step can wait on the records-only answer")
+
+
+def test_the_allowed_condition_does_not_cover_a_step_that_runs_another_stage_too() -> None:
+    # the fresh review's: one step whose block runs the docs check and the tests, under the `if:`, was accepted, and
+    # a records-only pull request would then skip the docs check, the one stage that reads a record
+    _needs_a_tests_stage()
+    stages = _stage_commands()
+    block = "".join(f"          {command}\n" for command in stages)
+    text = f"jobs:\n  check:\n    steps:\n      - name: All\n        if: {RECORDS_ONLY_IF}\n        run: |\n{block}"
+    assert len(guarded_stage_steps(text)) == 1
+    tests_and_one_more = [stages[0], _tests_command()]
+    block = "".join(f"          {command}\n" for command in tests_and_one_more)
+    text = f"jobs:\n  check:\n    steps:\n      - name: Two\n        if: {RECORDS_ONLY_IF}\n        run: |\n{block}"
+    assert len(guarded_stage_steps(text)) == (1 if stages[0] != _tests_command() else 0)
+
+
+def test_the_workflow_tests_hold_in_each_repository_a_workflow_can_be_in() -> None:
+    _needs_a_tests_stage()
+    # as it is in a repository that has not copied the step; with the step and the `if:`; with the step, the `if:`
+    # taken off again: nothing is wrong with any of the three
+    for text in (_a_workflow(), _a_workflow(_RECORDS_STEP, RECORDS_ONLY_IF), _a_workflow(_RECORDS_STEP)):
+        assert guarded_stage_steps(text) == [] and records_step_problems(text) == [], text
+    # the `if:` and no step: the suite would be skipped on an answer nothing gave... or never, which hides the fault
+    assert "0 steps have `id: changes`" in records_step_problems(_a_workflow("", RECORDS_ONLY_IF))[0]
+    # any other condition on the tests step fails as before, `if: false` included
+    for condition in ("false", "always()", RECORDS_ONLY_IF + " || true", "${{ " + RECORDS_ONLY_IF + " }}"):
+        assert len(guarded_stage_steps(_a_workflow(_RECORDS_STEP, condition))) == 1, condition
+    # the allowed condition on another stage, and `continue-on-error` anywhere, fail as before
+    assert len(guarded_stage_steps(_a_workflow(lint_extra=f"        if: {RECORDS_ONLY_IF}\n"))) == 1
+    assert len(guarded_stage_steps(_a_workflow(lint_extra="        continue-on-error: true\n"))) == 1
+    twice = _a_workflow(_RECORDS_STEP, RECORDS_ONLY_IF + "\n        if: false")
+    assert len(guarded_stage_steps(twice)) == 1  # two conditions on the tests step
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("        id: changes\n", "", "0 steps have `id: changes`"),
+        ("if: github.event_name == 'pull_request'", "if: always()", "its `if:` is not"),
+        ("        if: github.event_name == 'pull_request'\n", "", "its `if:` is not"),
+        ("pull_request.base.sha", "pull_request.head.sha", "does not take BASE"),
+        ("          HEAD: ${{ github.event.pull_request.head.sha }}\n", "", "does not take HEAD"),
+        ("tools/records_only.py", 'tools/records_only.py --base "$BASE"', "its run line is not"),
+        ("tools/records_only.py", "tools/records_only.py ${{ github.head_ref }}", "holds a `$`"),
+        ("uv run --no-sync python", "uv run python", "its run line is not"),
+    ],
+)
+def test_a_records_only_step_that_is_not_whole_is_a_problem(old: str, new: str, problem: str) -> None:
+    _needs_a_tests_stage()
+    assert old in _RECORDS_STEP
+    problems = records_step_problems(_a_workflow(_RECORDS_STEP.replace(old, new), RECORDS_ONLY_IF))
+    assert any(problem in found for found in problems), problems
+
+
+def test_a_second_changes_step_and_one_after_the_tests_are_problems() -> None:
+    _needs_a_tests_stage()
+    assert "2 steps have" in records_step_problems(_a_workflow(_RECORDS_STEP * 2, RECORDS_ONLY_IF))[0]
+    late = _a_workflow("", RECORDS_ONLY_IF).replace("  commits:", _RECORDS_STEP + "  commits:")
+    assert "comes after the step that waits on it" in records_step_problems(late)[0]
 
 
 def test_the_matrix_lists_both_systems_and_the_job_reads_the_repository_only() -> None:
@@ -604,20 +768,8 @@ def test_the_workflow_runs_on_pushes_to_the_projects_own_default_branch(tmp_path
     assert f"branches: [{branch}]" in text and "{{" not in text.replace("${{", "")
 
 
-# ---- the commits job: the one CI check that is not a stage (Docs/standards/ci.md)
-def _job(text: str, name: str) -> str:
-    """The text of one job under ``jobs:``, from its key to the next job's key or the end of the file."""
-    lines = text.splitlines()
-    key = f"  {name}:"
-    assert key in lines, f"no {name!r} job in the workflow"
-    body = [key]
-    for line in lines[lines.index(key) + 1 :]:
-        if line.strip() and len(line) - len(line.lstrip()) <= 2 and not line.lstrip().startswith("#"):
-            break  # the next job, or a top-level key
-        body.append(line)
-    return "\n".join(body)
-
-
+# ---- the commits job: a CI check that is not a stage; the other step that is none, Records only, decides and
+# judges nothing (Docs/standards/ci.md)
 def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     job = _job(WORKFLOW.read_text(encoding="utf-8"), "commits")
     assert "if: github.event_name == 'pull_request'" in job

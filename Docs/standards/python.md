@@ -18,6 +18,9 @@ wraps those. Dependencies are managed with `uv`; run everything with `uv run`.
 ## Module header
 
 Every module starts with a docstring naming the project and the package path, then the metadata, then the logger.
+When the project's name and the one line do not fit the line together, the name stands on a line of its own with
+its colon, and the one line follows on the next (the seeded modules are written that way, since a name may be 80
+characters).
 
 ```python
 """
@@ -139,7 +142,9 @@ From one repository's production use, not the three-repository core: most Apps n
      variable that is unset, empty or relative is not used;
    - **each shared library's root**, configured once per process, by the first App to configure it. It writes its own
      files (`<library>-<stamp>.log`, also pruned to 15, counted apart from the App's), and shows on the console at
-     `WARNING` and above.
+     `WARNING` and above. Its file is opened once; its console handler follows the console on every call, by a
+     marker that is the same in every App, so a console that appears after the first call shows the library's
+     warnings and one that goes away leaves no handler behind.
 6. **The line format**, exactly `"%(asctime)s [%(levelname)s][%(name)s] >> %(message)s ::(%(filename)s:%(lineno)d)"`.
 7. **The third-party cap.** Exactly one App in a process passes `owns_process=True`: the one that started it.
    - **It caps:** each listed namespace the project does not own is set to `WARNING`. Python's root logger gets a

@@ -13,14 +13,22 @@ runs when ``hygiene`` is on, the log-format check and the tests when ``python-uv
 is, the process map's check when ``process-map`` is, the adapters check when ``harness-adapters`` is. The sync check
 belongs to the core.
 
-Every stage runs even after one fails (a run that stops at the first failure hides the others and turns one
-fix-and-rerun
-cycle into several); the summary names the stages that failed. A stage that cannot be started at all (``uv`` is missing)
-is a failed stage with its reason, not a traceback.
+Every fast stage runs even after one fails (a run that stops at the first failure hides the others and turns one
+fix-and-rerun cycle into several). A stage that is not fast, the tests, is not started once a fast one has failed:
+a finding that took a second to make is not left above minutes of test output, and the summary says the stage was
+not run.
+``--keep-going`` runs it anyway. The summary names the stages that failed and, for each, the command that runs it
+alone. A stage that cannot be started at all (``uv`` is missing) is a failed stage with its reason, not a traceback.
+
+The tests run with a temp folder of their own (``--basetemp``), made for the run and removed when they pass. Without
+one, every ``pytest`` of one user on one machine shares ``pytest-of-<user>`` and its ``pytest-current`` link, and two
+that finish together race on it: on Windows the stage then failed with every test passed. The folder is under
+``PYTEST_DEBUG_TEMPROOT`` when that is set, else the system's temp folder, and never inside the repository, where a
+test's ``git`` would find the repository's own ``.git`` above it. A failed run keeps its folder and prints where.
 
 Run standalone (exit code 0 every stage passed, 1 a stage failed, 2 the arguments or the configuration are unusable)::
 
-    uv run python tools/check.py [--fast] [--only NAME ...] [--list] [-v] [--root PATH]
+    uv run python tools/check.py [--fast] [--only NAME ...] [--keep-going] [--list] [-v] [--root PATH]
 
 ``--fast`` runs only the stages cheap enough for a pre-commit hook (everything but the tests, and the template's
 ``payload``); ``--list`` prints the stage names and commands and runs nothing; ``--only`` runs the named stages.
@@ -31,10 +39,13 @@ from __future__ import annotations
 import argparse
 import logging as _logging
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,12 +55,16 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check"
-__version__ = "0.2.1"
-__updated__ = "2026-11-12"
+__version__ = "0.4.0"
+__updated__ = "2026-12-04"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The repository root: the parent of the folder this file is in.
 ROOT = Path(__file__).resolve().parent.parent
+#: pytest's option for the folder its temp folders are made in; it empties that folder when it starts.
+BASETEMP = "--basetemp"
+#: pytest's own variable for where its temp folders go. A run's own folder is made under it when it is set.
+TEMPROOT_ENV = "PYTEST_DEBUG_TEMPROOT"
 
 
 @dataclass(frozen=True)
@@ -61,6 +76,8 @@ class Stage:
     :param why: One line saying what a failure of this stage means.
     :param module: The ``framework.toml`` module that must be ``on`` for the stage to run.
     :param fast: Whether a pre-commit hook may run it (the tests, and the template's ``payload`` stage, are not).
+    :param own_temp: Whether the command is a ``pytest`` that runs with a temp folder of its own, added to the argv
+        when the stage runs and never part of ``argv`` here, which is the command CI runs.
     """
 
     name: str
@@ -68,6 +85,7 @@ class Stage:
     why: str
     module: str
     fast: bool = True
+    own_temp: bool = False
 
 
 #: Every stage the framework knows, in the order they run. CI runs them in this order, as separate steps, so a failure
@@ -128,6 +146,7 @@ ALL_STAGES: tuple[Stage, ...] = (
         "Behaviour. Hardware the runner lacks is skipped with a reason, never silently",
         "python-uv",
         fast=False,
+        own_temp=True,
     ),
     Stage(
         "payload",
@@ -161,17 +180,80 @@ def shell_form(argv: Sequence[str]) -> str:
     return " ".join(f'"{a}"' if " " in a else a for a in argv)
 
 
+def own_temp_root() -> Path:
+    """Where a run's own temp folder is made: ``PYTEST_DEBUG_TEMPROOT`` when set and not empty, else the system's."""
+    return Path(os.environ.get(TEMPROOT_ENV) or tempfile.gettempdir())
+
+
+def make_own_temp(label: str) -> Path:
+    """Make, and return, a folder no other run has: under ``PYTEST_DEBUG_TEMPROOT`` when set, else the system's temp.
+
+    :param label: A word for the folder's name, so that a kept one says what left it.
+    :raises OSError: The machine has no usable temp folder, or the temp root is missing, is not a folder, or cannot
+        be written to. The message names the root when there is one, so that a caller never asks for it again.
+    """
+    root = own_temp_root()  # raises when no temp folder is usable at all: there is no root to name
+    try:
+        return Path(tempfile.mkdtemp(prefix=f"check-{label}-", dir=root))
+    except OSError as e:
+        raise OSError(f"under {root}: {e}") from e
+
+
+def drop_own_temp(folder: Path, *, keep: bool) -> None:
+    """Remove a run's own temp folder, or keep it and say where when the run failed and its leavings are evidence.
+
+    git's read-only object files are removed too (Windows will not delete a read-only file, and a suite that makes
+    repositories leaves many). A folder that still cannot be removed (a file in it is open) is a note, never a
+    failed stage.
+    """
+    if keep:
+        print(f"    kept, with what the run left: {folder}", flush=True)
+        return
+
+    def writable(func: Callable[..., object], name: str, error: object) -> None:
+        # rmtree also reports what is not a delete (a folder it could not open or list, with os.open or os.scandir):
+        # calling that again with the name alone is a TypeError, so only a delete is tried again
+        if func not in (os.unlink, os.rmdir):
+            raise error[1] if isinstance(error, tuple) else error  # onerror gives exc_info, onexc the exception
+        os.chmod(name, stat.S_IWRITE)
+        func(name)
+
+    try:
+        if sys.version_info >= (3, 12):
+            shutil.rmtree(folder, onexc=writable)
+        else:  # onexc is new in 3.12; a repository's tools may run on 3.11
+            shutil.rmtree(folder, onerror=writable)
+    except OSError as e:
+        print(f"    note: could not remove {folder}: {e}", file=sys.stderr)
+
+
 def run_stage(stage: Stage, root: Path) -> tuple[bool, float]:
     """Run one stage with its output going straight through to the console. Returns (passed, seconds)."""
     # flushed, so that the header comes out before the child's output when stdout is a pipe
     print(f"\n=== {stage.name} " + "=" * max(4, 60 - len(stage.name)), flush=True)
-    print(f"    {shell_form(stage.argv)}", flush=True)
+    argv, folder = stage.argv, None
+    if stage.own_temp:
+        try:
+            folder = make_own_temp(stage.name)
+        except OSError as e:  # not run in the shared root after all: the race would be back without a word
+            print(f"    {shell_form(argv)}", flush=True)
+            print(f"    could not make a temp folder for {stage.name}: {e}", file=sys.stderr)
+            _LOGGER.info(f"stage {stage.name}: FAILED, no temp folder: {e}")
+            return False, 0.0
+        argv = (*argv, BASETEMP, str(folder / "t"))  # pytest empties its base temp: a folder inside ours, not ours
+    print(f"    {shell_form(argv)}", flush=True)
     started = time.perf_counter()
+    keep = False
     try:
-        passed = subprocess.run(stage.argv, cwd=root, check=False).returncode == 0
-    except OSError as e:  # the command could not be started at all: uv is not installed, say
-        print(f"    could not start {stage.argv[0]!r}: {e}", file=sys.stderr)
-        passed = False
+        try:
+            passed = subprocess.run(argv, cwd=root, check=False).returncode == 0
+            keep = not passed
+        except OSError as e:  # the command could not be started at all: uv is not installed, say
+            print(f"    could not start {argv[0]!r}: {e}", file=sys.stderr)
+            passed = False
+    finally:  # an interrupt too: a folder nobody was told about is never left
+        if folder is not None:
+            drop_own_temp(folder, keep=keep)
     elapsed = time.perf_counter() - started
     _LOGGER.info(f"stage {stage.name}: {'passed' if passed else 'FAILED'} in {elapsed:.2f}s")
     return passed, elapsed
@@ -209,6 +291,11 @@ def _run(argv: list[str] | None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--fast", action="store_true", help="only the stages a pre-commit hook may run")
     parser.add_argument("--only", nargs="+", metavar="NAME", help="run only the named stages")
+    parser.add_argument(
+        "--keep-going",
+        action="store_true",
+        help="run the stages that are not fast (the tests) even after a fast stage failed",
+    )
     parser.add_argument("--list", action="store_true", help="print the stage names and commands; run nothing")
     parser.add_argument("--root", type=Path, default=ROOT, help="the repository to check (default: this one)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log what was decided to standard error")
@@ -242,10 +329,21 @@ def _run(argv: list[str] | None) -> int:
         return 0
 
     print(f"check: {root}")
-    results = [(stage, *run_stage(stage, root)) for stage in chosen]
-    failed = [stage.name for stage, passed, _ in results if not passed]
+    results: list[tuple[Stage, bool | None, float]] = []
+    for stage in chosen:
+        fast_failed = any(ran.fast and passed is False for ran, passed, _ in results)
+        if not stage.fast and not args.keep_going and fast_failed:
+            _LOGGER.info(f"stage {stage.name}: not run, a fast stage failed")
+            results.append((stage, None, 0.0))
+            continue
+        results.append((stage, *run_stage(stage, root)))
+    failed = [stage.name for stage, passed, _ in results if passed is False]
+    not_run = [stage.name for stage, passed, _ in results if passed is None]
     print("\n" + "=" * 68)
     for stage, passed, elapsed in results:
+        if passed is None:
+            print(f"  SKIP  {stage.name:<11}      -    not run: a fast stage failed (--keep-going runs it anyway)")
+            continue
         print(f"  {'PASS' if passed else 'FAIL'}  {stage.name:<11} {elapsed:6.2f}s   {stage.why}")
     total = sum(elapsed for _, _, elapsed in results)
     print("=" * 68)
@@ -253,7 +351,12 @@ def _run(argv: list[str] | None) -> int:
     if note:
         print(note)
     if failed:
-        print(f"FAILED: {', '.join(failed)}   ({total:.2f}s total)")
+        skipped = f"; not run: {', '.join(not_run)}" if not_run else ""
+        print(f"FAILED: {', '.join(failed)}{skipped}   ({total:.2f}s total)")
+        # the finding is above, under the stage's header; this shows it again without the rest, in the same root
+        alone = ("uv", "run", "python", "tools/check.py", *(() if root == ROOT else ("--root", str(root))))
+        for name in failed:
+            print(f"  to run {name} alone: {shell_form(alone)} --only {name}")
         return 1
     print(f"All {len(results)} stages passed   ({total:.2f}s total)")
     return 0

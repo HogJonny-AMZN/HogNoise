@@ -132,6 +132,41 @@ def tool_root_caplog(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCap
 
 A test never switches `propagate` on to see a record: the isolation is what is under test.
 
+## A test the release proved
+
+**A managed test whose every input is a managed file may say it is proven at the release, and is then not run
+again where nothing it tests has changed.** The framework's own suite ran it, on the same bytes of the tool and of
+the test, on both systems, before the release was tagged. `tests/pins.py` has the marker:
+
+```python
+pytestmark = proven("tests/test_x.py", "tests/helper.py")  # the test's own file, and each helper it imports
+```
+
+The tests it is on are skipped, each with the reason shown (`the release proved it: tools/ and ... match framework.lock at template 0.13.0`), when all of these
+hold, and run when any does not:
+
+1. The repository has a `framework.lock`, it can be read, and it names the version `framework.toml` does.
+2. Every `.py` file the lock lists under `tools/`, the files named, and `tests/pins.py` are listed in the lock, are
+   on disk, and match their hash.
+3. None of them is overridden in `framework.toml`.
+4. `FRAMEWORK_TESTS` is unset or empty.
+
+- **Anything that cannot be told is a run.** No lock, a lock or a `framework.toml` that cannot be read, a file that
+  cannot be read: the tests run. The comparison is the `sync` stage's own.
+- **`FRAMEWORK_TESTS=all` runs everything** (any value that is not empty does): `FRAMEWORK_TESTS=all make check`
+  in a POSIX shell; in another, set the variable and then run the gate.
+  The seeded workflow sets it on the nightly run and a run by hand ([ci.md](ci.md), *When each system runs*).
+- **What the lock cannot see is the machine:** `uv.lock`, the Python version, git, a `conftest.py` the project
+  wrote. A change to one of those is not noticed by the skip; the run that asks for everything is what finds it.
+  Nor does it see a file the project adds: one of its own under `tools/` or `tests/` with the name of a module
+  the tests import would be imported in its place, and the lock lists only the framework's files.
+- **A test may say so only when it reads nothing the repository wrote.** Most managed tests do read it (its
+  documents, its workflow, its configuration), and their answer changes when the repository does. Before the marker
+  goes on a file, record what the file opens (an audit hook, with a control that is reported) and show nothing is
+  outside `tools/` and `tests/`.
+- **Two files say so today,** `test_framework_sync_update.py` and `test_framework_sync_upstream.py`: they build
+  synthetic payloads in a temp folder and run the update tool on them, and were most of a repository's suite time.
+
 ## Gates
 
 **The docs gate.** The docs check runs as a stage of the gate; what it catches, and why each check exists, is the table in

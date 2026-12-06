@@ -47,26 +47,33 @@ import stat
 import subprocess
 import sys
 import tempfile
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, NamedTuple
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # Python 3.10 and older have none: say what is needed, not a traceback (#373)
+    sys.exit(
+        f"init: needs Python 3.11 or newer, and this is {sys.version_info[0]}.{sys.version_info[1]}. "
+        "Run it with one: uv run --python 3.11 python <this file> new ..."
+    )
 
 import framework_config as fc
 
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.init"
-__version__ = "0.2.1"
-__updated__ = "2026-11-07"
+__version__ = "0.3.1"
+__updated__ = "2026-12-04"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 SOURCE = Path(__file__).resolve().parents[1]
 MANIFEST_NAME = "framework-manifest.toml"
 KINDS = ("managed", "parametrised", "project-owned")
 ROOT_JUNK = frozenset({".venv", ".git", "logs"})  # skipped at the payload root only
-ANYWHERE_JUNK = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache"})
+ANYWHERE_JUNK = frozenset({"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"})
 GENERATED = frozenset({"project.json", "framework.lock"})  # written by init, never part of a payload
 LINKED_MODULES = (
     "journal",
@@ -413,19 +420,19 @@ def _decide(
     return refuse, f"{rel}: differs from the lock (edited here); edit it in the template or add an override"
 
 
-#: A board row file's name, as ``check_docs`` reads it: the board is in directory form once one exists.
-_ROW_SEED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md\Z")
+#: A ticket file's name, as ``check_docs`` reads it: the board is in directory form once one exists.
+_TICKET_SEED_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*\.md\Z")
 
 
 def _has_board(target: Path, docs: fc.DocsConfig) -> bool:
-    """The target already has a board, in either form: a page at the board path (hand-kept or rendered) or a row file
-    under the board directory. Then the board seeds are not written: a seeded page beside the repository's rows, or
-    seeded rows beside its page, would be two trackers."""
+    """The target already has a board, in either form: a page at the board path (hand-kept or rendered) or a ticket file
+    under the board directory. Then the board seeds are not written: a seeded page beside the repository's tickets, or
+    seeded tickets beside its page, would be two trackers."""
     if (target / docs.board).is_file():
         return True
     folder = target / docs.board_dir
     try:
-        return folder.is_dir() and any(p.is_file() and _ROW_SEED_RE.fullmatch(p.name) for p in folder.iterdir())
+        return folder.is_dir() and any(p.is_file() and _TICKET_SEED_RE.fullmatch(p.name) for p in folder.iterdir())
     except OSError:
         return False
 
@@ -555,11 +562,11 @@ def plan_new(
             continue
         if (
             rule.kind == "project-owned"
-            and out.startswith(template.docs.board_dir + "/")  # a board seed: where the payload keeps its rows
+            and out.startswith(template.docs.board_dir + "/")  # a board seed: where the payload keeps its tickets
             and not dest.is_file()
             and _has_board(target, chosen.docs)  # a board the target has, wherever the target keeps it
         ):
-            note = "the repository has a board already (a page or row files), so this board seed is not written"
+            note = "the repository has a board already (a page or ticket files), so this board seed is not written"
             actions.append(Action(out, "keep", rule.kind, rule.module, note))
             continue
         if rule.kind == "project-owned" and "{{today}}" in rel and not dest.is_file():
@@ -823,13 +830,17 @@ def _apply(plan: Plan, target: Path, lines: list[str]) -> None:
         lines.append("wrote framework.lock")
 
 
-def _finish(args: argparse.Namespace, target: Path, runner: Runner, lines: list[str]) -> int:
-    """``uv sync`` and the target's gate, recording what each said; returns the exit status."""
+def _finish(args: argparse.Namespace, target: Path, runner: Runner, lines: list[str], said: dict[str, str]) -> int:
+    """``uv sync`` and the target's gate, recording what each said; returns the exit status.
+
+    ``said`` takes one word for each, for the console: ``passed``, ``FAILED``, ``skipped`` or ``not run``."""
     if args.no_sync:
+        said["sync"] = "skipped"
         lines.append("uv sync skipped (--no-sync)")
     elif (target / "pyproject.toml").is_file():
         result = runner(["uv", "sync"], target)
         lines.append(f"uv sync exited {result.code}")
+        said["sync"] = "FAILED" if result.code else "passed"
         if result.code:
             lines += _tail(result.output)
             lines.append("the gate was not run: uv sync failed")
@@ -837,16 +848,106 @@ def _finish(args: argparse.Namespace, target: Path, runner: Runner, lines: list[
     else:
         lines.append("uv sync not run: no pyproject.toml in the target")
     if args.no_checks:
+        said["gate"] = "skipped"
         lines.append("the gate was skipped (--no-checks)")
     elif (target / "tools" / "check.py").is_file():
         result = runner(["uv", "run", "python", "tools/check.py"], target)
         lines.append(f"tools/check.py exited {result.code}")
+        said["gate"] = "FAILED" if result.code else "passed"
         if result.code:
             lines += _tail(result.output)
             return EXIT_FAILED
     else:
         lines.append("no tools/check.py in the target, so no gate was run")
     return EXIT_OK
+
+
+_COMMIT_ID_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+_HEAD_REF_RE = re.compile(r"ref: (refs/heads/([^\s\x00-\x1f\x7f\\:~^?*\[]+))")
+
+
+def _git_text(path: Path) -> str | None:
+    """The text of one of git's own small files, or None when it is not there, not readable or not text."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return None
+
+
+def _git_dir(target: Path) -> Path | None:
+    """The folder git keeps ``target``'s ``HEAD`` in: ``.git``, or where a ``.git`` file points (a worktree, a
+    submodule). None when the pointer leads to no folder."""
+    git = target / ".git"
+    if git.is_dir():
+        return git
+    pointer = (_git_text(git) or "").strip()
+    where = pointer.removeprefix("gitdir:").strip() if pointer.startswith("gitdir:") else ""
+    private = (target / where) if where else None
+    return private if private is not None and private.is_dir() else None
+
+
+def _has_ref(private: Path, ref: str) -> bool:
+    """Whether branch ``ref`` has a commit: its own file, or a line of ``packed-refs``, here or in the common folder
+    a worktree shares its branches through."""
+    common = private / ((_git_text(private / "commondir") or "").strip() or ".")
+    if any((folder / ref).is_file() for folder in (private, common)):
+        return True
+    packed = _git_text(common / "packed-refs") or ""
+    return any(line.split() == [line.split()[0], ref] for line in packed.splitlines() if line[:1] not in ("", "#", "^"))
+
+
+def git_state(target: Path) -> tuple[str, str | None]:
+    """What ``target`` is to git, and the branch its ``HEAD`` names, read from git's files and without running git.
+
+    ``none``: no ``.git``. ``commits``: ``HEAD`` is a commit id (detached), or names a branch that has one.
+    ``empty``: a repository whose ``HEAD`` names a branch with no commit yet, or one that cannot be read. The branch
+    is None when ``HEAD`` is detached or is not a branch's name. ``HEAD`` is text someone else wrote, so a name with
+    ``..`` in it or one that is not under ``refs/heads/`` is not followed. A history that cannot be read counts as
+    none: the steps it would have spared are then printed, and cost nothing."""
+    try:
+        (target / ".git").lstat()
+    except FileNotFoundError:
+        return "none", None
+    except OSError:
+        return "empty", None
+    try:
+        private = _git_dir(target)
+        head = (_git_text(private / "HEAD") or "").strip() if private is not None else ""
+        if _COMMIT_ID_RE.fullmatch(head):
+            return "commits", None
+        named = _HEAD_REF_RE.fullmatch(head)
+        if private is None or named is None or any(part in ("", ".", "..") for part in named[2].split("/")):
+            return "empty", None
+        return ("commits" if _has_ref(private, named[1]) else "empty"), named[2]
+    except OSError:
+        return "empty", None
+
+
+def closing_lines(target: Path, branch: str, said: dict[str, str]) -> list[str]:
+    """What the console says last: what ``uv sync`` and the gate said, then the steps to a first push, in order.
+
+    A repository that already has commits gets no steps (``make regenerate`` runs ``init new`` over one). One that
+    has none and is not on ``branch`` (``git init`` without ``-b`` made another) renames its branch after the first
+    commit, or the push of ``branch`` would find no such ref."""
+    lines = [f"  uv sync: {said['sync']}", f"  the gate: {said['gate']}"]
+    state, current = git_state(target)
+    if state == "commits":
+        return lines
+    steps = []
+    if said["sync"] != "passed" or said["gate"] != "passed":
+        steps.append("uv sync, then make check, until both pass   (the record has what each said)")
+    if state == "none":
+        steps.append(f"git init -b {branch}")
+    steps += [
+        "make hooks   (once per clone; without make: uv run python tools/install_hooks.py)",
+        "git add -A",
+        "git commit -s   (as the owner; no attribution line for an AI)",
+    ]
+    if state == "empty" and current != branch:
+        was = f"is on {current}" if current else "is on a branch that could not be read"
+        steps.append(f"git branch -M {branch}   (the repository here {was})")
+    steps += ["git remote add origin <the repository's URL>", f"git push -u origin {branch}"]
+    return [*lines, f"next, in {target}:", *(f"  {number}. {step}" for number, step in enumerate(steps, 1))]
 
 
 def run_new(
@@ -906,10 +1007,11 @@ def run_new(
         return EXIT_OK
 
     status = EXIT_FAILED
+    said = {"sync": "not run", "gate": "not run"}
     try:
         target.mkdir(parents=True, exist_ok=True)
         _apply(plan, target, lines)
-        status = _finish(args, target, runner, lines)
+        status = _finish(args, target, runner, lines, said)
     except OSError as e:
         lines.append(f"FAILED while writing: {e}")
         warn(f"the write failed: {e}; files written so far are listed in the record, and a re-run recovers")
@@ -924,6 +1026,8 @@ def run_new(
     changed = sum(1 for a in plan.actions if a.op in ("create", "update"))
     _LOGGER.info(f"init new: exit {status}, {changed} files planned for {target}; record {record}")
     say(f"init new into {target}: exit {status}; record {record}")
+    for line in closing_lines(target, project.default_branch, said):
+        say(line)
     if status:
         warn("the repository may be incomplete, or uv sync or the gate failed (see the record)")
     return status

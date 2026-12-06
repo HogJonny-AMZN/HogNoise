@@ -1,5 +1,7 @@
 # The CI proof, second pull request: the emitted HLSL on WARP, through D3D11 and D3D12
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-23 by the owner with its six decisions as recommended ("ok accepted"), to be built after
 the warp rules and the fresh-sample bounds, the agreed order. Written from [the spec](../specs/2026-11-22-emitted-shaders-ci-proof.md),
 Accepted 2026-11-22, after its first pull request ([PR #49](https://github.com/HogJonny-AMZN/HogNoise/pull/49), merged

@@ -7,6 +7,8 @@
 **Verdict:** Good, later
 **Raised:** [PR #18](https://github.com/HogJonny-AMZN/HogNoise/pull/18), its review
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 [layout.md](../../standards/layout.md) says `tools/` and the root `tests/` are the framework's. HogNoise's own generators
 live there all the same: `tools/gen_noise_vectors.py`, `tools/noise_gallery.py` and `tools/noise_oracle/`, with
 `tests/test_gen_noise_vectors.py` and `tests/test_noise_gallery.py`. So the boundary check does not read them and no

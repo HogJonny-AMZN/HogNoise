@@ -11,6 +11,7 @@ own capture.
 from __future__ import annotations
 
 import importlib.util
+import io
 import logging
 import os
 import re
@@ -28,6 +29,7 @@ EXAMPLE = ROOT / "Docs" / "standards" / "examples" / "tool_root_logging.py"
 FLAG = "ACME_LOG_THIRDPARTY_DEBUG"
 MARK = "_acme_viewer_handler"
 OWNER_MARK = "_process_owner_handler"
+LIBRARY_MARK = "_shared_library_console_handler"
 TOUCHED = ("", "acme_viewer", "acme_core", "httpx", "openai", "other_app", "asyncio")
 LAUNCH = re.compile(r"\d{8}T\d{12}Z\.log")
 
@@ -735,3 +737,154 @@ def test_with_no_console_a_hosted_app_starts_and_a_setup_problem_is_in_the_file(
     monkeypatch.setenv(FLAG, "1")
     path = ex.configure_logging(log_dir=tmp_path, owns_process=False)
     assert "ignored inside a host" in path.read_text(encoding="utf-8")
+
+
+# a console that comes or goes after the shared library was configured (#382)
+def _library_consoles() -> list[logging.Handler]:
+    """The library's console handlers, counted: a duplicate is invisible to a check of what the stream received."""
+    return [h for h in logging.getLogger("acme_core").handlers if not isinstance(h, logging.FileHandler)]
+
+
+def _library_file() -> logging.Handler:
+    (file,) = [h for h in logging.getLogger("acme_core").handlers if isinstance(h, logging.FileHandler)]
+    return file
+
+
+def test_a_console_that_appears_later_shows_the_librarys_warnings(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", None)
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    file = _library_file()
+    assert _library_consoles() == []
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert len(_library_consoles()) == 1 and _library_file() is file
+    assert getattr(_library_consoles()[0], LIBRARY_MARK, False)
+    logging.getLogger("acme_core.mesh").warning("from the library")
+    logging.getLogger("acme_core.mesh").info("not for the console")
+    assert "from the library" in stream.getvalue() and "not for the console" not in stream.getvalue()
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert len(_library_consoles()) == 1 and _library_file() is file
+
+
+def test_a_console_that_goes_away_takes_the_librarys_console_handler_with_it(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    file = _library_file()
+    assert len(_library_consoles()) == 1
+    monkeypatch.setattr(sys, "stderr", None)
+    path = ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert _library_consoles() == [] and _library_file() is file
+    logging.getLogger("acme_core.mesh").warning("still in the file")
+    assert "still in the file" in (tmp_path / f"acme_core-{path.name}").read_text(encoding="utf-8")
+    assert logging.getLogger("acme_core")._configured_by == "acme_viewer"
+
+
+def test_a_console_that_is_replaced_gets_the_librarys_warnings_and_the_old_one_does_not(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new = io.StringIO(), io.StringIO()
+    monkeypatch.setattr(sys, "stderr", old)
+    ex.configure_logging(log_dir=tmp_path)
+    monkeypatch.setattr(sys, "stderr", new)
+    ex.configure_logging(log_dir=tmp_path)
+    logging.getLogger("acme_core.mesh").warning("from the library")
+    assert len(_library_consoles()) == 1
+    assert "from the library" in new.getvalue() and "from the library" not in old.getvalue()
+
+
+def test_the_same_console_keeps_the_librarys_handler_it_has(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    ex.configure_logging(log_dir=tmp_path)
+    (first,) = _library_consoles()
+    ex.configure_logging(log_dir=tmp_path)
+    assert _library_consoles() == [first]
+
+
+def test_another_app_that_configures_later_gives_the_library_the_console_and_not_a_second_one(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The library's console marker is the same in every App: the second App finds the first one's handler."""
+    other = _second_app()
+    other._SHARED_LIBRARIES = ("acme_core",)
+    monkeypatch.setattr(sys, "stderr", None)
+    ex.configure_logging(log_dir=tmp_path / "a", owns_process=False)
+    file = _library_file()
+    stream = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", stream)
+    other.configure_logging(log_dir=tmp_path / "b", owns_process=False)
+    assert len(_library_consoles()) == 1 and _library_file() is file
+    assert logging.getLogger("acme_core")._configured_by == "acme_viewer"
+    other.configure_logging(log_dir=tmp_path / "b", owns_process=False)
+    ex.configure_logging(log_dir=tmp_path / "a", owns_process=False)
+    assert len(_library_consoles()) == 1 and _library_file() is file
+    logging.getLogger("acme_core.mesh").warning("from the library")
+    assert stream.getvalue().count("from the library") == 1
+
+
+def test_a_console_handler_an_older_copy_attached_is_left_alone_and_not_doubled(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copy from before the shared marker left its console handler unmarked: it cannot be told from a host's, so
+    it stays and nothing is added beside it."""
+    library = logging.getLogger("acme_core")
+    theirs = logging.StreamHandler(io.StringIO())
+    library.addHandler(theirs)
+    library._configured_by = "an_older_app"
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert library.handlers == [theirs] and library._configured_by == "an_older_app"
+
+
+class _HostConsole(logging.StreamHandler):
+    """A host's own console handler: a subclass, as a host's usually is, and without the shared marker."""
+
+
+def test_a_hosts_console_handler_of_its_own_class_is_not_doubled(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library = logging.getLogger("acme_core")
+    theirs = _HostConsole(io.StringIO())
+    library.addHandler(theirs)
+    library._configured_by = "a_host"
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert library.handlers == [theirs]
+
+
+@pytest.mark.parametrize("later", [None, "another console"])
+def test_beside_a_hosts_handler_a_console_handler_gone_stale_is_removed_and_not_replaced(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, later: str | None
+) -> None:
+    """The host added its handler after the library was configured. The marked handler must not go on writing to a
+    console that is gone or replaced; the host's is the host's, and with it there nothing is added."""
+    old = io.StringIO()
+    monkeypatch.setattr(sys, "stderr", old)
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    library = logging.getLogger("acme_core")
+    file = _library_file()
+    theirs = _HostConsole(io.StringIO())
+    library.addHandler(theirs)
+    monkeypatch.setattr(sys, "stderr", io.StringIO() if later else None)
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert _library_consoles() == [theirs] and _library_file() is file
+    library.warning("after the console changed")
+    assert "after the console changed" not in old.getvalue()
+
+
+def test_beside_a_hosts_handler_a_console_handler_still_on_the_console_is_kept(
+    ex: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sys, "stderr", io.StringIO())
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    (ours,) = _library_consoles()
+    theirs = _HostConsole(io.StringIO())
+    logging.getLogger("acme_core").addHandler(theirs)
+    ex.configure_logging(log_dir=tmp_path, owns_process=False)
+    assert _library_consoles() == [ours, theirs]

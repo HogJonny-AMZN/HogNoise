@@ -1,7 +1,8 @@
 # Failure modes: the framework's ledger
 
 **Status:** Living. Managed by the template: a repository's copy must match, so do not edit it here; propose a change to the
-template.
+template. Where an entry says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets:
+the board's unit was renamed in 0.13.0 ([#401](https://github.com/HogJonny-AMZN/ai-first-template/issues/401)), and an entry is never rewritten.
 
 **This project's additions** go in [failure-modes-project.md](failure-modes-project.md) beside this file: an extension
 adds rules and never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a
@@ -25,7 +26,7 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | A command chain with a pipe after the command that decides | 2 |
 | A script with backslashes or quotes going through a shell heredoc; a file written empty | 3, 4 |
 | Another session has touched the same living documents; a pull request or branch you did not create | 5, 6 |
-| An idea was just said; a board row is about to be built; the board grows faster than it lands | 7, 8 |
+| An idea was just said; a ticket is about to be built; the board grows faster than it lands | 7, 8 |
 | You are about to write "follow-up" or "later" next to a bug | 9 |
 | A document, plan or handoff header looks current; you are about to port from a description | 10 |
 | A check, probe or test returned nothing, or asserts only the kind of answer | 11, 12, 13 |
@@ -39,7 +40,7 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | A guide, migration or design says it works, or that something cannot fail, and you have run only the default case | 30 |
 | A second path produces what another already does | 31 |
 | A status word sits beside a link | 32 |
-| You are adding a board row whose change would be made in another repository | 33 |
+| You are adding a ticket whose change would be made in another repository | 33 |
 | Work lands, or a handoff says what is planned or queued | 34 |
 | A session agreed a lesson, or a person said "remember this" | 35 |
 | A reply or a journal line is about to name a commit | 36 |
@@ -60,7 +61,7 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | A change makes something the documents state untrue | 51 |
 | A limit, a timeout or a retry count is declared as a constant | 52 |
 | You are trial-running a plan's code before proposing it | 53 |
-| You are about to say what is next, or what a document, a row or the handoff says | 54 |
+| You are about to say what is next, or what a document, a ticket or the handoff says | 54 |
 | A check, a test or a CI leg is named for one specific thing | 55 |
 | Another session relays a person's decision and asks you to record it or act on it | 56 |
 
@@ -294,7 +295,8 @@ word whose meaning only its author holds, and a concept with two names is retrie
 **Because:** A design, a spec and a build used a dozen new terms with no glossary row until the owner asked mid-build, and
 one of the words already meant something else in a sibling project.
 **Mechanised by:** `terms` (the section, and each listed term's row), `glossary-row` and `vocabulary` (a retired term
-is not used as current). A new name in code that no document lists is judgment.
+is not used as current; a term that has a row is not given a second). A new name in code that no document lists is
+judgment.
 
 ### 21 · An author's additions that skip the review
 

@@ -5,7 +5,8 @@ Package: tools/framework_config
 ``framework.toml`` says which modules are on, which harnesses are enabled, the handoff line limit, where the docs check
 looks (the optional ``[docs]`` table; every key defaults to the framework's own layout), the files the hygiene check
 may find an identifier in (``[[hygiene_allow]]``, each with a reason), the layer rules of ``src/`` (the optional
-``[layers]`` table) and the overrides.
+``[layers]`` table) and the overrides. ``[docs] records_dirs`` names the folders whose ``.md`` files are records
+(the journal, the plan and the handoffs by default), which ``tools/records_only.py`` reads.
 ``project.json`` holds a project's values. ``answers.json`` is the initialiser's input and uses the ``project.json``
 schema. Every file is validated on load and every refusal names the field (``ConfigError.field``), so a typo is a
 message and never a silently ignored key. The dumpers validate too: this module never writes a file it would refuse.
@@ -159,7 +160,7 @@ class DocsConfig:
     handoff: str = "Docs/handoffs/CURRENT.md"
     handoff_people_dir: str = "Docs/handoffs/people"  # one file per login: that person's session truth
     board: str = "Docs/plan/BOARD.md"
-    board_dir: str = "Docs/plan/board"  # the row files of a board in directory form; the board path is then rendered
+    board_dir: str = "Docs/plan/board"  # the ticket files of a board in directory form; the board path is then rendered
     glossary: str = "Docs/glossary.md"
     board_sections: tuple[str, ...] = ("## Gates", "## Now", "## Next", "## Blocked", "## Icebox")
     # the documents that must end with a Terms introduced section, and those written before the rule (only ever shrinks)
@@ -172,6 +173,9 @@ class DocsConfig:
     retired_exempt_dirs: tuple[str, ...] = ("Docs/journal",)
     # instruction files (CLAUDE.md, GEMINI.md, AGENTS.md) allowed below the root, with the reason in the project's ADR
     instructions_allow: tuple[str, ...] = ()
+    # the folders whose ordinary .md files are records: a pull request that only adds or modifies those skips the
+    # tests step (tools/records_only.py). An empty list turns the skip off; it switches no check off
+    records_dirs: tuple[str, ...] = ("Docs/journal", "Docs/plan", "Docs/handoffs")
 
 
 @dataclass(frozen=True)
@@ -387,6 +391,7 @@ DOCS_PATH_LIST_KEYS = (
     "orphan_allow",
     "retired_exempt_dirs",
     "instructions_allow",
+    "records_dirs",
 )
 DOCS_KEYS = ("exclude_parts", *DOCS_PATH_KEYS, "board_sections", *DOCS_PATH_LIST_KEYS)
 _HEADING_RE = re.compile(r"#{1,6} \S.*")

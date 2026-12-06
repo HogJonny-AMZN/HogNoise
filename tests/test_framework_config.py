@@ -842,6 +842,36 @@ def test_the_part_two_docs_keys_refuse_a_bad_path_and_a_duplicate(framework_data
         assert caught.value.field.startswith(f"docs.{key}")
 
 
+def test_records_dirs_defaults_to_the_journal_the_plan_and_the_handoffs(framework_data: dict) -> None:
+    # #295: the folders whose .md files are records, so a pull request that changes only those skips the tests step
+    config = fc.parse_framework(framework_data)
+    assert config.docs.records_dirs == ("Docs/journal", "Docs/plan", "Docs/handoffs")
+    assert "records_dirs" not in fc.dump_framework(config)  # the default is not written out
+
+
+def test_records_dirs_keeps_a_list_in_order_and_an_empty_one_and_round_trips(framework_data: dict) -> None:
+    framework_data["docs"] = {"records_dirs": ["notes", "Docs/journal"]}
+    config = fc.parse_framework(framework_data)
+    assert config.docs.records_dirs == ("notes", "Docs/journal")
+    text = fc.dump_framework(config)
+    assert 'records_dirs = ["notes", "Docs/journal"]' in text and fc.parse_framework_text(text) == config
+    framework_data["docs"] = {"records_dirs": []}  # allowed: it turns the skip off, and switches no check off
+    config = fc.parse_framework(framework_data)
+    assert config.docs.records_dirs == ()
+    text = fc.dump_framework(config)
+    assert "records_dirs = []" in text and fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize(
+    "value", ["Docs/journal", [3], [None], ["."], ["../x"], ["/abs"], ["a/"], ["Docs\\journal"], ["a", "a"], {"a": 1}]
+)
+def test_a_bad_records_dirs_is_refused_naming_its_field(framework_data: dict, value: object) -> None:
+    framework_data["docs"] = {"records_dirs": value}
+    with pytest.raises(fc.ConfigError) as caught:
+        fc.parse_framework(framework_data)
+    assert caught.value.field.startswith("docs.records_dirs"), str(caught.value)
+
+
 # --------------------------------------------------------------------------- [[hygiene_allow]]
 def test_an_absent_hygiene_allow_is_an_empty_list_and_is_not_written(framework_data: dict) -> None:
     config = fc.parse_framework(framework_data)
@@ -1262,11 +1292,11 @@ def test_the_handoff_people_dir_key_round_trips_and_refuses_a_bad_path(framework
 
 
 def test_the_board_dir_key_round_trips_and_refuses_a_bad_path(framework_data: dict) -> None:
-    framework_data["docs"] = {"board_dir": "Docs/rows"}
+    framework_data["docs"] = {"board_dir": "Docs/tickets"}
     config = fc.parse_framework(framework_data)
-    assert config.docs.board_dir == "Docs/rows" and fc.DocsConfig().board_dir == "Docs/plan/board"
+    assert config.docs.board_dir == "Docs/tickets" and fc.DocsConfig().board_dir == "Docs/plan/board"
     text = fc.dump_framework(config)
-    assert fc.parse_framework_text(text) == config and 'board_dir = "Docs/rows"' in text
+    assert fc.parse_framework_text(text) == config and 'board_dir = "Docs/tickets"' in text
     for bad in ("/abs", "a/../b", 7):
         framework_data["docs"] = {"board_dir": bad}
         with pytest.raises(fc.ConfigError) as caught:

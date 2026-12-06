@@ -1,5 +1,7 @@
 # The CI proof, first pull request: the host harness, SPIR-V through naga, and GLSL
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-23 by the owner with its five decisions as recommended ("I accept your recommendations"). Written from [the spec](../specs/2026-11-22-emitted-shaders-ci-proof.md), Accepted
 2026-11-22 with its five decisions as recommended. The build ticks each step as it lands.
 **Board:** [`2026-11-18-emitted-shaders-run-against-the-vectors`](../../plan/board/2026-11-18-emitted-shaders-run-against-the-vectors.md)

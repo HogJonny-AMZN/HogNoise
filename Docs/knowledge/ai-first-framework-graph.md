@@ -132,7 +132,7 @@ flowchart LR
   n_icebox("Icebox")
   n_idea_verdict("Verdict on an idea")
   n_not_a_work_order{{"A mentioned feature is not a work order"}}
-  n_landed_row("Landed row")
+  n_landed_ticket("Landed ticket")
   n_snapshot_not_log{{"Snapshot, not log"}}
   n_conversation_only_context("Conversation-only context")
   n_skeptic_list("Where to be skeptical")
@@ -156,7 +156,7 @@ flowchart LR
   n_freeze ==>|feeds| n_handoff
   n_board -->|records| n_gate
   n_board -->|records| n_icebox
-  n_board -->|records| n_landed_row
+  n_board -->|records| n_landed_ticket
   n_idea_verdict -.->|annotates| n_icebox
   n_not_a_work_order -.->|constrains| n_icebox
   n_not_a_work_order ==>|gates| n_increment
@@ -174,7 +174,7 @@ flowchart LR
   classDef artifact fill:#e8f0fe,stroke:#4a6fa5
   class n_entry_file,n_handoff,n_board,n_roadmap,n_pre_spec_design artifact
   classDef concept fill:#f3f3f3,stroke:#888
-  class n_gate,n_icebox,n_idea_verdict,n_landed_row,n_conversation_only_context,n_skeptic_list,n_lane_ids,n_increment,n_status_vocabulary concept
+  class n_gate,n_icebox,n_idea_verdict,n_landed_ticket,n_conversation_only_context,n_skeptic_list,n_lane_ids,n_increment,n_status_vocabulary concept
   classDef rule fill:#fff4d6,stroke:#b8860b
   class n_reading_order,n_not_a_work_order,n_snapshot_not_log,n_deferred_bug_as_issue,n_who_owns_what,n_memory_not_record,n_parallel_sessions rule
   classDef check fill:#e3f6e3,stroke:#3a7d3a
@@ -192,7 +192,7 @@ flowchart LR
 | **Icebox** (`icebox`) | concept | HLS | Where every idea said out loud lands, with a cost and a reason; an empty icebox means ideas are going missing. |
 | **Verdict on an idea** (`idea-verdict`) | concept | H | A one-line judgement (awesome, good, meh) that orders an idea and never deletes it. |
 | **A mentioned feature is not a work order** (`not-a-work-order`) | rule | HLS | An idea goes on the board with a cost; it is built only when a person on the roster says so, it blocks work in flight, or it is smaller than the conversation about it. |
-| **Landed row** (`landed-row`) | concept | HL | A finished board row is struck through and keeps its PR number; nothing is deleted. |
+| **Landed ticket** (`landed-ticket`) | concept | HL | A finished ticket keeps its PR number; nothing is deleted. |
 | **Snapshot, not log** (`snapshot-not-log`) | rule | HLS | The handoff states now; history belongs to the journal and to git, so the handoff never accretes sit reps. |
 | **Conversation-only context** (`conversation-only-context`) | concept | HLS | What the owner said that is written nowhere else (preferences, rejected options): recorded first in the handoff, or it is lost. |
 | **Where to be skeptical** (`skeptic-list`) | concept | LS | The handoff names the documents and claims known to be stale or soft, so a reader knows what not to trust. |

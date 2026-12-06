@@ -1,5 +1,7 @@
 # The conformance harness, and the vectors anyone can read
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-11 (the owner: "lock it"). The owner, 2026-11-02: build it before the GPU port ("do it"), check ports against both reference sets,
 and keep the vectors in the repository with `check` taking a path. Decisions 3 to 7 were proposed here and locked as written.
 **Board:** [`2026-11-01-conformance-harness-and-portable-vectors`](../plan/board/2026-11-01-conformance-harness-and-portable-vectors.md)

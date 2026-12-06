@@ -27,7 +27,7 @@
 | [DETAILED_FASTNOISE_PERF.md](DETAILED_FASTNOISE_PERF.md) | the performance measurements |
 | [standards/failure-modes-project.md](standards/failure-modes-project.md) | this project's ledger: how the process went wrong here (P-1 onwards) |
 | [standards/python-project.md](standards/python-project.md), [testing-project.md](standards/testing-project.md), [definition-of-done-project.md](standards/definition-of-done-project.md) | HogNoise's additions to the template's standards: the package boundary, the vectors as the oracle, claims that follow the vectors |
-| [plan/board/README.md](plan/board/README.md) | how a board row is written |
+| [plan/board/README.md](plan/board/README.md) | how a ticket is written |
 | [standards/layout.md](standards/layout.md) | adding an app or a library, or asking where code lives: the workspace members (the library is `packages/python/hog-noise/`) |
 | [standards/workflow.md](standards/workflow.md), *How to ask* | asking for something you have not thought through yet: say it is just the gist, and the answer is the options, their pros and cons and a recommendation, not a build |
 | [standards/compatibility-matrix.md](standards/compatibility-matrix.md) | which coding harnesses the framework supports, and how well |

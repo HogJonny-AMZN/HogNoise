@@ -7,8 +7,8 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 
 1. [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your own
    `Docs/handoffs/people/<login>.md` if you have one (session truth: your branch, what you were mid-way through). Then
-   [Docs/plan/BOARD.md](Docs/plan/BOARD.md), the tracker (rendered by `make board` from the row files under
-   `Docs/plan/board/`, one file per row; read the rows when the page is not there): the gates a person on the roster closes
+   [Docs/plan/BOARD.md](Docs/plan/BOARD.md), the tracker (rendered by `make board` from the ticket files under
+   `Docs/plan/board/`, one file per ticket; read the tickets when the page is not there): the gates a person on the roster closes
    (nothing downstream of an open one may be committed to), what is in flight, what is blocked on whom, and the Icebox
    where every idea said out loud lands with a cost. If this repository has a roster (`framework.toml`,
    `[[people]]`) and your git identity is not on it, run `uv run python tools/roster_join.py` from the repository's
@@ -34,7 +34,7 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 - **Claims follow evidence.** Say done, passing or fixed only after the check ran, and say what was not covered.
 - **A mentioned feature is not a work order.** It goes on the board's Icebox with a cost, a reason and a verdict, and a link
   to where it was said, in the same session it was said. It is built when a person on the roster says so, when it blocks work in flight, or when it is smaller than the
-  conversation about it. Ask "pull it forward now?" in those words before building an Icebox row.
+  conversation about it. Ask "pull it forward now?" in those words before building an Icebox ticket.
 - **The design chain.** Converse and lock a design, then a spec, then a plan, then test-first code; for anything a person
   will touch, a UX mock pass comes after the lock and before the spec. A board yes is not a lock. A request that is
   just the gist is analysed first (options, alternatives, their pros and cons, a recommendation), and the person

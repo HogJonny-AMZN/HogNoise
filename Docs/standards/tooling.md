@@ -28,11 +28,32 @@ failure a pipe swallowed passes). `tests/test_tooling.py` parses the Makefile an
 `uv` command, on a target missing from `.PHONY` or from `make help`, and on a feature GNU Make 3.81 (the build commonly
 found on Windows and macOS) lacks. A project adds its own targets to the Makefile, under the same rule.
 
+## What a machine needs
+
+| Need | For | When it is missing or too old |
+| --- | --- | --- |
+| Python 3.11 or newer | Every tool, and `init` | `uv python install 3.11`; `init` run by an older Python says so and stops |
+| `uv`, at or above `required-version` in `pyproject.toml` | Every command here is `uv run ...`; an older `uv` refuses the project and names the floor | `uv self update`, or install a current `uv` beside the old one and put it first on the path |
+| git | The hooks, the checks that read history | Install it; nothing here works around it |
+| `make` | Typing only | Run the recipe's one `uv` line (`make check` is `uv run python tools/check.py`) |
+| The forge's command line (`gh` on GitHub), signed in | Opening a pull request, reading its checks and reviews, `framework_sync.py --upstream` | The `review-and-pr` skill says what to do without it |
+
+Then, once per clone: `uv sync`, and `make hooks`. Run the tests through `uv run` (`make check`, or `uv run pytest`): a
+bare `pytest` finds neither the workspace's own packages nor the plugins the configuration names, and fails at
+collection.
+
+**The other operating system.** CI runs a Linux leg and a Windows leg, and a person or an agent works on one of them.
+A fault that only the other one has (a file name it refuses, a path separator, a file held open) is found on that leg
+and nowhere else, so read both legs before saying a change works. A test of a case one platform cannot make is skipped
+on that platform with a reason, and every test beside it that makes the same case carries the same skip.
+
 ## The check runner and its stages
 
 `tools/check.py` runs every check CI runs, in CI's order, and is also the oracle the CI parity test reads
-([ci.md](ci.md)). A stage runs only while its module is `on` in `framework.toml`. Every stage runs even after one fails, so
-that one run shows every failure; the summary names the stages that failed. The exit code is 0 when every stage passed, 1
+([ci.md](ci.md)). A stage runs only while its module is `on` in `framework.toml`. Every fast stage runs even after one fails, so
+that one run shows every cheap failure. A stage that is not fast (the tests) is not started once a fast one has failed, so a
+finding that took a second is not left above minutes of test output; the summary says `SKIP`, and `--keep-going` runs
+it anyway. The summary names the stages that failed and gives, for each, the command that runs it alone. The exit code is 0 when every stage passed, 1
 when one failed and 2 when the arguments or the configuration are unusable (a run with no stage to run is unusable, never a
 pass).
 
@@ -84,6 +105,15 @@ uv run python tools/check.py --only docs tests
 uv run python tools/check.py --list     # names and commands, runs nothing
 ```
 
+The `tests` stage runs `pytest` with a temp folder of its own (`--basetemp`), made for the run under
+`PYTEST_DEBUG_TEMPROOT` when that is set and the system's temp folder otherwise, and removed when the tests pass; a
+failed run keeps it and prints where. Several sessions on one machine, each running a suite, otherwise share pytest's
+one folder per user, and a run could fail there with every test passed. `uv run pytest` typed by hand still uses the
+shared folder: give it a `--basetemp` of its own when another suite is running.
+
+`FRAMEWORK_TESTS=all` in the environment makes the stage run the tests the release proved, which it otherwise
+skips with the reason shown ([testing.md](testing.md), *A test the release proved*).
+
 To add a stage: add it to `ALL_STAGES` in `tools/check.py` with its module, add the step to
 `.github/workflows/ci.yml`, and add the row above. The parity test and the table test fail until all three agree.
 
@@ -104,7 +134,7 @@ cannot drift from its sources:
 | Tool | Writes | `make` | The rules |
 | --- | --- | --- | --- |
 | `tools/render_journal_index.py` | `Docs/journal/INDEX.md`, the journal's browsable index (git-ignored) | `make journal` | [journal.md](journal.md) |
-| `tools/render_board.py` | `Docs/plan/BOARD.md`, the board page from its row files (git-ignored) | `make board` | [workflow.md](workflow.md) |
+| `tools/render_board.py` | `Docs/plan/BOARD.md`, the board page from its ticket files (git-ignored) | `make board` | [workflow.md](workflow.md) |
 | `tools/render_framework_graph.py` | `Docs/knowledge/ai-first-framework-graph.md`, from the graph's data (committed; the `graph` stage holds it current) | none | this file's check runner |
 | `tools/render_process_map.py` | `Docs/knowledge/process-map.html`, the process map's page from its data (committed; the `process-map` stage holds it current; the `process-map` module only) | none | the `process-map` skill |
 
@@ -145,6 +175,12 @@ convenience that fails early and CI is the enforcement. **The commit-message rul
 CI's `commits` job runs `check_commit_msg.py --range` over every commit the pull request brings, so a commit made with
 `--no-verify` is caught there ([ci.md](ci.md)). A direct push to the default branch is not checked, and nor is the message
 GitHub writes for a squash merge.
+
+### A sign-off is not a signature
+
+`git commit -s` adds a line to the message. It is not a cryptographic signature, so a forge may mark each commit
+"Unverified". Signed commits are not asked for. A repository that wants them turns on its forge's rule, and each person
+sets up a key; nothing here changes.
 
 ## Line endings
 

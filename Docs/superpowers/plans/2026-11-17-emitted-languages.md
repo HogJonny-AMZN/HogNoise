@@ -1,5 +1,7 @@
 # The emitted languages: implementation plan
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-17 by the owner with its five decisions as recommended ("best recommendations"). Written from
 [the spec](../specs/2026-11-15-emitted-languages.md), Accepted 2026-11-15 with its six decisions as recommended. The build
 ticks each step as it lands.

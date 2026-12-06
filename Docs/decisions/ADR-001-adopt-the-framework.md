@@ -1,5 +1,7 @@
 # ADR-001: Adopt the AI-first framework from ai-first-template
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted (HogJonny-AMZN, 2026-11-01: "I want the HogNoise to be based off of the ai-first-template"; adopt it
 before publishing).
 

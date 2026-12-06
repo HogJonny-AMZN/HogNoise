@@ -69,7 +69,7 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_commit_msg"
-__version__ = "0.5.0"
+__version__ = "0.5.1"
 __updated__ = "2026-11-30"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
@@ -129,8 +129,8 @@ _LITERAL_ENDS = ("</pre>", "</script>", "</style>", "</textarea>")
 _BLOCK_TAGS = frozenset(
     "address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt "
     "fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li "
-    "link main menu menuitem nav noframes ol optgroup option p search section summary table tbody td tfoot th thead "
-    "title tr track ul".split()
+    "link main menu menuitem nav noframes ol optgroup option p param search section source summary table tbody td "
+    "tfoot th thead title tr track ul".split()
 )
 #: Raw HTML that runs to the next blank line. No line holds a line break, so nothing else ends it.
 _UNTIL_BLANK = ("\n",)

@@ -11,13 +11,42 @@ rule.
 ## The shape
 
 `.github/workflows/ci.yml` (GitHub's format, since GitHub requires YAML; everywhere else the framework uses JSON or TOML)
-has one job on two legs, `windows-latest` and `ubuntu-latest`, and one step per stage of `tools/check.py`, in its order, so
+has one job on two legs, `windows-latest` and `ubuntu-latest` (which of them a run starts is in *When each system
+runs*), and one step per stage of `tools/check.py`, in its order, so
 that a failure names its stage in the log:
 
 ```text
-checkout, install uv, set up Python, sync dependencies (uv sync --group dev)
+checkout, install uv, set up Python, Records only (on a pull request), sync dependencies (uv sync --group dev)
 then one step per stage, in the order `uv run python tools/check.py --list` prints them (the stage table in tooling.md)
 ```
+
+**One step decides and judges nothing: *Records only*.** A pull request that only adds or modifies records, an
+ordinary `.md` file under the folders `[docs] records_dirs` names in `framework.toml` (the journal, the plan and the
+handoffs by default), skips the *Tests* step and runs every other step. The docs check is what reads a record, and it
+still runs; the suite reads no record's text, so its verdict could not have changed. `tools/records_only.py` gives the
+answer and prints its reason in the job's log (`records only: true (3 paths)`, or `records only: false:` and the
+first file that decided it):
+
+- **Anything it cannot tell is a false,** and a false runs the suite: a deleted or renamed record, a link, an
+  executable file, a submodule, a file that does not end in `.md` in lower case (the docs check reads no other), a
+  path outside the folders, a commit it cannot find, a `framework.toml` that does not load.
+- **It asks git twice, and both answers must be records only:** the branch against its merge base, and the base
+  against the commit the job checked out. On a pull request that commit is the merge into the base, which is what
+  the tests would run on, and it can differ from the branch: where the base renamed a record to a place a test
+  reads, git carries the branch's edit there. A workflow that checks out the branch itself gets a false once the
+  base has moved.
+- **A push to the default branch and a run by hand skip the step,** so *Tests* runs there: everything runs on the
+  default branch, and a test that came to read a record shows there.
+- **The job still reports,** so a required check is satisfied. A workflow-level `paths-ignore` would report nothing
+  and skip the docs check too.
+- **A project whose own tests read its records** sets `records_dirs = []`, which turns the skip off, or names fewer
+  folders.
+- **The managed tests read no record's text.** Measured on the template's own suite, with every `open`,
+  `os.listdir` and `os.scandir` under those folders recorded by an audit hook: no managed test opened a file there,
+  and five listed the folders as part of a walk of the whole tree, taking names and kinds only, which is why only an
+  added or modified ordinary `.md` file counts. That says nothing of a project's own tests: see the bullet above.
+  An audit hook hears a test's own process and no other, so a test that reads a record through a child process, or
+  through `git`, is found by reading the test and not by the hook.
 
 **Parity is a test, not a hope.** `tests/test_tooling.py` takes the stages from `tools/check.py` (the same function
 `make check` runs), reads the `run:` commands out of the workflow and fails when a stage is not run, is run in another
@@ -32,6 +61,39 @@ case works on a case-insensitive disk and fails on a case-sensitive one, so the 
 dead link would ship. The matrix does not cancel the other leg when one fails (`fail-fast: false`): a failure on one system
 only is exactly the signal it exists to produce.
 
+## When each system runs
+
+**A pull request and a push to the default branch run Linux. Windows runs nightly, when the default branch has a
+commit from the last 26 hours, and whenever the workflow is run by hand.** That is how the seeded workflow starts, and
+it is a choice about cost: a forge bills a Windows minute at about twice a Linux one, and the tests are the longest
+thing the job does. A failure only Windows shows is therefore found the next morning and not on the pull request; run
+the workflow by hand on a branch when a change is likely to be one (paths, line endings, a subprocess, a file lock).
+
+- **Both systems stay listed in the matrix,** and an `exclude` with one expression takes Windows out of the runs
+  that are not nightly or by hand. A managed test asks every repository's workflow for the two systems, each on a
+  line of its own, so a workflow that drops one is a finding.
+- **To run both systems on every pull request and push,** delete the `exclude` and its one line. A project whose
+  authors do not work on Windows, or whose users mostly do, has a reason to.
+- **To add an occasion,** add it to the expression: `(github.event_name == 'pull_request' &&
+  startsWith(github.head_ref, 'release/'))` runs Windows on a pull request from a release branch.
+- **The `changed` job decides and judges nothing.** It runs on the schedule only, asks git for a commit from the
+  last 26 hours (two hours of slack, since a scheduled run starts late on a busy forge) and the `check` job runs when
+  there is one. A git that fails there fails the job; it is never read as "nothing new".
+- **The `check` job's condition says `!cancelled()`, never `always()`.** It has to run when `changed` was
+  skipped, which a plain condition would not allow. A forge asks a running job's condition again when its
+  run is cancelled, and a job that answers `always()` is not cancelled: a newer push would leave the older
+  run's job running, and billed.
+- **The run's event is in the concurrency group,** so a push to the default branch does not cancel the nightly run
+  or a run by hand, which share its ref.
+- **The nightly run and a run by hand ask for every test** (`FRAMEWORK_TESTS: all` in the job's `env`). On a
+  pull request and a push, a test the release proved is skipped where the lock says nothing it tests has
+  changed ([testing.md](testing.md), *A test the release proved*). What the lock cannot see is the machine,
+  so the runs that have both systems in them are the ones that ask it. A night with no new commit runs
+  nothing; the next push brings the next one.
+- **A workflow made before this section** has neither the schedule nor the exclusion and runs both systems every
+  time. It is the repository's own file and no update changes it: the release notes in `updating.md` give the
+  lines to add.
+
 ## Rules for a step
 
 - **One command per step, never piped.** A pipe can swallow the exit code of the command before it; the test fails on a `|`.
@@ -40,7 +102,10 @@ only is exactly the signal it exists to produce.
 - **A failing run is read before the push is called finished** (`gh pr checks --watch` on GitHub): a push is not done until its
   CI run's conclusion has been read.
 - **No stage step can fail silently or be skipped.** A stage step with `continue-on-error` or an `if:` stays green while it fails
-  or never runs; the parity test fails on one.
+  or never runs; the parity test fails on one. **One `if:` is allowed, on the tests stage and nowhere else:**
+  `if: steps.changes.outputs.records_only != 'true'`, exactly. Where a workflow carries it, the same test holds the
+  *Records only* step to its shape: one step with `id: changes`, before *Tests*, on a pull request only, the two
+  commits passed through `env`, and a run line with no `$` in it.
 - **The token reads the repository and nothing else** (`permissions: contents: read` at the top). A step that needs more
   says so in its own job, scoped to what it uses, and a secret is never echoed.
 
@@ -54,7 +119,11 @@ a user.
 ## What is deliberately not here
 
 No second workflow that repeats the stages under another name, and no step that runs a command `tools/check.py` does not:
-if a check is worth running in CI it is worth running locally, so it is a stage. **The one exception is the `commits`
+if a check is worth running in CI it is worth running locally, so it is a stage. **There are three exceptions.** The
+`changed` job (*When each system runs*) checks nothing either: it decides whether a scheduled run has anything to
+prove. The
+*Records only* step (*The shape*) is no stage because it checks nothing: it decides whether *Tests* runs, from a
+pull request's two commits, which exist only on the forge. **The other is the `commits`
 job**, on a pull request: `tools/check_commit_msg.py --range` checks every commit the pull request brings, and who opened
 it (a bot's commit keeps the bot's own sign-off on a pull request the bot opened, or when a release tag in the
 repository holds it: the job prints each of those with its tag, and what is trusted is whoever can push a tag), and holds the pull request's description to the attribution rule (`--pr-body`; fenced code is an example and is not

@@ -34,6 +34,11 @@ import framework_config as fc  # noqa: E402
 import framework_sync as fs  # noqa: E402
 import git_upstream as gu  # noqa: E402
 import init as ini  # noqa: E402
+from pins import proven  # noqa: E402
+
+# As in test_framework_sync_update.py: managed inputs only, so the release has run these where the lock says
+# the files are its own (Docs/standards/testing.md).
+pytestmark = proven("tests/test_framework_sync_upstream.py", "tests/git_upstream.py")
 
 UPSTREAM = "acme/template"
 NAMED = "github.sie.example.com/acme/template"
