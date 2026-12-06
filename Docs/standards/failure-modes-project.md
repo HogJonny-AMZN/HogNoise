@@ -463,6 +463,22 @@ otherwise have failed on 2026-12-07. Mechanised by `test_a_new_kernel_argument_i
 fails when the count moves from the one LargeWorlds knows, and says what to do there; not the running itself, which
 needs the other repository.
 
+### P-34 · A status written for the branch, so the merge makes it untrue (narrows P-11 and P-31)
+
+**Trigger:** writing, in a pull request, a living record's account of what that pull request does (the handoff's lead,
+a journal entry, a ticket's state), above all a word that only holds before the merge: "being taken", "in review",
+"on the branch".
+**Do:** write it as it reads on the default branch after the merge, since the record reaches that branch only by the
+merge: "was taken in PR #N", with the pull request's link. Leave out what only the merge knows (its commit, its time); the pull request's link
+leads to both. A status fix on main (P-11) is then needed only for a field that must hold the merge's date, a ticket's
+`Landed` or a plan's `Accepted` (P-31), and for a record the merge made untrue by surprise.
+**Because:** [PR #87](https://github.com/HogJonny-AMZN/HogNoise/pull/87) wrote the handoff's lead as "0.13.0 is being
+taken, on the branch `template-update/v0.13.0`". It merged at 23:16 UTC on 2026-12-06, and main said "being taken"
+until a second pull request fixed one sentence. The owner asked why the first did not say "taken" ("Saves one whole step
+and PR"). Proposed to the template, with the dated fields it cannot remove here
+([ai-first-template #435](https://github.com/HogJonny-AMZN/ai-first-template/issues/435)). Not mechanised: which
+words hold only before a merge is a reading.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
