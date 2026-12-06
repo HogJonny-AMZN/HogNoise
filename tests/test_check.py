@@ -9,6 +9,8 @@ is a failed stage, not a traceback; and ``--list`` is the oracle the CI parity t
 
 from __future__ import annotations
 
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -67,7 +69,7 @@ def _fake_run(codes: dict[str, int], calls: list):
     def run(argv, cwd=None, check=False, **kwargs):
         calls.append((tuple(argv), cwd))
         for name, stage in ((s.name, s) for s in check_module.ALL_STAGES):
-            if tuple(argv) == stage.argv:
+            if _static(argv) == stage.argv:
                 return SimpleNamespace(returncode=codes.get(name, 0))
         raise AssertionError(f"an argv that is no stage ran: {argv}")
 
@@ -75,6 +77,20 @@ def _fake_run(codes: dict[str, int], calls: list):
 
 
 check_module = check
+
+
+def _static(argv) -> tuple[str, ...]:
+    """An argv as the stage list has it: without the temp folder a run adds for the tests (#385)."""
+    argv = tuple(argv)
+    return argv[: argv.index(check.BASETEMP)] if check.BASETEMP in argv else argv
+
+
+@pytest.fixture(autouse=True)
+def _own_temp_root(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Every test here makes its stage folders under a root of its own, so none is left in the machine's temp."""
+    own = tmp_path_factory.mktemp("temproot")
+    monkeypatch.setenv("PYTEST_DEBUG_TEMPROOT", str(own))
+    return own
 
 
 # ---- the stage list follows the modules
@@ -205,21 +221,115 @@ def test_a_clean_run_runs_every_stage_in_the_root_and_exits_0(tmp_path: Path, ca
     monkeypatch.setattr(check.subprocess, "run", _fake_run({}, calls))
     monkeypatch.setenv("CI", "1")
     assert check.main(["--root", str(root)]) == 0
-    assert [argv for argv, _ in calls] == [s.argv for s in check.stages(root)]
+    assert [_static(argv) for argv, _ in calls] == [s.argv for s in check.stages(root)]
     assert {str(cwd) for _, cwd in calls} == {str(root.resolve())}
     out = capsys.readouterr().out
     assert f"All {len(ALL_NAMES)} stages passed" in out and out.count("PASS") == len(ALL_NAMES) and "FAIL" not in out
 
 
-def test_every_stage_runs_after_one_fails_and_the_summary_names_it(tmp_path: Path, capsys, monkeypatch) -> None:
+def test_every_fast_stage_runs_after_one_fails_and_the_summary_names_it(tmp_path: Path, capsys, monkeypatch) -> None:
     calls: list = []
     monkeypatch.setattr(check.subprocess, "run", _fake_run({"format": 1, "graph": 3}, calls))
     monkeypatch.setenv("CI", "1")
-    assert check.main(["--root", str(_repo(tmp_path))]) == 1
+    assert check.main(["--root", str(_repo(tmp_path)), "--keep-going"]) == 1
     assert len(calls) == len(ALL_NAMES)  # nothing stopped at the first failure
     out = capsys.readouterr().out
     assert "FAILED: format, graph" in out
-    assert out.count("FAIL ") == 2 and out.count("PASS") == len(ALL_NAMES) - 2
+    assert out.count("FAIL ") == 2 and out.count("PASS") == len(ALL_NAMES) - 2 and "SKIP" not in out
+
+
+def test_a_slow_stage_is_not_started_once_a_fast_one_has_failed(tmp_path: Path, capsys, monkeypatch) -> None:
+    """The tests take minutes and the docs check a second: its finding is not left under their output (#372)."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"docs": 1}, calls))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--root", str(_repo(tmp_path))]) == 1
+    ran = [_static(argv) for argv, _ in calls]
+    slow = [s.argv for s in check.stages(tmp_path) if not s.fast]
+    assert slow and not set(ran) & set(slow)
+    assert ran == [s.argv for s in check.stages(tmp_path) if s.fast]  # every fast stage still ran, after the failure
+    out = capsys.readouterr().out
+    skipped = next(ln for ln in out.splitlines() if ln.startswith("  SKIP  tests"))
+    assert "not run" in skipped and "--keep-going" in skipped
+    assert "FAILED: docs" in out and "not run: tests" in out
+    assert out.count("PASS") == len(ALL_NAMES) - 2 and "stages passed" not in out
+
+
+def test_a_slow_stage_runs_when_every_fast_one_passed_and_its_failure_is_the_runs(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"tests": 1}, calls))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--root", str(_repo(tmp_path))]) == 1
+    assert len(calls) == len(ALL_NAMES)
+    out = capsys.readouterr().out
+    assert "FAILED: tests" in out and "SKIP" not in out and "not run" not in out
+
+
+def test_a_slow_stage_named_alone_runs_whatever_else_would_have_failed(tmp_path: Path, capsys, monkeypatch) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"docs": 1}, calls))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--root", str(_repo(tmp_path)), "--only", "tests"]) == 0
+    assert len(calls) == 1 and "All 1 stages passed" in capsys.readouterr().out
+
+
+def test_the_summary_says_how_to_run_each_failed_stage_alone(tmp_path: Path, capsys, monkeypatch) -> None:
+    """A summary line names the stage; the finding is above it, and this is the command that shows it again."""
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"docs": 1, "sync": 1}, []))
+    monkeypatch.setenv("CI", "1")
+    root = _repo(tmp_path)
+    assert check.main(["--root", str(root)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    again = [ln for ln in lines if "--only" in ln and "tools/check.py" in ln]
+    assert [ln.split("--only ")[1].split()[0] for ln in again] == ["docs", "sync"]
+    assert all("uv run python tools/check.py" in ln for ln in again)
+    assert lines.index(again[0]) > next(i for i, ln in enumerate(lines) if ln.startswith("FAILED:"))
+
+
+def test_a_stage_that_is_not_fast_and_fails_does_not_stop_the_one_after_it(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Only a fast stage's failure spares the rest: with the tests failing and every fast stage passing, the template's
+    payload stage still runs, and nothing says a fast stage failed."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"tests": 1}, calls))
+    monkeypatch.setenv("CI", "1")
+    root = _repo(tmp_path)
+    text = (root / "framework.toml").read_text(encoding="utf-8")
+    (root / "framework.toml").write_text(text.replace("[harnesses]", 'payload-suite = "on"\n\n[harnesses]'), "utf-8")
+    not_fast = [s for s in check.stages(root) if not s.fast]
+    assert [s.name for s in not_fast] == ["tests", "payload"]
+    assert check.main(["--root", str(root)]) == 1
+    assert [_static(argv) for argv, _ in calls][-2:] == [s.argv for s in not_fast]
+    out = capsys.readouterr().out
+    assert "FAILED: tests" in out and "SKIP" not in out and "not run" not in out
+
+
+def test_the_command_for_a_failed_stage_keeps_the_root_it_was_given(tmp_path: Path, capsys, monkeypatch) -> None:
+    """Run on another repository with ``--root``, the command names that root, or it would check this one."""
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"docs": 1}, []))
+    monkeypatch.setenv("CI", "1")
+    (tmp_path / "a repo").mkdir()
+    root = _repo(tmp_path / "a repo")
+    assert check.main(["--root", str(root)]) == 1
+    again = next(ln for ln in capsys.readouterr().out.splitlines() if "--only docs" in ln)
+    assert f'--root "{root.resolve()}"' in again
+
+
+def test_the_command_for_a_failed_stage_names_no_root_in_the_runners_own_repository(capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", lambda argv, **kwargs: SimpleNamespace(returncode=1))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--only", "lint"]) == 1
+    again = next(ln for ln in capsys.readouterr().out.splitlines() if "--only lint" in ln)
+    assert again.strip() == "to run lint alone: uv run python tools/check.py --only lint"
+
+
+def test_a_clean_run_says_nothing_about_running_a_stage_alone(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert "--only" not in out and "SKIP" not in out
 
 
 def test_a_stage_that_cannot_be_started_is_a_failed_stage_with_its_reason(tmp_path: Path, capsys, monkeypatch) -> None:
@@ -300,3 +410,265 @@ def test_a_stages_header_is_flushed_before_its_output_can_arrive(tmp_path: Path,
     monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
     check.run_stage(check.ALL_STAGES[0], tmp_path)
     assert flushed == [True, True]
+
+
+# ---- the tests stage has a temp folder of its own (#385)
+def _tests_stage() -> check.Stage:
+    return next(s for s in check.ALL_STAGES if s.name == "tests")
+
+
+def _basetemp(argv) -> Path:
+    argv = tuple(argv)
+    return Path(argv[argv.index(check.BASETEMP) + 1])
+
+
+def _recording(calls: list, code: int = 0, leave: bool = True):
+    """A stand-in for subprocess.run that leaves a file where pytest would, when the argv names a base temp."""
+
+    def run(argv, cwd=None, check=False, **kwargs):
+        calls.append(tuple(argv))
+        if leave and check_module.BASETEMP in argv:
+            _basetemp(argv).mkdir()
+            (_basetemp(argv) / "left-by-a-test.txt").write_text("x", encoding="utf-8")
+        return SimpleNamespace(returncode=code)
+
+    return run
+
+
+def test_the_tests_stage_runs_with_a_temp_folder_of_its_own_under_the_temp_root(
+    tmp_path: Path, monkeypatch, _own_temp_root: Path
+) -> None:
+    """With none, every pytest of one user on one machine shares ``pytest-of-<user>`` and races on its
+    ``pytest-current`` link: the stage fails with every test passed."""
+    stage, calls, made = _tests_stage(), [], []
+
+    def run(argv, cwd=None, check=False, **kwargs):
+        calls.append(tuple(argv))
+        made.append(_basetemp(argv).parent.is_dir() and not _basetemp(argv).exists())
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    assert check.run_stage(stage, tmp_path)[0] is True
+    assert calls[0][: len(stage.argv)] == stage.argv and calls[0][len(stage.argv)] == check.BASETEMP
+    assert len(calls[0]) == len(stage.argv) + 2
+    assert _basetemp(calls[0]).parent.parent == _own_temp_root
+    assert made == [True]  # the folder is there before the command starts; pytest makes the base temp inside it
+
+
+def test_the_stage_list_keeps_the_command_ci_runs() -> None:
+    """The folder is added when the stage runs: the list is what the CI parity test compares with the workflow."""
+    assert _tests_stage().argv == ("uv", "run", "pytest", "-q")
+    assert [s.name for s in check.ALL_STAGES if s.own_temp] == ["tests"]
+
+
+def test_no_other_stage_is_given_a_temp_folder(tmp_path: Path, monkeypatch, _own_temp_root: Path) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    for stage in check.ALL_STAGES:
+        check.run_stage(stage, tmp_path)
+    assert [check.BASETEMP in argv for argv in calls] == [s.own_temp for s in check.ALL_STAGES]
+    assert list(_own_temp_root.iterdir()) == []
+
+
+def test_two_runs_do_not_share_a_folder(tmp_path: Path, monkeypatch) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    check.run_stage(_tests_stage(), tmp_path)
+    check.run_stage(_tests_stage(), tmp_path)
+    assert _basetemp(calls[0]) != _basetemp(calls[1])
+
+
+def test_two_processes_do_not_share_a_folder(_own_temp_root: Path) -> None:
+    """Two gates at once is the case: each asks in its own process, with the same temp root."""
+    script = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import check; a = check.make_own_temp('tests'); input(); print(a)"
+    )
+    argv = [sys.executable, "-c", script, str(ROOT / "tools")]
+    kwargs = {"stdin": subprocess.PIPE, "stdout": subprocess.PIPE, "text": True}
+    first = subprocess.Popen(argv, **kwargs)  # noqa: S603
+    second = subprocess.Popen(argv, **kwargs)  # noqa: S603
+    made = [Path(p.communicate("\n", timeout=60)[0].strip()) for p in (first, second)]  # both alive while both made
+    assert first.returncode == 0 and second.returncode == 0
+    assert made[0] != made[1] and all(m.is_dir() and m.parent == _own_temp_root for m in made)
+
+
+def test_a_passed_stage_leaves_nothing_behind(tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+    assert list(_own_temp_root.iterdir()) == []
+    assert "kept" not in capsys.readouterr().out
+
+
+def test_a_failed_stage_keeps_its_folder_and_says_where(
+    tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path
+) -> None:
+    """What a failing test left is the evidence; pytest's own three kept runs are gone with the shared root."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls, code=1))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is False
+    folder = _basetemp(calls[0]).parent
+    assert (folder / "t" / "left-by-a-test.txt").is_file()
+    assert str(folder) in capsys.readouterr().out
+
+
+def test_an_interrupted_stage_leaves_nothing_behind(tmp_path: Path, monkeypatch, _own_temp_root: Path) -> None:
+    def interrupt(argv, **kwargs):
+        _basetemp(argv).mkdir()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(check.subprocess, "run", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        check.run_stage(_tests_stage(), tmp_path)
+    assert list(_own_temp_root.iterdir()) == []
+
+
+def test_a_stage_that_cannot_start_leaves_no_folder(tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path) -> None:
+    def refuse(argv, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", "uv")
+
+    monkeypatch.setattr(check.subprocess, "run", refuse)
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is False
+    assert list(_own_temp_root.iterdir()) == []
+    assert "could not start" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("fault", ["missing", "a file"])
+def test_a_temp_root_that_cannot_hold_a_folder_is_a_failed_stage_with_its_reason(
+    tmp_path: Path, monkeypatch, capsys, fault: str
+) -> None:
+    """Not a traceback, and not a run in the shared root after all: the race would be back without a word."""
+    bad = tmp_path / "temproot"
+    if fault == "a file":
+        bad.write_text("not a folder", encoding="utf-8")
+    monkeypatch.setenv(check.TEMPROOT_ENV, str(bad))
+    monkeypatch.setattr(check.subprocess, "run", lambda *a, **k: pytest.fail("the command was started"))
+    passed, _ = check.run_stage(_tests_stage(), tmp_path)
+    err = capsys.readouterr().err
+    assert passed is False and "could not make a temp folder" in err and str(bad) in err
+
+
+@pytest.mark.parametrize("value", [None, ""])
+def test_without_a_temp_root_of_its_own_the_folder_is_under_the_systems(
+    tmp_path: Path, monkeypatch, value: str | None
+) -> None:
+    system = tmp_path / "system-temp"
+    system.mkdir()
+    if value is None:
+        monkeypatch.delenv(check.TEMPROOT_ENV, raising=False)
+    else:
+        monkeypatch.setenv(check.TEMPROOT_ENV, value)
+    monkeypatch.setattr(check.tempfile, "gettempdir", lambda: str(system))
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls, leave=False))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+    assert _basetemp(calls[0]).parent.parent == system
+
+
+def test_a_folder_that_cannot_be_removed_is_a_note_and_the_stage_still_passed(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    def locked(path, *args, **kwargs):
+        raise PermissionError(13, "Access is denied", str(path))
+
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    monkeypatch.setattr(check.shutil, "rmtree", locked)
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+    assert "could not remove" in capsys.readouterr().err
+
+
+def test_the_command_printed_is_the_command_run(tmp_path: Path, monkeypatch, capsys) -> None:
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    check.run_stage(_tests_stage(), tmp_path)
+    assert check.shell_form(calls[0]) in capsys.readouterr().out
+
+
+def test_list_prints_the_tests_stage_without_a_folder(tmp_path: Path, capsys, _own_temp_root: Path) -> None:
+    assert check.main(["--root", str(_repo(tmp_path)), "--list"]) == 0
+    assert check.BASETEMP not in capsys.readouterr().out
+    assert list(_own_temp_root.iterdir()) == []
+
+
+def test_a_read_only_file_does_not_keep_a_passed_runs_folder(
+    tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path
+) -> None:
+    """git writes its objects read-only, and Windows will not delete a read-only file: the first full gate with a
+    folder of its own left it behind after every passed run (#385)."""
+
+    def run(argv, cwd=None, check=False, **kwargs):
+        objects = _basetemp(argv) / "repo" / ".git" / "objects"
+        objects.mkdir(parents=True)
+        (objects / "1c5083").write_text("x", encoding="utf-8")
+        (objects / "1c5083").chmod(stat.S_IREAD)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+    assert list(_own_temp_root.iterdir()) == []
+    assert "could not remove" not in capsys.readouterr().err
+
+
+def _rmtree_reporting(func, error: OSError):
+    """A stand-in for shutil.rmtree that meets one failure and hands it to the caller's handler, as rmtree does."""
+
+    def rmtree(path, **kwargs):
+        if "onexc" in kwargs:
+            kwargs["onexc"](func, str(path), error)
+        else:
+            kwargs["onerror"](func, str(path), (type(error), error, None))
+
+    return rmtree
+
+
+@pytest.mark.parametrize("func", [os.open, os.scandir, os.lstat, os.close])
+def test_a_removal_failure_that_is_not_a_delete_is_a_note_never_a_crash(
+    tmp_path: Path, monkeypatch, capsys, func
+) -> None:
+    """rmtree reports a folder it cannot open with ``os.open`` as the function: calling that again with the name
+    alone raises ``TypeError``, which is no ``OSError``, and a gate whose tests passed died on its own cleanup."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls))
+    monkeypatch.setattr(check.shutil, "rmtree", _rmtree_reporting(func, PermissionError(13, "Permission denied")))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+    assert "could not remove" in capsys.readouterr().err
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or getattr(os, "geteuid", lambda: 1)() == 0,
+    reason="a folder without the read bit is still listed on Windows, and by root",
+)
+def test_an_unreadable_folder_left_by_the_run_is_a_note_never_a_crash(
+    tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path
+) -> None:
+    def run(argv, cwd=None, check=False, **kwargs):
+        closed = _basetemp(argv) / "closed"
+        closed.mkdir(parents=True)
+        (closed / "inside.txt").write_text("x", encoding="utf-8")
+        closed.chmod(0)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(check.subprocess, "run", run)
+    try:
+        assert check.run_stage(_tests_stage(), tmp_path)[0] is True
+        assert "could not remove" in capsys.readouterr().err
+    finally:
+        for closed in _own_temp_root.glob("*/t/closed"):
+            closed.chmod(0o700)
+
+
+def test_a_machine_with_no_usable_temp_folder_is_a_failed_stage_with_its_reason(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The refusal once asked for the temp root again to name it, and the second asking raised outside any handler."""
+
+    def none_usable() -> str:
+        raise FileNotFoundError(2, "No usable temporary directory found in ['/tmp', '/var/tmp', '/usr/tmp']")
+
+    monkeypatch.delenv(check.TEMPROOT_ENV, raising=False)
+    monkeypatch.setattr(check.tempfile, "gettempdir", none_usable)
+    monkeypatch.setattr(check.subprocess, "run", lambda *a, **k: pytest.fail("the command was started"))
+    passed, _ = check.run_stage(_tests_stage(), tmp_path)
+    err = capsys.readouterr().err
+    assert passed is False and "could not make a temp folder" in err and "No usable temporary directory" in err

@@ -17,7 +17,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -163,23 +163,92 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     (tmp_path / "Docs" / "bad.md").write_bytes(b"\xff\xfe not utf-8")  # corpus
     ctx = cd.load_context(tmp_path)
     ctx = dataclasses.replace(ctx, branch_changed=frozenset({"src/thing.py"}))  # journal-branch
-    # The checks that read row files see nothing on a hand-kept board, so they get a directory-form board of their own
-    rows = directory_board()
-    rows[f"{BOARD_DIR}/2026-10-08-landed-in-next.md"] = _row("next", "L", "@ada", "Landed as #74")  # board-state
-    rows[f"{BOARD_DIR}/2026-10-09-waiting.md"] = _row(
+    # The checks that read ticket files see nothing on a hand-kept board, so they get a directory-form board instead
+    tickets = directory_board()
+    tickets[f"{BOARD_DIR}/2026-10-08-landed-in-next.md"] = _ticket("next", "L", "@ada", "Landed as #74")  # board-state
+    tickets[f"{BOARD_DIR}/2026-10-09-waiting.md"] = _ticket(
         "icebox", "W", "none", "Iceboxed", ICEBOX_LINES + "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n"
     )  # waits-on
-    with_design(rows, None)  # row-ref
-    rows["Docs/superpowers/plans/p.md"] = _landed_doc("Accepted. Built 2026-10-01, in review.")  # landed-docs
-    rows["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
-    directory_ctx = cd.load_context(write_repo(tmp_path / "directory", rows))
-    directory_ctx = dataclasses.replace(directory_ctx, base_rows=frozenset({"2026-10-01-gone"}))  # row-kept
+    with_design(tickets, None)  # ticket-ref
+    tickets["Docs/superpowers/plans/p.md"] = _landed_doc("Accepted. Built 2026-10-01, in review.")  # landed-docs
+    tickets["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
+    directory_ctx = cd.load_context(write_repo(tmp_path / "directory", tickets))
+    directory_ctx = dataclasses.replace(directory_ctx, base_tickets=frozenset({"2026-10-01-gone"}))  # ticket-kept
     assert list(cd.CHECKS) == list(dict.fromkeys(cd.CHECKS))
     for name, check in cd.CHECKS.items():
-        on_rows = name in ("board-state", "waits-on", "row-ref", "row-kept", "landed-docs")
-        found = check(directory_ctx if on_rows else ctx)
+        on_tickets = name in ("board-state", "waits-on", "ticket-ref", "ticket-kept", "landed-docs")
+        found = check(directory_ctx if on_tickets else ctx)
         assert found, f"{name} found nothing on a corpus broken for it"
         assert {f.check for f in found} == {name}, [str(f) for f in found]
+
+
+# --------------------------------------------------------------------------- the finding names retired in 0.13.0 (#401)
+@pytest.mark.parametrize(("old", "new"), [("row-ref", "ticket-ref"), ("row-kept", "ticket-kept")])
+def test_a_retired_finding_name_is_still_answered_for_one_release_and_says_it_is_retired(
+    old: str, new: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING", logger="tools.check_docs"):
+        assert old in cd.CHECKS
+        assert cd.CHECKS[old] is cd.CHECKS[new]
+        assert cd.CHECKS.get(old) is cd.CHECKS[new]
+        assert cd.check_named(old) == (new, cd.CHECKS[new])
+    retired = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
+    assert len(retired) == 4 and all(f"{old!r} is retired" in m and repr(new) in m for m in retired), retired
+
+
+def test_a_retired_finding_name_is_never_run_or_listed_as_a_check(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    # Iterating, keys and items give the current names only, and each retired name points at a current one: so a
+    # loop over CHECKS (run, the definition of done's comparison) never meets an old name.
+    assert set(cd.RETIRED_CHECKS).isdisjoint(list(cd.CHECKS)) and set(cd.RETIRED_CHECKS.values()) <= set(cd.CHECKS)
+    assert set(cd.RETIRED_CHECKS).isdisjoint(cd.CHECKS.keys()) and len(cd.CHECKS.items()) == len(list(cd.CHECKS))
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        found = cd.run(cd.load_context(write_repo(tmp_path, base_files())))
+    ran = [m.split(":")[0].removeprefix("check ") for m in caplog.messages if m.startswith("check ")]
+    assert found == [] and ran == list(cd.CHECKS)  # run logs each check it runs: each current name once, no old one
+
+
+def _retired_names_overdue(version: str, retired: Mapping[str, str]) -> bool:
+    """The names 0.13.0 retired are answered for that release only: still in the table at 0.14.0 or later is overdue."""
+    major, minor = (int(part) for part in version.split(".")[:2])
+    return bool(retired) and (major, minor) >= (0, 14)
+
+
+def test_the_retired_finding_names_are_removed_by_0_14_0() -> None:
+    version = fc.load_framework(ROOT / "framework.toml").template_version
+    assert not _retired_names_overdue(version, cd.RETIRED_CHECKS), (
+        f"template {version} still answers {sorted(cd.RETIRED_CHECKS)}: remove RETIRED_CHECKS, as 0.13.0 promised"
+    )
+
+
+@pytest.mark.parametrize(
+    ("version", "retired", "overdue"),
+    [
+        ("0.13.0", {"row-ref": "ticket-ref"}, False),
+        ("0.13.9", {"row-ref": "ticket-ref"}, False),
+        ("0.14.0", {"row-ref": "ticket-ref"}, True),
+        ("0.14.0", {}, False),
+        ("1.0.0", {"row-ref": "ticket-ref"}, True),
+    ],
+)
+def test_the_removal_promise_is_overdue_exactly_from_0_14_0_while_a_name_remains(
+    version: str, retired: dict[str, str], overdue: bool
+) -> None:
+    assert _retired_names_overdue(version, retired) is overdue
+
+
+def test_a_current_finding_name_is_answered_without_a_warning_and_an_unknown_one_is_refused(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="tools.check_docs"):
+        assert cd.check_named("ticket-ref") == ("ticket-ref", cd.check_ticket_ref)
+        assert "no-such-check" not in cd.CHECKS and cd.CHECKS.get("no-such-check") is None
+        with pytest.raises(KeyError):
+            cd.CHECKS["no-such-check"]
+        with pytest.raises(KeyError):
+            cd.check_named("no-such-check")
+    assert caplog.records == []
 
 
 # --------------------------------------------------------------------------- corpus
@@ -2161,6 +2230,114 @@ def test_a_term_retired_twice_in_another_spelling_is_still_twice(tmp_path: Path,
     assert [f.check for f in found] == ["glossary-row"] and "retired twice" in found[0].detail
 
 
+# ---- glossary-row: a live term has one row (#374)
+_GATE_ROW = "| **Gate** (board) | A decision only the owner can make. |\n"
+
+
+def _with_rows(*rows: str) -> str:
+    """The test glossary with ``rows`` added to its table of live terms, below the last one."""
+    assert GLOSSARY.count(_GATE_ROW) == 1
+    return GLOSSARY.replace(_GATE_ROW, _GATE_ROW + "".join(f"{row}\n" for row in rows))
+
+
+def _line_of(text: str, row: str, nth: int = 1) -> int:
+    """The line number of the ``nth`` line of ``text`` that is exactly ``row``."""
+    return [n for n, line in enumerate(text.split("\n"), 1) if line == row][nth - 1]
+
+
+def _glossary_findings(tmp: Path, text: str) -> list[cd.Finding]:
+    return checks_of(tmp, with_glossary(base_files(), text))
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("| **Finding** | One fault a review reports. |", "| **Finding** | What a check prints. |"),
+        ("| **Finding** | One fault a review reports. |", "| **finding** | Another case. |"),
+        ("| **Board Row** | One. |", "| **board-row** | A hyphen for the space. |"),
+        ("| **Lane** (board) | One. |", "| **Lane** (Board) | The same sense. |"),
+        ("| **Finding**, **Probe** | Two in a row. |", "| **Probe** | One of them again. |"),
+        ("| **_Finding_:** | Marked up. |", "| **Finding** | Plain. |"),
+    ],
+)
+def test_a_live_term_with_two_rows_is_a_finding_at_the_second(tmp_path: Path, first: str, second: str) -> None:
+    text = _with_rows(first, "| **Between** | Another term. |", second)
+    found = _glossary_findings(tmp_path, text)
+    assert [(f.check, f.location) for f in found] == [("glossary-row", f"Docs/glossary.md:{_line_of(text, second)}")]
+    assert f"line {_line_of(text, first)}" in found[0].detail, found[0].detail
+
+
+def test_the_row_a_seeded_term_already_has_is_named(tmp_path: Path) -> None:
+    """The fault as it happened: a design added a row for a term the glossary held further up."""
+    text = _with_rows("| **Plan** | The tasks, again. |")
+    (found,) = _glossary_findings(tmp_path, text)
+    assert found.check == "glossary-row" and "'Plan'" in found.detail
+    held = next(n for n, line in enumerate(text.split("\n"), 1) if line.startswith("| **Spec**, **Plan** |"))
+    assert f"line {held}" in found.detail, found.detail
+
+
+def test_three_rows_for_one_term_are_two_findings_naming_the_first(tmp_path: Path) -> None:
+    row = "| **Finding** | Again. |"
+    text = _with_rows(row, row, row)
+    found = _glossary_findings(tmp_path, text)
+    assert [f.location for f in found] == [f"Docs/glossary.md:{_line_of(text, row, n)}" for n in (2, 3)]
+    assert all(f"line {_line_of(text, row)}" in f.detail for f in found)
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        ("| **Gate** (workflow) | A second sense, said in parentheses. |",),
+        ("| **Gate** | The word with no sense given. |",),
+        ("| **Finding** | One. |", "| **Findings** | A plural is another word to a check. |"),
+        ("| **Finding**, **finding** | One row is one definition. |",),
+        ("| **Finding** | One. |", "| ~~Finding~~ | Fault | Retired below is the retired table's business. |"),
+        ("| Finding | Not bold, so not a term. |", "| Finding | Twice. |"),
+    ],
+)
+def test_rows_that_are_not_one_term_twice_are_left_alone(tmp_path: Path, rows: tuple[str, ...]) -> None:
+    assert _glossary_findings(tmp_path, _with_rows(*rows)) == []
+
+
+def test_a_bold_header_row_in_each_of_two_tables_is_not_a_term(tmp_path: Path) -> None:
+    table = "\n| **Term** | **Meaning** |\n| --- | --- |\n| **{}** | A term. |\n"
+    text = "# Glossary\n\n**Status:** Living.\n" + table.format("One") + "\n## More\n" + table.format("Two")
+    assert _glossary_findings(tmp_path, text) == []
+
+
+def test_a_row_inside_a_fence_is_an_example_and_not_a_second_row(tmp_path: Path) -> None:
+    text = _with_rows("| **Finding** | One. |") + "\n```markdown\n| **Finding** | How a row is written. |\n```\n"
+    assert _glossary_findings(tmp_path, text) == []
+
+
+@pytest.mark.parametrize(
+    ("second", "twice"),
+    [
+        ("| **Lane** (board | A sense never closed is no sense: the bare term. |", False),
+        ("| **Lane** ((board)) | Nested parentheses are not a sense either. |", False),
+        ("| **Lane**   (  board  ) | Spaces around and inside the sense are not part of it. |", True),
+        ("| **Lane** (board) (again) | The first parentheses are the sense. |", True),
+        ("| **Lane** (board\\|x) | An escaped pipe stays in the cell, so this is another sense. |", False),
+        ("> | **Lane** (board) | A row inside a block quote is a row. |", True),
+        ("| **Lane** () | Empty parentheses give no sense. |", False),
+    ],
+)
+def test_a_sense_written_oddly_is_read_one_way(tmp_path: Path, second: str, twice: bool) -> None:
+    text = _with_rows("| **Lane** (board) | One. |", second)
+    found = _glossary_findings(tmp_path, text)
+    assert [f.check for f in found] == (["glossary-row"] if twice else []), found
+
+
+def test_a_first_cell_with_a_thousand_terms_is_read_once_each(tmp_path: Path) -> None:
+    cell = ", ".join(f"**T{n}** (" for n in range(1000))
+    found = _glossary_findings(tmp_path, _with_rows(f"| {cell} | Many. |", "| **T999** | Again. |"))
+    assert [f.check for f in found] == ["glossary-row"] and "'T999'" in found[0].detail
+
+
+def test_a_repository_with_no_glossary_has_no_row_to_find_twice(tmp_path: Path) -> None:
+    assert cd.check_glossary_row(cd.load_context(write_repo(tmp_path, base_files()))) == []
+
+
 def test_a_terms_section_in_the_middle_of_a_document_is_accepted(tmp_path: Path) -> None:
     """By design: findings sections are appended to a spec after its terms (HogShade's rule: wherever it sits)."""
     files = with_glossary(base_files())
@@ -3092,12 +3269,12 @@ def test_the_people_directory_is_the_configured_one(tmp_path: Path) -> None:
     assert findings_of(write_repo(tmp_path, files, framework=toml(extra=extra))) == []
 
 
-# --------------------------------------------------------------------------- the board as a directory of row files
+# --------------------------------------------------------------------------- the board as a directory of ticket files
 BOARD_DIR = "Docs/plan/board"
 
 
-def _row(
-    section: str, title: str = "A row", owner: str = "@ada", state: str = "Open", extra: str = "", body: str = ""
+def _ticket(
+    section: str, title: str = "A ticket", owner: str = "@ada", state: str = "Open", extra: str = "", body: str = ""
 ) -> str:
     return f"# {title}\n\n**Section:** {section}\n**Owner:** {owner}\n**State:** {state}\n{extra}\n{body}"
 
@@ -3106,15 +3283,15 @@ ICEBOX_LINES = "**Cost:** 2 d\n**Verdict:** Good\n**Raised:** [said](../../READM
 
 
 def directory_board() -> dict[str, str]:
-    """The base corpus with the board in directory form: one row per section, no hand-kept page."""
+    """The base corpus with the board in directory form: one ticket per section, no hand-kept page."""
     files = base_files()
     del files["Docs/plan/BOARD.md"]
-    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _row("gate", "G1", "none", "Open", "**Decider:** @ada\n")
-    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _row("now", "Build it", "@ada", "Started")
-    files[f"{BOARD_DIR}/2026-10-03-then-this.md"] = _row("next", "Then this", "@Bo-B", "Queued")
-    files[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _row("blocked", "Stuck", "@ada", "Waiting on G1")
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _row("icebox", "An idea", "none", "Iceboxed", ICEBOX_LINES)
-    files[f"{BOARD_DIR}/2026-09-30-done-thing.md"] = _row("now", "Done thing", "@ada", "Landed 2026-10-01 as #12")
+    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _ticket("gate", "G1", "none", "Open", "**Decider:** @ada\n")
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@ada", "Started")
+    files[f"{BOARD_DIR}/2026-10-03-then-this.md"] = _ticket("next", "Then this", "@Bo-B", "Queued")
+    files[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket("blocked", "Stuck", "@ada", "Waiting on G1")
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket("icebox", "An idea", "none", "Iceboxed", ICEBOX_LINES)
+    files[f"{BOARD_DIR}/2026-09-30-done-thing.md"] = _ticket("now", "Done thing", "@ada", "Landed 2026-10-01 as #12")
     return files
 
 
@@ -3138,7 +3315,7 @@ def test_a_board_in_directory_form_passes_with_a_roster_naming_its_logins(tmp_pa
     assert findings_of(write_repo(tmp_path, files, framework=toml(extra=ROSTER))) == []
 
 
-def test_a_rendered_page_is_skipped_and_a_hand_kept_page_beside_row_files_is_two_trackers(tmp_path: Path) -> None:
+def test_a_rendered_page_is_skipped_and_a_hand_kept_page_beside_ticket_files_is_two_trackers(tmp_path: Path) -> None:
     files = directory_board()
     files["Docs/plan/BOARD.md"] = cd.BOARD_HEADER + "\n\n# The board\n\nAnything, even a broken [link](nowhere.md).\n"
     assert findings_of(write_repo(tmp_path, files)) == []
@@ -3151,7 +3328,7 @@ def test_a_rendered_page_is_skipped_and_a_hand_kept_page_beside_row_files_is_two
 def test_a_link_to_the_board_page_resolves_in_directory_form_whether_or_not_it_is_rendered(tmp_path: Path) -> None:
     files = directory_board()
     files["Docs/notes.md"] = _doc(
-        body="See [the board](plan/BOARD.md) and [a row](plan/board/2026-10-02-build-it.md).\n"
+        body="See [the board](plan/BOARD.md) and [a ticket](plan/board/2026-10-02-build-it.md).\n"
     )
     files["Docs/README.md"] += "[notes](notes.md)\n"
     assert findings_of(write_repo(tmp_path, files)) == []
@@ -3162,25 +3339,27 @@ def test_a_link_to_the_board_page_resolves_in_directory_form_whether_or_not_it_i
 def test_a_hand_kept_board_is_checked_as_before_and_board_sections_applies_to_it_only(tmp_path: Path) -> None:
     assert findings_of(write_repo(tmp_path / "hand", base_files())) == []  # the base corpus is the hand-kept form
     files = directory_board()
-    root = write_repo(tmp_path / "rows", files, framework=toml(extra='[docs]\nboard_sections = ["## Gates"]\n'))
-    assert findings_of(root) == []  # the sections rule is not applied to row files
+    root = write_repo(tmp_path / "tickets", files, framework=toml(extra='[docs]\nboard_sections = ["## Gates"]\n'))
+    assert findings_of(root) == []  # the sections rule is not applied to ticket files
 
 
 @pytest.mark.parametrize(
     ("name", "why"),
     [
-        ("notes.md", "not a row file"),
-        ("2026-10-07-Build-It.md", "slug"),  # a day no row uses: on a case-insensitive disk it would be one file
+        ("notes.md", "not a ticket file"),
+        ("2026-10-07-Build-It.md", "slug"),  # a day no ticket uses: on a case-insensitive disk it would be one file
         ("2026-10-02-build--it.md", "slug"),
         ("2026-13-02-build-it.md", "day"),
         ("2026-10-02-" + "a" * 61 + ".md", "slug"),
-        ("build-it.md", "not a row file"),
+        ("build-it.md", "not a ticket file"),
     ],
 )
-def test_a_file_in_the_board_directory_that_is_not_a_row_file_is_a_finding(tmp_path: Path, name: str, why: str) -> None:
+def test_a_file_in_the_board_directory_that_is_not_a_ticket_file_is_a_finding(
+    tmp_path: Path, name: str, why: str
+) -> None:
     def stray(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/{name}"] = _row("now")
+        f[f"{BOARD_DIR}/{name}"] = _ticket("now")
 
     found = broken_dir(tmp_path, "board", stray)
     assert len(found) == 1 and found[0].location == f"{BOARD_DIR}/{name}" and why in found[0].detail
@@ -3188,8 +3367,8 @@ def test_a_file_in_the_board_directory_that_is_not_a_row_file_is_a_finding(tmp_p
 
 @pytest.mark.parametrize("name", ["2026-10-29-extra.md", "README.md", "old"])
 def test_a_folder_in_the_board_directory_is_a_finding_whatever_its_name(tmp_path: Path, name: str) -> None:
-    """A folder named like a row is not in the corpus, so without this rule it passed in silence and `make board`
-    then failed trying to read it as a row."""
+    """A folder named like a ticket is not in the corpus, so without this rule it passed in silence and `make board`
+    then failed trying to read it as a ticket."""
     root = write_repo(tmp_path, directory_board())
     (root / BOARD_DIR / name).mkdir()
     found = findings_of(root)
@@ -3199,16 +3378,16 @@ def test_a_folder_in_the_board_directory_is_a_finding_whatever_its_name(tmp_path
 
 def test_a_readme_in_the_board_directory_is_allowed(tmp_path: Path) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/README.md"] = _doc(body="How the rows work.\n")
-    files["Docs/README.md"] += "[rows](plan/board/README.md)\n"
+    files[f"{BOARD_DIR}/README.md"] = _doc(body="How the tickets work.\n")
+    files["Docs/README.md"] += "[tickets](plan/board/README.md)\n"
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
 def test_a_non_markdown_file_in_the_board_directory_is_a_finding(tmp_path: Path) -> None:
     root = write_repo(tmp_path, directory_board())
-    (root / BOARD_DIR / "rows.csv").write_text("a,b\n", encoding="utf-8")
+    (root / BOARD_DIR / "tickets.csv").write_text("a,b\n", encoding="utf-8")
     found = findings_of(root)
-    assert [(f.check, f.location) for f in found] == [("board", f"{BOARD_DIR}/rows.csv")]
+    assert [(f.check, f.location) for f in found] == [("board", f"{BOARD_DIR}/tickets.csv")]
 
 
 @pytest.mark.parametrize(
@@ -3255,7 +3434,7 @@ def test_a_non_markdown_file_in_the_board_directory_is_a_finding(tmp_path: Path)
         ),
     ],
 )
-def test_a_row_file_missing_a_required_line_or_carrying_a_wrong_one_is_a_finding(
+def test_a_ticket_file_missing_a_required_line_or_carrying_a_wrong_one_is_a_finding(
     tmp_path: Path, section: str, text: str, word: str
 ) -> None:
     def bad(f: dict[str, str]) -> None:
@@ -3284,7 +3463,7 @@ def test_a_row_file_missing_a_required_line_or_carrying_a_wrong_one_is_a_finding
 )
 def test_every_cost_form_on_the_board_today_parses(tmp_path: Path, cost: str) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _row(
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket(
         "icebox",
         "An idea",
         "none",
@@ -3294,15 +3473,17 @@ def test_every_cost_form_on_the_board_today_parses(tmp_path: Path, cost: str) ->
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
-def _icebox_row(state: str = "Iceboxed", cost: str | None = "2 d") -> str:
+def _icebox_ticket(state: str = "Iceboxed", cost: str | None = "2 d") -> str:
     cost_line = "" if cost is None else f"**Cost:** {cost}\n"
-    return _row("icebox", "An idea", "none", state, f"{cost_line}**Verdict:** Good\n**Raised:** [x](../../README.md)\n")
+    return _ticket(
+        "icebox", "An idea", "none", state, f"{cost_line}**Verdict:** Good\n**Raised:** [x](../../README.md)\n"
+    )
 
 
 @pytest.mark.parametrize("cost", ["unsized: a design first", "unsized: after the command bus (HogShade, 2026-11-03)"])
 def test_unsized_with_its_reason_is_a_cost(tmp_path: Path, cost: str) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_row(cost=cost)
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_ticket(cost=cost)
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
@@ -3310,34 +3491,34 @@ def test_unsized_with_its_reason_is_a_cost(tmp_path: Path, cost: str) -> None:
 def test_unsized_without_a_reason_or_in_another_form_is_a_finding(tmp_path: Path, cost: str) -> None:
     def bad(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_row(cost=cost)
+        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_ticket(cost=cost)
 
     found = broken_dir(tmp_path, "board", bad)
     assert len(found) == 1 and "unsized: <reason>" in found[0].detail
 
 
-@pytest.mark.parametrize("state", ["Closed: the idea went into another row", "Dropped 2026-11-01: not needed"])
-def test_a_done_icebox_row_needs_no_cost(tmp_path: Path, state: str) -> None:
+@pytest.mark.parametrize("state", ["Closed: the idea went into another ticket", "Dropped 2026-11-01: not needed"])
+def test_a_done_icebox_ticket_needs_no_cost(tmp_path: Path, state: str) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_row(state, cost=None)
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_ticket(state, cost=None)
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
-def test_an_open_icebox_row_without_a_cost_is_still_a_finding(tmp_path: Path) -> None:
+def test_an_open_icebox_ticket_without_a_cost_is_still_a_finding(tmp_path: Path) -> None:
     def bad(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_row(cost=None)
+        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_ticket(cost=None)
 
     found = broken_dir(tmp_path, "board", bad)
     assert len(found) == 1 and "no `**Cost:**` line" in found[0].detail
 
 
-def test_a_done_icebox_row_with_a_bad_cost_is_still_a_finding(tmp_path: Path) -> None:
-    """A done row may leave its cost out; one it keeps is still read, so a malformed one is not hidden."""
+def test_a_done_icebox_ticket_with_a_bad_cost_is_still_a_finding(tmp_path: Path) -> None:
+    """A done ticket may leave its cost out; one it keeps is still read, so a malformed one is not hidden."""
 
     def bad(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_row("Closed: elsewhere", cost="soon")
+        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _icebox_ticket("Closed: elsewhere", cost="soon")
 
     found = broken_dir(tmp_path, "board", bad)
     assert len(found) == 1 and "Cost" in found[0].detail
@@ -3347,7 +3528,7 @@ def test_a_done_icebox_row_with_a_bad_cost_is_still_a_finding(tmp_path: Path) ->
 def test_a_cost_without_a_number_and_a_unit_is_a_finding(tmp_path: Path, cost: str) -> None:
     def bad(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _row(
+        f[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket(
             "icebox",
             "An idea",
             "none",
@@ -3371,7 +3552,7 @@ def test_a_cost_without_a_number_and_a_unit_is_a_finding(tmp_path: Path, cost: s
 )
 def test_raised_is_a_link_or_the_unrecorded_form_with_a_real_day(tmp_path: Path, raised: str, ok: bool) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _row(
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket(
         "icebox", "An idea", "none", "Iceboxed", f"**Cost:** 2 d\n**Verdict:** Good\n**Raised:** {raised}\n"
     )
     found = findings_of(write_repo(tmp_path, files))
@@ -3389,42 +3570,42 @@ def test_raised_is_a_link_or_the_unrecorded_form_with_a_real_day(tmp_path: Path,
         ("Dropped: superseded", False),
     ],
 )
-def test_a_landed_row_file_names_its_pull_request(tmp_path: Path, state: str, finding: bool) -> None:
+def test_a_landed_ticket_file_names_its_pull_request(tmp_path: Path, state: str, finding: bool) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-09-30-done-thing.md"] = _row("now", "Done thing", "@ada", state)
+    files[f"{BOARD_DIR}/2026-09-30-done-thing.md"] = _ticket("now", "Done thing", "@ada", state)
     found = findings_of(write_repo(tmp_path, files))
     assert ([f.check for f in found] == ["landed-rows"]) is finding, [str(f) for f in found]
 
 
-# --------------------------------------------------------------------------- board rows stay true
-BAD_ROW = f"{BOARD_DIR}/2026-10-09-bad-row.md"
+# --------------------------------------------------------------------------- board tickets stay true
+BAD_TICKET = f"{BOARD_DIR}/2026-10-09-bad-row.md"
 
 
-def _with_row(tmp: Path, section: str, state: str, extra: str = "") -> list[cd.Finding]:
-    """The directory board with one more row; its findings."""
+def _with_ticket(tmp: Path, section: str, state: str, extra: str = "") -> list[cd.Finding]:
+    """The directory board with one more ticket; its findings."""
     files = directory_board()
     owner = "none" if section in ("gate", "icebox") else "@ada"
     lines = (ICEBOX_LINES if section == "icebox" else "") + extra
-    files[BAD_ROW] = _row(section, "The row", owner, state, lines)
+    files[BAD_TICKET] = _ticket(section, "The ticket", owner, state, lines)
     return findings_of(write_repo(tmp, files))
 
 
 @pytest.mark.parametrize("section", ["now", "next", "blocked"])
-def test_a_moved_row_may_keep_its_verdict(tmp_path: Path, section: str) -> None:
+def test_a_moved_ticket_may_keep_its_verdict(tmp_path: Path, section: str) -> None:
     state = "Queued" if section == "next" else "Started"
-    assert _with_row(tmp_path, section, state, "**Verdict:** Good\n") == []
+    assert _with_ticket(tmp_path, section, state, "**Verdict:** Good\n") == []
 
 
 @pytest.mark.parametrize("section", ["next", "blocked", "icebox"])
-def test_a_waits_on_line_linking_an_open_row_is_allowed(tmp_path: Path, section: str) -> None:
+def test_a_waits_on_line_linking_an_open_ticket_is_allowed(tmp_path: Path, section: str) -> None:
     state = {"next": "Queued", "blocked": "Waiting", "icebox": "Iceboxed"}[section]
-    assert _with_row(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n") == []
+    assert _with_ticket(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n") == []
 
 
 @pytest.mark.parametrize(("section", "state"), [("now", "Started"), ("gate", "Open")])
 def test_a_waits_on_line_is_refused_on_now_and_on_a_gate(tmp_path: Path, section: str, state: str) -> None:
-    found = _with_row(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n")
-    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]
+    found = _with_ticket(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n")
+    assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET)], [str(f) for f in found]
     assert "Waits on" in found[0].detail
 
 
@@ -3435,14 +3616,14 @@ def test_a_waits_on_line_is_refused_on_now_and_on_a_gate(tmp_path: Path, section
         ("blocked", "landed as #3", "belongs in now"),  # the word is matched whatever its case
         ("icebox", "Landed 2026-10-01 as #12", "belongs in now"),
         ("now", "Queued", "belongs in next"),
-        ("icebox", "Pulled forward: see the Now row", "move this row"),
+        ("icebox", "Pulled forward: see the Now ticket", "move this ticket"),
     ],
 )
-def test_a_row_whose_section_contradicts_its_state_is_a_finding(
+def test_a_ticket_whose_section_contradicts_its_state_is_a_finding(
     tmp_path: Path, section: str, state: str, words: str
 ) -> None:
-    found = _with_row(tmp_path, section, state)
-    assert [(f.check, f.location) for f in found] == [("board-state", BAD_ROW)], [str(f) for f in found]
+    found = _with_ticket(tmp_path, section, state)
+    assert [(f.check, f.location) for f in found] == [("board-state", BAD_TICKET)], [str(f) for f in found]
     assert words in found[0].detail
 
 
@@ -3460,23 +3641,23 @@ def test_a_row_whose_section_contradicts_its_state_is_a_finding(
         ("next", "Started; landed in part as #74"),  # only the first word is the state's kind
     ],
 )
-def test_a_row_whose_section_agrees_with_its_state_is_not(tmp_path: Path, section: str, state: str) -> None:
-    assert _with_row(tmp_path, section, state) == []
+def test_a_ticket_whose_section_agrees_with_its_state_is_not(tmp_path: Path, section: str, state: str) -> None:
+    assert _with_ticket(tmp_path, section, state) == []
 
 
 @pytest.mark.parametrize(
     "state",
     [
-        "Pulled forward 2026-11-05; the design locked by #114; Landed 2026-11-05 as #116",  # #117's row, as written
+        "Pulled forward 2026-11-05; the design locked by #114; Landed 2026-11-05 as #116",  # #117's ticket, as written
         "Started. Closed 2026-11-01 by the owner",
         "Started, Dropped: superseded",
         "Building: Landed in part as #74",
     ],
 )
 def test_a_done_word_that_opens_a_later_clause_of_the_state_is_a_finding(tmp_path: Path, state: str) -> None:
-    """A row is done only when its state starts with the word: later on, the row still reads as open."""
-    found = _with_row(tmp_path, "now", state)
-    assert [(f.check, f.location) for f in found] == [("board-state", BAD_ROW)], [str(f) for f in found]
+    """A ticket is done only when its state starts with the word: later on, the ticket still reads as open."""
+    found = _with_ticket(tmp_path, "now", state)
+    assert [(f.check, f.location) for f in found] == [("board-state", BAD_TICKET)], [str(f) for f in found]
     assert "starts with" in found[0].detail
 
 
@@ -3484,13 +3665,13 @@ def test_a_done_word_that_opens_a_later_clause_of_the_state_is_a_finding(tmp_pat
     "state",
     [
         "Started; landed in part as #74",  # lower case: prose, not a state word
-        "Second in the sequence, after the row id, which landed",
+        "Second in the sequence, after the ticket id, which landed",
         "Landed 2026-11-05 as #116; Pulled forward earlier",  # done already: the first word decides
-        "Started; the Landed rows are read by waits-on",  # capitalised, but not opening a clause
+        "Started; the Landed tickets are read by waits-on",  # capitalised, but not opening a clause
     ],
 )
 def test_a_done_word_in_prose_or_after_a_done_state_is_not_a_finding(tmp_path: Path, state: str) -> None:
-    assert _with_row(tmp_path, "now", state) == []
+    assert _with_ticket(tmp_path, "now", state) == []
 
 
 @pytest.mark.parametrize(
@@ -3500,17 +3681,17 @@ def test_a_done_word_in_prose_or_after_a_done_state_is_not_a_finding(tmp_path: P
         ("now", "Started", "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n"),  # refused on now: not read
     ],
 )
-def test_a_row_the_board_check_refuses_gets_that_finding_alone(
+def test_a_ticket_the_board_check_refuses_gets_that_finding_alone(
     tmp_path: Path, section: str, state: str, extra: str
 ) -> None:
-    found = _with_row(tmp_path, section, state, extra)
-    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]
+    found = _with_ticket(tmp_path, section, state, extra)
+    assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET)], [str(f) for f in found]
 
 
 def _waiting(tmp: Path, line: str, also: dict[str, str] | None = None) -> list[cd.Finding]:
     files = directory_board()
     files.update(also or {})
-    files[BAD_ROW] = _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES + line)
+    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES + line)
     return findings_of(write_repo(tmp, files))
 
 
@@ -3527,7 +3708,7 @@ def _waiting(tmp: Path, line: str, also: dict[str, str] | None = None) -> list[c
         "**Waits on:** [Build it](2026-10-02-build%2Dit.md)\n",
     ],
 )
-def test_a_wait_on_open_rows_is_not_a_finding(tmp_path: Path, line: str) -> None:
+def test_a_wait_on_open_tickets_is_not_a_finding(tmp_path: Path, line: str) -> None:
     assert _waiting(tmp_path, line) == []
 
 
@@ -3540,19 +3721,19 @@ def test_a_wait_on_open_rows_is_not_a_finding(tmp_path: Path, line: str) -> None
         ("**Waits on:** [The README](../../README.md)\n", "nothing the board has"),
         ("**Waits on:** increment 2\n", "nothing the board has"),
         ("**Waits on:** [Done thing](<2026-09-30-done-thing.md>)\n", "which is done"),
-        ("**Waits on:** [A pull request](https://github.com/example/proj/pull/1)\n", "a URL is not a row"),
+        ("**Waits on:** [A pull request](https://github.com/example/proj/pull/1)\n", "a URL is not a ticket"),
     ],
 )
 def test_a_wait_on_done_work_or_on_nothing_is_a_finding(tmp_path: Path, line: str, words: str) -> None:
     found = [f for f in _waiting(tmp_path, line) if f.check != "links"]  # a link to no file is a broken link as well
-    assert [(f.check, f.location) for f in found] == [("waits-on", BAD_ROW)], [str(f) for f in found]
+    assert [(f.check, f.location) for f in found] == [("waits-on", BAD_TICKET)], [str(f) for f in found]
     assert words in found[0].detail
 
 
 def _waiting_with_body(tmp: Path, line: str, body: str) -> list[cd.Finding]:
-    """A waiting row whose prose carries reference definitions."""
+    """A waiting ticket whose prose carries reference definitions."""
     files = directory_board()
-    files[BAD_ROW] = _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES + line) + body
+    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES + line) + body
     return findings_of(write_repo(tmp, files))
 
 
@@ -3567,7 +3748,7 @@ DEFS = "\n[build]: 2026-10-02-build-it.md\n[Done Thing]: 2026-09-30-done-thing.m
         "**Waits on:** [Build it][BUILD]\n",  # a label matches whatever its case
     ],
 )
-def test_a_reference_style_wait_on_an_open_row_is_not_a_finding(tmp_path: Path, line: str) -> None:
+def test_a_reference_style_wait_on_an_open_ticket_is_not_a_finding(tmp_path: Path, line: str) -> None:
     found = [f for f in _waiting_with_body(tmp_path, line, DEFS) if f.check != "links"]  # [gone] is a broken link
     assert found == [], [str(f) for f in found]
 
@@ -3583,7 +3764,7 @@ def test_a_reference_style_wait_on_an_open_row_is_not_a_finding(tmp_path: Path, 
 )
 def test_a_reference_style_wait_on_done_work_or_on_nothing_is_a_finding(tmp_path: Path, line: str, words: str) -> None:
     found = [f for f in _waiting_with_body(tmp_path, line, DEFS) if f.check != "links"]
-    assert [(f.check, f.location) for f in found] == [("waits-on", BAD_ROW)], [str(f) for f in found]
+    assert [(f.check, f.location) for f in found] == [("waits-on", BAD_TICKET)], [str(f) for f in found]
     assert words in found[0].detail
 
 
@@ -3592,23 +3773,25 @@ DONE_BELOW = "\nThe body.\n\n**Waits on:** [Done thing](2026-09-30-done-thing.md
 
 def test_a_wait_on_done_work_written_below_the_body_is_a_finding_that_says_to_move_it(tmp_path: Path) -> None:
     found = _waiting_with_body(tmp_path, "", DONE_BELOW)
-    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW), ("waits-on", BAD_ROW)], [
+    assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET), ("waits-on", BAD_TICKET)], [
         str(f) for f in found
     ]
     waits = found[1]
     assert "which is done" in waits.detail and "move it into the header" in waits.detail
 
 
-def test_a_wait_on_an_open_row_written_below_the_body_is_not_a_finding(tmp_path: Path) -> None:
+def test_a_wait_on_an_open_ticket_written_below_the_body_is_not_a_finding(tmp_path: Path) -> None:
     body = "\nThe body.\n\n**Waits on:** [Build it](2026-10-02-build-it.md)\n"
     found = _waiting_with_body(tmp_path, "", body)
-    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]  # #308's, not a wait
+    assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET)], [
+        str(f) for f in found
+    ]  # #308's, not a wait
 
 
 def test_a_header_wait_is_read_and_a_second_below_the_body_is_not(tmp_path: Path) -> None:
     found = _waiting_with_body(tmp_path, "**Waits on:** [Build it](2026-10-02-build-it.md)\n", DONE_BELOW)
-    # the header is the row's data, so waits-on reads only it; the second line is #308's finding, not a wait
-    assert [(f.check, f.location) for f in found] == [("board", BAD_ROW)], [str(f) for f in found]
+    # the header is the ticket's data, so waits-on reads only it; the second line is #308's finding, not a wait
+    assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET)], [str(f) for f in found]
     assert "`Waits on`" in found[0].detail and "again" in found[0].detail
 
 
@@ -3624,20 +3807,20 @@ def test_a_wait_line_in_indented_code_in_the_body_is_not_read(tmp_path: Path, in
 
 
 def test_a_header_named_line_in_the_body_is_kept_below_and_out_of_the_header() -> None:
-    row = cd.parse_row(BAD_ROW, _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES) + DONE_BELOW)
-    assert "Waits on" not in row.lines and row.problems == ()
-    assert row.below == {"Waits on": "[Done thing](2026-09-30-done-thing.md)"}
+    ticket = cd.parse_ticket(BAD_TICKET, _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES) + DONE_BELOW)
+    assert "Waits on" not in ticket.lines and ticket.problems == ()
+    assert ticket.below == {"Waits on": "[Done thing](2026-09-30-done-thing.md)"}
 
 
 def _board_only(tmp: Path, body: str) -> list[cd.Finding]:
-    """The board findings on an Icebox row with ``body`` after its header."""
+    """The board findings on an Icebox ticket with ``body`` after its header."""
     return [f for f in _waiting_with_body(tmp, "", body) if f.check == "board"]
 
 
-@pytest.mark.parametrize("name", cd.ROW_NAMES)
+@pytest.mark.parametrize("name", cd.TICKET_NAMES)
 def test_each_header_line_written_below_the_body_is_a_board_finding_that_names_it(tmp_path: Path, name: str) -> None:
     found = _board_only(tmp_path, f"\nThe body.\n\n**{name}:** a value\n")
-    assert [f.location for f in found] == [BAD_ROW], [str(f) for f in found]
+    assert [f.location for f in found] == [BAD_TICKET], [str(f) for f in found]
     assert f"`{name}`" in found[0].detail and "below the body" in found[0].detail
 
 
@@ -3648,9 +3831,9 @@ def test_a_header_line_below_the_body_is_named_whatever_its_case_and_spacing(tmp
 
 def test_a_header_line_wrapped_onto_two_ends_the_header_and_the_finding_says_so(tmp_path: Path) -> None:
     files = directory_board()
-    files[BAD_ROW] = _row(
+    files[BAD_TICKET] = _ticket(
         "icebox",
-        "The row",
+        "The ticket",
         "none",
         "Iceboxed",
         "**Cost:** 2 d, and\nmore of it\n**Verdict:** Good\n**Raised:** [said](../../README.md)\n",
@@ -3662,7 +3845,7 @@ def test_a_header_line_wrapped_onto_two_ends_the_header_and_the_finding_says_so(
 
 
 def test_a_header_line_the_header_has_written_again_below_the_body_is_a_board_finding(tmp_path: Path) -> None:
-    found = _board_only(tmp_path, "\nThe body.\n\n**Cost:** 5 d\n")  # the Icebox row's header has a Cost
+    found = _board_only(tmp_path, "\nThe body.\n\n**Cost:** 5 d\n")  # the Icebox ticket's header has a Cost
     assert len(found) == 1 and "`Cost`" in found[0].detail and "again" in found[0].detail, [str(f) for f in found]
 
 
@@ -3692,16 +3875,16 @@ def test_a_header_like_line_in_code_or_prose_in_the_body_is_not_a_board_finding(
 
 
 def test_a_header_line_below_the_body_is_kept_even_when_the_header_has_it_and_the_header_is_unchanged() -> None:
-    row = cd.parse_row(
-        BAD_ROW, _row("icebox", "The row", "none", "Iceboxed", ICEBOX_LINES) + "\nThe body.\n\n**Cost:** 5 d\n"
+    ticket = cd.parse_ticket(
+        BAD_TICKET, _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES) + "\nThe body.\n\n**Cost:** 5 d\n"
     )
-    assert row.lines["Cost"] == "2 d" and row.problems == ()
-    assert row.below == {"Cost": "5 d"}
+    assert ticket.lines["Cost"] == "2 d" and ticket.problems == ()
+    assert ticket.below == {"Cost": "5 d"}
 
 
 @pytest.mark.parametrize("state", ["Closed 2026-10-01 by the owner", "Dropped: superseded"])
-def test_a_wait_on_a_closed_or_dropped_row_is_a_wait_on_done_work(tmp_path: Path, state: str) -> None:
-    also = {f"{BOARD_DIR}/2026-10-08-other.md": _row("next", "Other", "@ada", state)}
+def test_a_wait_on_a_closed_or_dropped_ticket_is_a_wait_on_done_work(tmp_path: Path, state: str) -> None:
+    also = {f"{BOARD_DIR}/2026-10-08-other.md": _ticket("next", "Other", "@ada", state)}
     found = _waiting(tmp_path, "**Waits on:** [Other](2026-10-08-other.md)\n", also)
     assert [f.check for f in found] == ["waits-on"] and "Other" in found[0].detail, [str(f) for f in found]
 
@@ -3714,7 +3897,9 @@ def test_an_empty_state_line_is_a_finding(tmp_path: Path) -> None:
     assert len(found) == 1 and "State` is empty" in found[0].detail
 
 
-def test_a_board_page_that_cannot_be_read_beside_rows_says_so_rather_than_calling_it_hand_kept(tmp_path: Path) -> None:
+def test_a_board_page_that_cannot_be_read_beside_tickets_says_so_rather_than_calling_it_hand_kept(
+    tmp_path: Path,
+) -> None:
     root = write_repo(tmp_path, directory_board())
     (root / "Docs/plan/BOARD.md").write_bytes(b"\xff\xfe not utf-8")
     found = findings_of(root)
@@ -3722,9 +3907,9 @@ def test_a_board_page_that_cannot_be_read_beside_rows_says_so_rather_than_callin
     assert "could not be read" in found[0].detail and "hand-kept" not in found[0].detail
 
 
-def test_cost_raised_and_was_owned_by_are_allowed_on_a_now_row(tmp_path: Path) -> None:
+def test_cost_raised_and_was_owned_by_are_allowed_on_a_now_ticket(tmp_path: Path) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _row(
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
         "now",
         "Build it",
         "@ada",
@@ -3735,23 +3920,23 @@ def test_cost_raised_and_was_owned_by_are_allowed_on_a_now_row(tmp_path: Path) -
     assert findings_of(write_repo(tmp_path, files, framework=toml(extra=ROSTER))) == []
 
 
-def test_a_gate_row_that_closed_is_never_asked_for_a_pull_request(tmp_path: Path) -> None:
+def test_a_gate_ticket_that_closed_is_never_asked_for_a_pull_request(tmp_path: Path) -> None:
     files = directory_board()
-    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _row(
+    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _ticket(
         "gate", "G1", "none", "Landed on a decision", "**Decider:** @ada\n"
     )
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
 @pytest.mark.parametrize("line", ["**Owner:** @zed", "**Decider:** @zed", "**Was owned by:** @ada, @zed"])
-def test_a_login_on_a_row_must_be_on_the_roster_when_there_is_one(tmp_path: Path, line: str) -> None:
+def test_a_login_on_a_ticket_must_be_on_the_roster_when_there_is_one(tmp_path: Path, line: str) -> None:
     files = directory_board()
     files[AUTHORED] = GOOD_SESSION
     section = "gate" if "Decider" in line else "now"
     if line.startswith("**Owner"):
-        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _row("now", "Build it", "@zed", "Started")
+        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@zed", "Started")
     else:
-        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _row(
+        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
             section, "Build it", "none" if section == "gate" else "@ada", "Started", line + "\n"
         )
     found = findings_of(write_repo(tmp_path / "roster", files, framework=toml(extra=ROSTER)))
@@ -3759,10 +3944,10 @@ def test_a_login_on_a_row_must_be_on_the_roster_when_there_is_one(tmp_path: Path
     assert findings_of(write_repo(tmp_path / "none", files)) == []  # without a roster, any login passes
 
 
-def test_a_row_file_needs_no_status_and_no_incoming_link_but_its_own_links_count(tmp_path: Path) -> None:
+def test_a_ticket_file_needs_no_status_and_no_incoming_link_but_its_own_links_count(tmp_path: Path) -> None:
     files = directory_board()
-    files["Docs/only-from-a-row.md"] = _doc()  # linked from nowhere but a row's body
-    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _row(
+    files["Docs/only-from-a-row.md"] = _doc()  # linked from nowhere but a ticket's body
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
         "now", "Build it", "@ada", "Started", body="See [it](../../only-from-a-row.md).\n"
     )
     assert findings_of(write_repo(tmp_path, files)) == []
@@ -3774,17 +3959,17 @@ def test_a_row_file_needs_no_status_and_no_incoming_link_but_its_own_links_count
 
 def test_the_board_directory_is_the_configured_one(tmp_path: Path) -> None:
     files = directory_board()
-    rows = {k.replace(BOARD_DIR, "Docs/rows"): v for k, v in files.items() if k.startswith(BOARD_DIR)}
-    files = {k: v for k, v in files.items() if not k.startswith(BOARD_DIR)} | rows
-    assert findings_of(write_repo(tmp_path, files, framework=toml(extra='[docs]\nboard_dir = "Docs/rows"\n'))) == []
+    tickets = {k.replace(BOARD_DIR, "Docs/tickets"): v for k, v in files.items() if k.startswith(BOARD_DIR)}
+    files = {k: v for k, v in files.items() if not k.startswith(BOARD_DIR)} | tickets
+    assert findings_of(write_repo(tmp_path, files, framework=toml(extra='[docs]\nboard_dir = "Docs/tickets"\n'))) == []
 
 
-def test_parse_row_reads_the_title_and_header_and_stops_at_the_body() -> None:
+def test_parse_ticket_reads_the_title_and_header_and_stops_at_the_body() -> None:
     text = "# A title\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n\n**Not a header:** prose\n"
-    row = cd.parse_row("Docs/plan/board/2026-10-02-build-it.md", text)
-    assert row.title == "A title" and row.lines == {"Section": "now", "Owner": "@ada", "State": "Open"}
-    assert row.day == "2026-10-02" and row.slug == "build-it" and row.problems == ()
-    assert cd.parse_row(
+    ticket = cd.parse_ticket("Docs/plan/board/2026-10-02-build-it.md", text)
+    assert ticket.title == "A title" and ticket.lines == {"Section": "now", "Owner": "@ada", "State": "Open"}
+    assert ticket.day == "2026-10-02" and ticket.slug == "build-it" and ticket.problems == ()
+    assert cd.parse_ticket(
         "Docs/plan/board/2026-10-02-x.md", "# T\n\n**Section:** now\n**State:** Landed as #1\n**Owner:** @a\n"
     ).done
 
@@ -3962,11 +4147,11 @@ def test_an_extension_whose_base_cannot_be_read_is_the_corpus_checks_finding_not
     assert [f.check for f in findings_of(root)] == ["corpus"]
 
 
-def test_a_login_ending_in_project_a_row_file_and_a_journal_file_are_not_extensions(tmp_path: Path) -> None:
+def test_a_login_ending_in_project_a_ticket_file_and_a_journal_file_are_not_extensions(tmp_path: Path) -> None:
     files = directory_board()
     files[f"{PEOPLE}/ada-project.md"] = _person()
     files["Docs/journal/2026-10/2026-10-11-ada-project-0930.md"] = GOOD_SESSION
-    files[f"{BOARD_DIR}/2026-10-06-the-project.md"] = _row("next", "The project", "@ada", "Queued")
+    files[f"{BOARD_DIR}/2026-10-06-the-project.md"] = _ticket("next", "The project", "@ada", "Queued")
     roster = ROSTER + '\n[[people]]\nlogin = "ada-project"\nname = "Ada P"\nrole = "owner"\n'
     assert checks_of(tmp_path / "clean", files, framework=toml(extra=roster)) == []
     files["Docs/journal/2026-10/notes-project.md"] = "stray\n"  # the journal's finding, not an extension's
@@ -3980,8 +4165,8 @@ def test_a_document_outside_the_governed_directories_is_not_held_to_a_base(tmp_p
     assert checks_of(tmp_path, files) == []
 
 
-# --------------------------------------------------------------------------- the row id: row-ref and row-kept
-ROW_ID = "2026-10-02-build-it"
+# --------------------------------------------------------------------------- the ticket id: ticket-ref and ticket-kept
+TICKET_ID = "2026-10-02-build-it"
 DESIGN = "Docs/design/d.md"
 
 
@@ -4024,75 +4209,76 @@ def test_an_entry_header_is_its_by_line_to_the_first_blank_line() -> None:
         ("[`a`](a.md)", [("`a`", "a.md")], []),
         ("[`a`](a.md), [`b`](b.md)", [("`a`", "a.md"), ("`b`", "b.md")], []),
         ("none (the first design, before the board)", [], []),
-        ("none", [], ["say which row, or none (reason)"]),
-        ("none ()", [], ["say which row, or none (reason)"]),
-        ("the build row", [], ["say which row, or none (reason)"]),
+        ("none", [], ["say which ticket, or none (reason)"]),
+        ("none ()", [], ["say which ticket, or none (reason)"]),
+        ("the build ticket", [], ["say which ticket, or none (reason)"]),
     ],
 )
 def test_a_board_line_is_links_or_none_with_a_reason(value: str, links: list, problems: list) -> None:
     assert cd.board_refs(value) == (links, problems)
 
 
-# ---- row-ref
-def test_a_design_naming_its_row_by_id_passes(tmp_path: Path) -> None:
-    assert checks_of(tmp_path, with_design(directory_board(), _board(ROW_ID))) == []
+# ---- ticket-ref
+def test_a_design_naming_its_ticket_by_id_passes(tmp_path: Path) -> None:
+    assert checks_of(tmp_path, with_design(directory_board(), _board(TICKET_ID))) == []
 
 
-def test_a_design_naming_two_rows_or_none_with_a_reason_passes(tmp_path: Path) -> None:
-    files = with_design(directory_board(), _board(ROW_ID, "2026-10-03-then-this"))
+def test_a_design_naming_two_tickets_or_none_with_a_reason_passes(tmp_path: Path) -> None:
+    files = with_design(directory_board(), _board(TICKET_ID, "2026-10-03-then-this"))
     with_design(files, "**Board:** none (before the board)", "Docs/superpowers/plans/p.md")
     assert checks_of(tmp_path, files) == []
 
 
 def test_a_design_spec_or_plan_with_no_board_line_is_a_finding(tmp_path: Path) -> None:
     for rel in (DESIGN, "Docs/superpowers/specs/s.md", "Docs/superpowers/plans/p.md"):
-        found = broken_dir(tmp_path / posixpath.basename(rel), "row-ref", lambda f, r=rel: with_design(f, None, r))
+        found = broken_dir(tmp_path / posixpath.basename(rel), "ticket-ref", lambda f, r=rel: with_design(f, None, r))
         assert [(f.location, f.detail) for f in found] == [
-            (rel, "no `**Board:**` line: name its row, or say none (reason)")
+            (rel, "no `**Board:**` line: name its ticket, or say none (reason)")
         ]
 
 
-def _link_from_rows(files: dict[str, str], *ids: str, target: str = "../../design/d.md") -> dict[str, str]:
-    for row_id in ids:
-        files[f"{BOARD_DIR}/{row_id}.md"] += f"\nLinks: [the design]({target})\n"
+def _link_from_tickets(files: dict[str, str], *ids: str, target: str = "../../design/d.md") -> dict[str, str]:
+    for ticket_id in ids:
+        files[f"{BOARD_DIR}/{ticket_id}.md"] += f"\nLinks: [the design]({target})\n"
     return files
 
 
-def test_a_missing_board_line_names_the_rows_whose_files_link_the_document(tmp_path: Path) -> None:
-    """#150: choosing a row by hand was most of an update's cost; the rows that already link the document are named."""
+def test_a_missing_board_line_names_the_tickets_whose_files_link_the_document(tmp_path: Path) -> None:
+    """#150: choosing a ticket by hand was most of an update's cost; the tickets that already link the document are
+    named."""
 
     def mutate(f: dict[str, str]) -> None:
         with_design(f, None)
-        _link_from_rows(f, "2026-10-03-then-this", ROW_ID)
-        _link_from_rows(f, "2026-10-04-stuck", target="../../design/d.md#a-section")  # a fragment is the same file
+        _link_from_tickets(f, "2026-10-03-then-this", TICKET_ID)
+        _link_from_tickets(f, "2026-10-04-stuck", target="../../design/d.md#a-section")  # a fragment is the same file
 
-    found = broken_dir(tmp_path, "row-ref", mutate)
+    found = broken_dir(tmp_path, "ticket-ref", mutate)
     assert [f.detail for f in found] == [
-        "no `**Board:**` line: name its row, or say none (reason); rows whose files link it: "
+        "no `**Board:**` line: name its ticket, or say none (reason); tickets whose files link it: "
         "`2026-10-02-build-it`, `2026-10-03-then-this`, `2026-10-04-stuck`"
     ]
 
 
-def test_the_old_board_line_names_the_linking_rows_too(tmp_path: Path) -> None:
+def test_the_old_board_line_names_the_linking_tickets_too(tmp_path: Path) -> None:
     def mutate(f: dict[str, str]) -> None:
         with_design(f, "Board: [the board](../README.md).")
-        _link_from_rows(f, ROW_ID)
+        _link_from_tickets(f, TICKET_ID)
 
-    found = broken_dir(tmp_path, "row-ref", mutate)
+    found = broken_dir(tmp_path, "ticket-ref", mutate)
     assert [f.detail for f in found] == [
-        f"write the row as **Board:** with its id; rows whose files link it: `{ROW_ID}`"
+        f"write the ticket as **Board:** with its id; tickets whose files link it: `{TICKET_ID}`"
     ]
 
 
-def test_a_link_in_a_rows_code_block_or_to_another_file_is_not_a_hint(tmp_path: Path) -> None:
+def test_a_link_in_a_tickets_code_block_or_to_another_file_is_not_a_hint(tmp_path: Path) -> None:
     def mutate(f: dict[str, str]) -> None:
         with_design(f, None)
-        f[f"{BOARD_DIR}/{ROW_ID}.md"] += "\n```\n[the design](../../design/d.md)\n```\n"
-        _link_from_rows(f, "2026-10-03-then-this", target="../../design/d.md.bak")
-        _link_from_rows(f, "2026-10-04-stuck", target="../../design/other/d.md")
+        f[f"{BOARD_DIR}/{TICKET_ID}.md"] += "\n```\n[the design](../../design/d.md)\n```\n"
+        _link_from_tickets(f, "2026-10-03-then-this", target="../../design/d.md.bak")
+        _link_from_tickets(f, "2026-10-04-stuck", target="../../design/other/d.md")
 
-    found = broken_dir(tmp_path, "row-ref", mutate, also=("links",))
-    assert [f.detail for f in found] == ["no `**Board:**` line: name its row, or say none (reason)"]
+    found = broken_dir(tmp_path, "ticket-ref", mutate, also=("links",))
+    assert [f.detail for f in found] == ["no `**Board:**` line: name its ticket, or say none (reason)"]
 
 
 def test_an_index_in_those_directories_needs_no_board_line(tmp_path: Path) -> None:
@@ -4103,41 +4289,43 @@ def test_an_index_in_those_directories_needs_no_board_line(tmp_path: Path) -> No
 
 
 def test_the_old_plain_board_line_is_a_finding_that_says_how_to_rewrite_it(tmp_path: Path) -> None:
-    found = broken_dir(tmp_path, "row-ref", lambda f: with_design(f, "Board: [the board](../README.md)."))
-    assert [f.detail for f in found] == ["write the row as **Board:** with its id"]
+    found = broken_dir(tmp_path, "ticket-ref", lambda f: with_design(f, "Board: [the board](../README.md)."))
+    assert [f.detail for f in found] == ["write the ticket as **Board:** with its id"]
 
 
-def test_a_board_link_to_no_row_file_is_a_finding(tmp_path: Path) -> None:
-    found = broken_dir(tmp_path, "row-ref", lambda f: with_design(f, _board("2026-10-09-gone")), also=("links",))
-    assert [f.detail for f in found] == ["names no row: ../plan/board/2026-10-09-gone.md"]
+def test_a_board_link_to_no_ticket_file_is_a_finding(tmp_path: Path) -> None:
+    found = broken_dir(tmp_path, "ticket-ref", lambda f: with_design(f, _board("2026-10-09-gone")), also=("links",))
+    assert [f.detail for f in found] == ["names no ticket: ../plan/board/2026-10-09-gone.md"]
 
 
-def test_a_board_link_to_a_file_that_is_not_a_row_is_a_finding(tmp_path: Path) -> None:
-    found = broken_dir(tmp_path, "row-ref", lambda f: with_design(f, "**Board:** [`one`](../standards/one.md)"))
-    assert [f.detail for f in found] == ["names no row: ../standards/one.md"]
+def test_a_board_link_to_a_file_that_is_not_a_ticket_is_a_finding(tmp_path: Path) -> None:
+    found = broken_dir(tmp_path, "ticket-ref", lambda f: with_design(f, "**Board:** [`one`](../standards/one.md)"))
+    assert [f.detail for f in found] == ["names no ticket: ../standards/one.md"]
 
 
 def test_a_board_link_whose_text_is_not_the_id_is_a_finding(tmp_path: Path) -> None:
-    for text in ("Build it", ROW_ID, "`2026-10-02-build`"):
-        line = f"**Board:** [{text}](../plan/board/{ROW_ID}.md)"
-        found = broken_dir(tmp_path / str(len(text)), "row-ref", lambda f, ln=line: with_design(f, ln))
-        assert [f.detail for f in found] == [f"link text is not the row's id: `{ROW_ID}`"]
+    for text in ("Build it", TICKET_ID, "`2026-10-02-build`"):
+        line = f"**Board:** [{text}](../plan/board/{TICKET_ID}.md)"
+        found = broken_dir(tmp_path / str(len(text)), "ticket-ref", lambda f, ln=line: with_design(f, ln))
+        assert [f.detail for f in found] == [f"link text is not the ticket's id: `{TICKET_ID}`"]
 
 
 def test_none_without_a_reason_or_a_line_naming_nothing_is_a_finding(tmp_path: Path) -> None:
-    for value in ("none", "the build row"):
-        found = broken_dir(tmp_path / str(len(value)), "row-ref", lambda f, v=value: with_design(f, f"**Board:** {v}"))
-        assert [f.detail for f in found] == ["say which row, or none (reason)"]
+    for value in ("none", "the build ticket"):
+        found = broken_dir(
+            tmp_path / str(len(value)), "ticket-ref", lambda f, v=value: with_design(f, f"**Board:** {v}")
+        )
+        assert [f.detail for f in found] == ["say which ticket, or none (reason)"]
 
 
 def test_two_board_lines_in_one_header_are_a_finding(tmp_path: Path) -> None:
-    found = broken_dir(tmp_path, "row-ref", lambda f: with_design(f, _board(ROW_ID) + "\n" + _board(ROW_ID)))
-    assert [f.detail for f in found] == ["one `**Board:**` line, several rows separated by commas"]
+    found = broken_dir(tmp_path, "ticket-ref", lambda f: with_design(f, _board(TICKET_ID) + "\n" + _board(TICKET_ID)))
+    assert [f.detail for f in found] == ["one `**Board:**` line, several tickets separated by commas"]
 
 
 def test_a_board_line_in_a_body_or_a_fence_is_not_read(tmp_path: Path) -> None:
     body = "## Example\n\n**Board:** none\n\n```\n**Board:** [`x`](nowhere.md)\n```\n\n"
-    assert checks_of(tmp_path, with_design(directory_board(), _board(ROW_ID), body=body)) == []
+    assert checks_of(tmp_path, with_design(directory_board(), _board(TICKET_ID), body=body)) == []
 
 
 ADR = "Docs/decisions/ADR-001-first.md"
@@ -4150,10 +4338,10 @@ def _adr(board: str) -> str:
 def test_an_adr_may_carry_a_board_line_and_it_is_checked(tmp_path: Path) -> None:
     assert checks_of(tmp_path / "absent", directory_board()) == []  # the base corpus's ADR has no line: optional there
     files = directory_board()
-    files[ADR] = _adr(_board(ROW_ID))
+    files[ADR] = _adr(_board(TICKET_ID))
     assert checks_of(tmp_path / "good", files) == []
-    found = broken_dir(tmp_path / "bad", "row-ref", lambda f: f.__setitem__(ADR, _adr("**Board:** none")))
-    assert [(f.location, f.detail) for f in found] == [(ADR, "say which row, or none (reason)")]
+    found = broken_dir(tmp_path / "bad", "ticket-ref", lambda f: f.__setitem__(ADR, _adr("**Board:** none")))
+    assert [(f.location, f.detail) for f in found] == [(ADR, "say which ticket, or none (reason)")]
 
 
 SESSION = f"Docs/journal/{TODAY}-session-01.md"
@@ -4165,17 +4353,17 @@ def _session(board: str) -> str:
 
 def test_a_journal_entry_may_carry_a_board_line_in_its_header(tmp_path: Path) -> None:
     files = directory_board()
-    files[SESSION] = _session(_board(ROW_ID))
+    files[SESSION] = _session(_board(TICKET_ID))
     assert checks_of(tmp_path / "good", files) == []
-    found = broken_dir(tmp_path / "bad", "row-ref", lambda f: f.__setitem__(SESSION, _session("**Board:** none")))
-    assert [(f.location, f.detail) for f in found] == [(SESSION, "say which row, or none (reason)")]
+    found = broken_dir(tmp_path / "bad", "ticket-ref", lambda f: f.__setitem__(SESSION, _session("**Board:** none")))
+    assert [(f.location, f.detail) for f in found] == [(SESSION, "say which ticket, or none (reason)")]
 
 
-def test_a_hand_kept_board_has_no_ids_and_row_ref_stands_down(tmp_path: Path) -> None:
+def test_a_hand_kept_board_has_no_ids_and_ticket_ref_stands_down(tmp_path: Path) -> None:
     assert checks_of(tmp_path, with_design(base_files(), None)) == []
 
 
-# ---- the base, and row-kept
+# ---- the base, and ticket-kept
 class FakeGit:
     """A runner for ``read_base``: ``answers`` maps the git arguments after ``git -C <root>`` to (exit, output)."""
 
@@ -4225,7 +4413,7 @@ def _ci(workspace: Path) -> dict[str, str]:
 
 def test_in_ci_the_base_is_origin_and_the_base_ref(tmp_path: Path) -> None:
     base = cd.read_base(tmp_path, BOARD_DIR, _ci(tmp_path), FakeGit(_work_tree(tmp_path, {CI_LS: (0, LS)})))
-    assert base.rows == frozenset({"2026-10-02-build-it", "2026-10-03-then-this"})
+    assert base.tickets == frozenset({"2026-10-02-build-it", "2026-10-03-then-this"})
     assert "origin/main" in base.note
 
 
@@ -4244,7 +4432,7 @@ def test_locally_the_base_is_the_merge_base_with_the_default_branch(tmp_path: Pa
         },
     )
     base = cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit(answers))
-    assert base.rows == frozenset({"2026-10-02-build-it", "2026-10-03-then-this"})
+    assert base.tickets == frozenset({"2026-10-02-build-it", "2026-10-03-then-this"})
 
 
 def test_locally_with_no_origin_head_the_branch_main_is_the_default(tmp_path: Path) -> None:
@@ -4257,11 +4445,11 @@ def test_locally_with_no_origin_head_the_branch_main_is_the_default(tmp_path: Pa
         },
     )
     base = cd.read_base(tmp_path, BOARD_DIR, {"GITHUB_BASE_REF": ""}, FakeGit(answers))  # empty: not a pull request
-    assert base.rows == frozenset()  # a base from before the board's directory form has no rows: not an error
+    assert base.tickets == frozenset()  # a base from before the board's directory form has no tickets: not an error
 
 
 @pytest.mark.parametrize("case", ["git missing", "not a work tree", "not the top", "no default branch"])
-def test_with_no_base_row_kept_is_skipped_and_says_why(tmp_path: Path, case: str) -> None:
+def test_with_no_base_ticket_kept_is_skipped_and_says_why(tmp_path: Path, case: str) -> None:
     git, why = {
         "git missing": (FakeGit({}, missing=True), "git could not be run"),
         "not a work tree": (FakeGit({}), "not a git work tree"),
@@ -4269,26 +4457,26 @@ def test_with_no_base_row_kept_is_skipped_and_says_why(tmp_path: Path, case: str
         "no default branch": (FakeGit(_work_tree(tmp_path)), "no default branch"),
     }[case]
     base = cd.read_base(tmp_path, BOARD_DIR, {}, git)
-    assert base.rows is None and why in base.note
+    assert base.tickets is None and why in base.note
 
 
-def _kept(tmp: Path, base_rows: frozenset[str] | None) -> list[cd.Finding]:
+def _kept(tmp: Path, base_tickets: frozenset[str] | None) -> list[cd.Finding]:
     ctx = cd.load_context(write_repo(tmp, directory_board()))
-    return cd.check_row_kept(dataclasses.replace(ctx, base_rows=base_rows))
+    return cd.check_ticket_kept(dataclasses.replace(ctx, base_tickets=base_tickets))
 
 
-def test_a_row_on_the_base_still_in_the_tree_or_a_new_row_passes(tmp_path: Path) -> None:
+def test_a_ticket_on_the_base_still_in_the_tree_or_a_new_ticket_passes(tmp_path: Path) -> None:
     assert _kept(tmp_path, frozenset({"2026-10-02-build-it"})) == []
     assert _kept(tmp_path / "none", None) == []
 
 
-def test_a_row_on_the_base_gone_from_the_tree_is_a_finding(tmp_path: Path) -> None:
+def test_a_ticket_on_the_base_gone_from_the_tree_is_a_finding(tmp_path: Path) -> None:
     found = _kept(tmp_path, frozenset({"2026-10-02-build-it", "2026-10-01-renamed-since"}))
     assert [(f.check, f.location, f.detail) for f in found] == [
         (
-            "row-kept",
+            "ticket-kept",
             f"{BOARD_DIR}/2026-10-01-renamed-since.md",
-            "row `2026-10-01-renamed-since` is on the base and gone: a row id never changes once on main",
+            "ticket `2026-10-01-renamed-since` is on the base and gone: a ticket id never changes once on main",
         )
     ]
 
@@ -4296,26 +4484,26 @@ def test_a_row_on_the_base_gone_from_the_tree_is_a_finding(tmp_path: Path) -> No
 def test_main_prints_the_skip_and_stops_on_a_base_it_cannot_read(tmp_path: Path, capsys) -> None:
     write_repo(tmp_path, directory_board())
     assert cd.main([str(tmp_path)], env={}, git=FakeGit({})) == 0
-    assert "row-kept: skipped: " in capsys.readouterr().out
+    assert "ticket-kept: skipped: " in capsys.readouterr().out
     assert cd.main([str(tmp_path)], env=_ci(tmp_path), git=FakeGit(_work_tree(tmp_path))) == 2
     assert "fetch-depth: 0" in capsys.readouterr().err
 
 
-def test_main_finds_a_renamed_row_against_the_base(tmp_path: Path, capsys) -> None:
+def test_main_finds_a_renamed_ticket_against_the_base(tmp_path: Path, capsys) -> None:
     write_repo(tmp_path, directory_board())
     git = FakeGit(_work_tree(tmp_path, {CI_LS: (0, f"{BOARD_DIR}/2026-10-01-the-old-name.md\n")}))
     assert cd.main([str(tmp_path)], env=_ci(tmp_path), git=git) == 1
-    assert "[row-kept] Docs/plan/board/2026-10-01-the-old-name.md" in capsys.readouterr().out
+    assert "[ticket-kept] Docs/plan/board/2026-10-01-the-old-name.md" in capsys.readouterr().out
 
 
-def test_row_artifacts_lists_every_kind_naming_a_row_and_nothing_from_a_body(tmp_path: Path) -> None:
-    files = with_design(directory_board(), _board(ROW_ID))
+def test_ticket_artifacts_lists_every_kind_naming_a_ticket_and_nothing_from_a_body(tmp_path: Path) -> None:
+    files = with_design(directory_board(), _board(TICKET_ID))
     body = "## B\n\n" + _board("2026-10-03-then-this") + "\n\n"
-    with_design(files, _board(ROW_ID, prefix="../../plan/board/"), "Docs/superpowers/specs/s.md", body=body)
-    files[ADR] = _adr(_board(ROW_ID))
-    files[SESSION] = _session(_board(ROW_ID))
-    artifacts = cd.row_artifacts(cd.load_context(write_repo(tmp_path, files)))
-    assert artifacts == {ROW_ID: [ADR, DESIGN, SESSION, "Docs/superpowers/specs/s.md"]}
+    with_design(files, _board(TICKET_ID, prefix="../../plan/board/"), "Docs/superpowers/specs/s.md", body=body)
+    files[ADR] = _adr(_board(TICKET_ID))
+    files[SESSION] = _session(_board(TICKET_ID))
+    artifacts = cd.ticket_artifacts(cd.load_context(write_repo(tmp_path, files)))
+    assert artifacts == {TICKET_ID: [ADR, DESIGN, SESSION, "Docs/superpowers/specs/s.md"]}
 
 
 def test_in_ci_a_repository_other_than_the_checkout_is_read_as_a_local_one(tmp_path: Path) -> None:
@@ -4325,7 +4513,7 @@ def test_in_ci_a_repository_other_than_the_checkout_is_read_as_a_local_one(tmp_p
     answers = _work_tree(made, {"rev-parse|--verify|--quiet|main": (0, "a1\n"), "merge-base|HEAD|main": (0, "a1\n")})
     answers[("ls-tree", "--name-only", "a1", "--", f"{BOARD_DIR}/")] = (0, "")
     base = cd.read_base(made, BOARD_DIR, _ci(tmp_path), FakeGit(answers))
-    assert base.rows == frozenset() and "merge base with main" in base.note
+    assert base.tickets == frozenset() and "merge base with main" in base.note
 
 
 @pytest.mark.parametrize("case", ["git missing", "not a work tree", "git fails"])
@@ -4358,22 +4546,22 @@ def test_locally_an_absent_answer_skips_and_any_other_git_failure_is_an_error(
             cd.read_base(tmp_path, BOARD_DIR, {}, git)
     else:
         base = cd.read_base(tmp_path, BOARD_DIR, {}, git)
-        assert base.rows is None and outcome in base.note
+        assert base.tickets is None and outcome in base.note
 
 
 def test_a_one_page_board_with_no_readable_base_is_skipped_even_in_ci(tmp_path: Path, capsys) -> None:
     """A shallow checkout of a board that was always one page: no `fetch-depth: 0`, and no exit 2."""
     write_repo(tmp_path, base_files())
     assert cd.main([str(tmp_path)], env=_ci(tmp_path), git=FakeGit(_work_tree(tmp_path))) == 0
-    assert "row-kept: skipped: the board is one page" in capsys.readouterr().out
+    assert "ticket-kept: skipped: the board is one page" in capsys.readouterr().out
 
 
-def test_a_one_page_board_whose_base_has_rows_is_a_row_kept_finding(tmp_path: Path, capsys) -> None:
-    """Deleting every row file must not turn the check off: the base still has them."""
+def test_a_one_page_board_whose_base_has_tickets_is_a_ticket_kept_finding(tmp_path: Path, capsys) -> None:
+    """Deleting every ticket file must not turn the check off: the base still has them."""
     write_repo(tmp_path, base_files())
     git = FakeGit(_work_tree(tmp_path, {CI_LS: (0, f"{BOARD_DIR}/2026-10-01-the-old-name.md\n")}))
     assert cd.main([str(tmp_path)], env=_ci(tmp_path), git=git) == 1
-    assert "[row-kept] Docs/plan/board/2026-10-01-the-old-name.md" in capsys.readouterr().out
+    assert "[ticket-kept] Docs/plan/board/2026-10-01-the-old-name.md" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("error", [TimeoutError("git did not answer"), PermissionError("denied")])
@@ -4383,7 +4571,7 @@ def test_locally_a_git_that_fails_to_run_other_than_missing_is_an_error(tmp_path
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
-def test_with_real_git_a_row_renamed_on_a_branch_is_found(tmp_path: Path, capsys) -> None:
+def test_with_real_git_a_ticket_renamed_on_a_branch_is_found(tmp_path: Path, capsys) -> None:
     write_repo(tmp_path, directory_board())
 
     def git(*args: str) -> None:
@@ -4392,14 +4580,14 @@ def test_with_real_git_a_row_renamed_on_a_branch_is_found(tmp_path: Path, capsys
 
     git("init", "-q", "-b", "main")
     git("add", "-A")
-    git("commit", "-q", "-m", "rows")
+    git("commit", "-q", "-m", "tickets")
     git("checkout", "-q", "-b", "work")
     assert cd.main([str(tmp_path)], env={}) == 0
-    assert "row-kept: skipped" not in capsys.readouterr().out
+    assert "ticket-kept: skipped" not in capsys.readouterr().out
     git("mv", f"{BOARD_DIR}/2026-10-03-then-this.md", f"{BOARD_DIR}/2026-10-03-then-that.md")
     git("commit", "-q", "-m", "rename")
     assert cd.main([str(tmp_path)], env={}) == 1
-    assert f"[row-kept] {BOARD_DIR}/2026-10-03-then-this.md" in capsys.readouterr().out
+    assert f"[ticket-kept] {BOARD_DIR}/2026-10-03-then-this.md" in capsys.readouterr().out
 
 
 # ---- journal-branch (#303): the branch's own commits touch a journal file
@@ -4603,7 +4791,7 @@ def test_with_real_git_a_branch_with_no_journal_file_is_found_and_one_with_it_pa
     ("value", "links", "problems"),
     [
         ("[`a`](<a b.md>)", [("`a`", "a b.md")], []),
-        ('[`a`](a.md "the row")', [("`a`", "a.md")], []),
+        ('[`a`](a.md "the ticket")', [("`a`", "a.md")], []),
         ("none (a (nested) reason)", [], []),
     ],
 )
@@ -4627,15 +4815,15 @@ PLAN = "Docs/superpowers/plans/p.md"
 
 
 def _landed_doc(status: str = "Accepted.", body: str = "", board: str | None = None) -> str:
-    """A plan whose ``**Board:**`` line names the landed row unless ``board`` says otherwise."""
+    """A plan whose ``**Board:**`` line names the landed ticket unless ``board`` says otherwise."""
     line = _board(LANDED_ID, prefix="../../plan/board/") if board is None else board
     return f"# A plan\n\n**Status:** {status}\n{line}\n\nDate: 2026-10-11.\n\n{body}## Terms introduced\n\nNone.\n"
 
 
-def landed_docs(tmp: Path, text: str, *, rows: dict[str, str] | None = None) -> list[cd.Finding]:
+def landed_docs(tmp: Path, text: str, *, tickets: dict[str, str] | None = None) -> list[cd.Finding]:
     """Every finding on the directory-form corpus with ``text`` as its one plan; anything but landed-docs fails."""
     files = directory_board()
-    files.update(rows or {})
+    files.update(tickets or {})
     files[PLAN] = text
     files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
     found = findings_of(write_repo(tmp, files))
@@ -4643,12 +4831,12 @@ def landed_docs(tmp: Path, text: str, *, rows: dict[str, str] | None = None) -> 
     return found
 
 
-def test_a_plan_whose_row_landed_and_says_nothing_open_passes(tmp_path: Path) -> None:
+def test_a_plan_whose_ticket_landed_and_says_nothing_open_passes(tmp_path: Path) -> None:
     assert landed_docs(tmp_path, _landed_doc("Accepted. Landed 2026-10-01 as #12.", "- [x] task one\n\n")) == []
 
 
 @pytest.mark.parametrize("phrase", ["in review", "In Review", "in progress", "being built", "in  review"])
-def test_a_status_that_says_the_work_is_open_after_its_row_landed_is_a_finding(tmp_path: Path, phrase: str) -> None:
+def test_a_status_that_says_the_work_is_open_after_its_ticket_landed_is_a_finding(tmp_path: Path, phrase: str) -> None:
     found = landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01, {phrase}: tasks 1 to 7 done."))
     assert [f.location for f in found] == [f"{PLAN}:3"]
     said = " ".join(phrase.split())  # reported with single spaces, however it was wrapped
@@ -4673,7 +4861,7 @@ def test_the_status_paragraph_ends_at_the_next_header_line_and_at_a_blank_line(t
     "words",
     ["on `feat/c3b-2-render-cross-check`", "on the branch `c3b`", "on branch `c3b`", "on `template-update/v0.11.5`"],
 )
-def test_a_status_that_names_the_branch_after_its_row_landed_is_a_finding(tmp_path: Path, words: str) -> None:
+def test_a_status_that_names_the_branch_after_its_ticket_landed_is_a_finding(tmp_path: Path, words: str) -> None:
     found = landed_docs(tmp_path, _landed_doc(f"Accepted. Built 2026-10-01 {words}."))
     assert [f.location for f in found] == [f"{PLAN}:3"]
     assert "branch" in found[0].detail and words.split("`")[1] in found[0].detail
@@ -4775,21 +4963,21 @@ def test_one_status_line_with_a_phrase_and_a_branch_is_two_findings(tmp_path: Pa
     assert len(found) == 2 and {f.location for f in found} == {f"{PLAN}:3"}
 
 
-def test_a_plan_whose_row_has_not_landed_may_say_it_is_open(tmp_path: Path) -> None:
+def test_a_plan_whose_ticket_has_not_landed_may_say_it_is_open(tmp_path: Path) -> None:
     board = _board(OPEN_ID, prefix="../../plan/board/")
     text = _landed_doc("Accepted. Built on `feat/thing`, in review.", "- [ ] task one\n\n", board)
     assert landed_docs(tmp_path, text) == []
 
 
-def test_a_document_for_several_rows_is_judged_once_every_row_has_landed(tmp_path: Path) -> None:
+def test_a_document_for_several_tickets_is_judged_once_every_ticket_has_landed(tmp_path: Path) -> None:
     text = _landed_doc("Accepted. In review.", board=_board(LANDED_ID, OPEN_ID, prefix="../../plan/board/"))
     assert landed_docs(tmp_path / "half", text) == []
-    landed = {f"{BOARD_DIR}/{OPEN_ID}.md": _row("now", "Build it", "@ada", "Landed 2026-10-12 as #13")}
-    found = landed_docs(tmp_path / "both", text, rows=landed)
+    landed = {f"{BOARD_DIR}/{OPEN_ID}.md": _ticket("now", "Build it", "@ada", "Landed 2026-10-12 as #13")}
+    found = landed_docs(tmp_path / "both", text, tickets=landed)
     assert len(found) == 1 and f"`{LANDED_ID}`" in found[0].detail and f"`{OPEN_ID}`" in found[0].detail
 
 
-def test_a_document_that_names_no_row_is_not_judged(tmp_path: Path) -> None:
+def test_a_document_that_names_no_ticket_is_not_judged(tmp_path: Path) -> None:
     text = _landed_doc("Accepted. In review.", "- [ ] task\n\n", "**Board:** none (a standing note)")
     assert landed_docs(tmp_path, text) == []
 
@@ -4799,7 +4987,7 @@ def test_a_superseded_or_abandoned_document_keeps_its_history(tmp_path: Path, st
     assert landed_docs(tmp_path, _landed_doc(status, "- [ ] never done\n\n")) == []
 
 
-def test_unticked_boxes_after_the_row_landed_are_one_finding_that_counts_them(tmp_path: Path) -> None:
+def test_unticked_boxes_after_the_ticket_landed_are_one_finding_that_counts_them(tmp_path: Path) -> None:
     body = "- [x] one\n- [ ] two\n  - [ ] two and a half\n> * [ ] quoted\n- [X] four\n\n"
     found = landed_docs(tmp_path, _landed_doc("Accepted. Landed as #12.", body))
     assert [f.location for f in found] == [PLAN]
@@ -4825,13 +5013,13 @@ def test_the_reason_may_be_on_a_later_line_of_the_item_and_not_past_its_end(tmp_
         assert len(found) == 1 and "1 unticked" in found[0].detail, after
 
 
-def test_a_proposed_document_whose_row_landed_is_a_finding(tmp_path: Path) -> None:
+def test_a_proposed_document_whose_ticket_landed_is_a_finding(tmp_path: Path) -> None:
     found = landed_docs(tmp_path, _landed_doc("Proposed (with its spec)."))
     assert [f.location for f in found] == [f"{PLAN}:3"]
     assert "`Proposed`" in found[0].detail and "`Accepted`" in found[0].detail and f"`{LANDED_ID}`" in found[0].detail
 
 
-def test_a_proposed_document_whose_row_is_open_is_not_a_finding(tmp_path: Path) -> None:
+def test_a_proposed_document_whose_ticket_is_open_is_not_a_finding(tmp_path: Path) -> None:
     board = _board(OPEN_ID, prefix="../../plan/board/")
     assert landed_docs(tmp_path, _landed_doc("Proposed.", board=board)) == []
 
@@ -4841,22 +5029,22 @@ def test_not_done_with_no_reason_does_not_excuse_a_box(tmp_path: Path) -> None:
     assert len(found) == 1 and "1 unticked" in found[0].detail
 
 
-def test_a_row_reference_that_reaches_no_row_is_left_to_row_ref(tmp_path: Path) -> None:
+def test_a_ticket_reference_that_reaches_no_ticket_is_left_to_ticket_ref(tmp_path: Path) -> None:
     files = directory_board()
     files[PLAN] = _landed_doc("Accepted. In review.", board="**Board:** [`gone`](../../plan/board/gone.md)")
     files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
     found = findings_of(write_repo(tmp_path, files))
-    assert {f.check for f in found} == {"row-ref", "links"} or {f.check for f in found} == {"row-ref"}
+    assert {f.check for f in found} == {"ticket-ref", "links"} or {f.check for f in found} == {"ticket-ref"}
 
 
-def test_an_adr_and_a_journal_entry_that_name_a_landed_row_are_not_judged(tmp_path: Path) -> None:
+def test_an_adr_and_a_journal_entry_that_name_a_landed_ticket_are_not_judged(tmp_path: Path) -> None:
     files = directory_board()
     board = _board(LANDED_ID, prefix="../plan/board/")
     files["Docs/decisions/ADR-001-first.md"] = f"# ADR\n\n**Status:** Accepted, in review.\n{board}\n\n- [ ] x\n"
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
-def test_a_hand_kept_board_has_no_row_ids_so_the_check_stands_down(tmp_path: Path) -> None:
+def test_a_hand_kept_board_has_no_ticket_ids_so_the_check_stands_down(tmp_path: Path) -> None:
     files = with_glossary(base_files())
     files[PLAN] = "# P\n\n**Status:** Accepted, in review.\n\n- [ ] x\n\n## Terms introduced\n\nNone.\n"
     files["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"

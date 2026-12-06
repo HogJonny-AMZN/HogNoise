@@ -203,11 +203,13 @@ def test_the_manifest_is_validated(tmp_path: Path) -> None:
 def test_junk_is_skipped_at_the_root_only_and_caches_anywhere(source: Path) -> None:
     for rel in ("logs/x.log", ".venv/lib.py", ".git/config", "tools/__pycache__/a.pyc", "tools/.ruff_cache/x"):
         _write(source, rel, "junk\n")
+    _write(source, "packages/python/a/.mypy_cache/x.json", "a type checker's cache, written by an editor (#394)\n")
     _write(source, "tools/logs/real.py", "a payload directory that happens to be called logs\n")
     found = ini.discover(source)
     assert "tools/logs/real.py" in found
     skipped = ("logs/", ".venv/", ".git/")
     assert not any(p.startswith(skipped) or "__pycache__" in p or ".ruff_cache" in p for p in found)
+    assert not any(".mypy_cache" in p for p in found)
 
 
 # --------------------------------------------------------------------------- init new
@@ -1359,7 +1361,7 @@ kind = "project-owned"
 """
 )
 BOARD_SEEDS = {
-    "Docs/plan/board/README.md": "# Rows\n\n**Status:** Living.\n",
+    "Docs/plan/board/README.md": "# Tickets\n\n**Status:** Living.\n",
     "Docs/plan/board/{{today}}-first-gate.md": "# G1\n\n**Section:** gate\n**Owner:** none\n**State:** Open\n",
 }
 
@@ -1377,13 +1379,13 @@ def board_source(tmp_path: Path) -> Path:
     return src
 
 
-def test_a_fresh_repository_is_seeded_the_board_rows_and_a_rerun_seeds_none_again(
+def test_a_fresh_repository_is_seeded_the_board_tickets_and_a_rerun_seeds_none_again(
     board_source: Path, answers: Path, tmp_path: Path
 ) -> None:
     target = tmp_path / "proj"
     assert _run(board_source, target, answers) == 0
-    rows = sorted(p.name for p in (target / "Docs/plan/board").iterdir())
-    assert rows == ["2026-10-16-first-gate.md", "README.md"] or len(rows) == 2 and "README.md" in rows
+    tickets = sorted(p.name for p in (target / "Docs/plan/board").iterdir())
+    assert tickets == ["2026-10-16-first-gate.md", "README.md"] or len(tickets) == 2 and "README.md" in tickets
     before = _snapshot(target)
     assert _run(board_source, target, answers) == 0
     assert _snapshot(target) == before
@@ -1392,12 +1394,12 @@ def test_a_fresh_repository_is_seeded_the_board_rows_and_a_rerun_seeds_none_agai
 @pytest.mark.parametrize(
     "existing",
     ["Docs/plan/BOARD.md", "Docs/plan/board/2026-01-01-mine.md"],
-    ids=["a-hand-kept-page", "a-row-file-of-its-own"],
+    ids=["a-hand-kept-page", "a-ticket-file-of-its-own"],
 )
-def test_a_repository_with_a_board_in_either_form_is_seeded_no_board_rows(
+def test_a_repository_with_a_board_in_either_form_is_seeded_no_board_tickets(
     board_source: Path, answers: Path, tmp_path: Path, existing: str
 ) -> None:
-    """A hand-kept page beside seeded rows would be two trackers; a repository's own rows need no examples."""
+    """A hand-kept page beside seeded tickets would be two trackers; a repository's own tickets need no examples."""
     target = tmp_path / "proj"
     _write(target, existing, "# Mine\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n")
     assert _run(board_source, target, answers) == 0
@@ -1411,25 +1413,26 @@ def test_a_repository_with_a_board_in_either_form_is_seeded_no_board_rows(
     "name",
     ["2026-10-02-build-it.md", "2026-13-02-build-it.md", "2026-10-02-Build-It.md", "build-it.md", "README.md", "a.txt"],
 )
-def test_init_counts_as_a_row_file_exactly_what_the_docs_check_does(name: str) -> None:
-    """``init`` keeps its own copy of the row-file name rule; a drift would change what it counts as a board."""
+def test_init_counts_as_a_ticket_file_exactly_what_the_docs_check_does(name: str) -> None:
+    """``init`` keeps its own copy of the ticket-file name rule; a drift would change what it counts as a board."""
     import check_docs as cd
 
-    assert (ini._ROW_SEED_RE.fullmatch(name) is not None) == (cd.row_file_name(name) is not None), name
+    assert (ini._TICKET_SEED_RE.fullmatch(name) is not None) == (cd.ticket_file_name(name) is not None), name
 
 
-def test_a_target_that_keeps_its_rows_elsewhere_is_still_seeded_no_board_rows(
+def test_a_target_that_keeps_its_tickets_elsewhere_is_still_seeded_no_board_tickets(
     board_source: Path, answers: Path, tmp_path: Path
 ) -> None:
-    """The seeds live where the payload keeps its rows; the board the target has is wherever its configuration says."""
+    """The seeds live where the payload keeps its tickets; the board the target has is wherever its configuration
+    says."""
     target = tmp_path / "proj"
     assert _run(board_source, target, answers) == 0
     for seeded in (target / "Docs/plan/board").iterdir():
         seeded.unlink()
     (target / "Docs/plan/board").rmdir()
     toml = target / "framework.toml"
-    toml.write_text(toml.read_text(encoding="utf-8") + '\n[docs]\nboard_dir = "Docs/rows"\n', encoding="utf-8")
-    _write(target, "Docs/rows/2026-01-01-mine.md", "# Mine\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n")
+    toml.write_text(toml.read_text(encoding="utf-8") + '\n[docs]\nboard_dir = "Docs/tickets"\n', encoding="utf-8")
+    _write(target, "Docs/tickets/2026-01-01-mine.md", "# Mine\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n")
     assert _run(board_source, target, answers) == 0
     assert not (target / "Docs/plan/board").exists()
 
@@ -1542,6 +1545,290 @@ def test_the_specimens_are_formatted_whatever_the_slugs_length(slug: str, tmp_pa
         check=False,
     )
     assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+@only_in_the_template
+def test_the_specimens_docstrings_fit_the_line_whatever_the_names_length(tmp_path: Path) -> None:
+    """The formatter does not wrap a docstring, so a line that holds the project's names must fit with long ones, or a
+    new repository fails its own lint on day 0 (#368). The slug is made up and as long as the format test's (a slug
+    has no stated limit); the name is as long as a name may be."""
+    slug, name = "a-very-long-project-slug-for-a-check", ("A Very Long Project Name " * 4)[: fc._NAME_MAX]
+    assert len(name) == fc._NAME_MAX == 80
+    package = fc.import_name(slug)
+    for top in ("apps", "packages"):
+        for source in sorted((ROOT / top).rglob("*.py")):
+            if "__pycache__" in source.parts:
+                continue
+            rel = source.relative_to(ROOT).as_posix().replace("your-project-name", slug)
+            out = tmp_path / rel.replace("your_project_name", package)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            body = source.read_text(encoding="utf-8").replace("your-project-name", slug).replace("{{name}}", name)
+            out.write_text(body.replace("your_project_name", package), encoding="utf-8")
+    ran = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--select",
+            "E501",
+            "--config",
+            str(ROOT / "pyproject.toml"),
+            str(tmp_path),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+
+
+# --------------------------------------------------------------------------- what the console says at the end (#373)
+def _closing(capsys) -> list[str]:
+    return capsys.readouterr().out.splitlines()
+
+
+def _steps(lines: list[str]) -> list[str]:
+    """The numbered steps of the closing lines, without their numbers and notes."""
+    return [re.sub(r"^\s*[0-9]+\. ", "", ln).split("   ")[0].strip() for ln in lines if re.match(r"\s*[0-9]+\. ", ln)]
+
+
+def test_a_new_repository_is_told_what_ran_and_the_git_steps_in_order(
+    source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    _write(source, "tools/check.py", "# the gate\n")
+    target = tmp_path / "proj"
+    assert ini.main(["new", "--answers", str(answers), "--target", str(target)], source=source, runner=_Runner()) == 0
+    lines = _closing(capsys)
+    assert "  uv sync: passed" in lines and "  the gate: passed" in lines
+    assert _steps(lines) == [
+        "git init -b main",
+        "make hooks",
+        "git add -A",
+        "git commit -s",
+        "git remote add origin <the repository's URL>",
+        "git push -u origin main",
+    ]
+
+
+def test_a_failed_sync_says_so_on_the_console_and_what_to_run_first(
+    source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    _write(source, "tools/check.py", "# the gate\n")
+    args = ["new", "--answers", str(answers), "--target", str(tmp_path / "proj")]
+    assert ini.main(args, source=source, runner=_Runner({"sync": 1}, output="resolution failed\n")) == 2
+    lines = _closing(capsys)
+    assert "  uv sync: FAILED" in lines and "  the gate: not run" in lines
+    steps = _steps(lines)
+    assert steps[0] == "uv sync, then make check, until both pass" and steps[1] == "git init -b main"
+
+
+def test_a_failed_gate_says_so_on_the_console(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
+    _write(source, "tools/check.py", "# the gate\n")
+    args = ["new", "--answers", str(answers), "--target", str(tmp_path / "proj")]
+    assert ini.main(args, source=source, runner=_Runner({"check.py": 1}, output="FAILED: docs\n")) == 2
+    lines = _closing(capsys)
+    assert "  uv sync: passed" in lines and "  the gate: FAILED" in lines
+    assert _steps(lines)[0] == "uv sync, then make check, until both pass"
+
+
+def test_skipped_steps_are_named_as_skipped_and_asked_for(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
+    assert _run(source, tmp_path / "proj", answers) == 0  # --no-sync --no-checks
+    lines = _closing(capsys)
+    assert "  uv sync: skipped" in lines and "  the gate: skipped" in lines
+    assert _steps(lines)[0] == "uv sync, then make check, until both pass"
+
+
+SHA = "0123456789abcdef0123456789abcdef01234567"
+
+
+def _git(target: Path, head: str | None = "ref: refs/heads/main\n") -> Path:
+    """A ``.git`` folder in ``target`` with the given ``HEAD`` (None: no HEAD file), and nothing else."""
+    git = target / ".git"
+    (git / "refs" / "heads").mkdir(parents=True)
+    if head is not None:
+        (git / "HEAD").write_text(head, encoding="utf-8")
+    return git
+
+
+def _new(source: Path, answers: Path, target: Path) -> int:
+    _write(source, "tools/check.py", "# the gate\n")
+    return ini.main(["new", "--answers", str(answers), "--target", str(target)], source=source, runner=_Runner())
+
+
+def test_no_git_folder_is_no_repository(tmp_path: Path) -> None:
+    assert ini.git_state(tmp_path) == ("none", None)
+
+
+def test_an_empty_repository_is_empty_and_names_its_unborn_branch(tmp_path: Path) -> None:
+    _git(tmp_path, "ref: refs/heads/master\n")
+    assert ini.git_state(tmp_path) == ("empty", "master")
+
+
+def test_a_branch_file_is_a_history(tmp_path: Path) -> None:
+    git = _git(tmp_path, "ref: refs/heads/feat/x\n")
+    (git / "refs" / "heads" / "feat").mkdir()
+    (git / "refs" / "heads" / "feat" / "x").write_text(SHA + "\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("commits", "feat/x")
+
+
+def test_a_packed_ref_is_a_history_and_a_header_alone_is_not(tmp_path: Path) -> None:
+    git = _git(tmp_path)
+    (git / "packed-refs").write_text("# pack-refs with: peeled fully-peeled sorted\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("empty", "main")
+    (git / "packed-refs").write_text(
+        f"# pack-refs with: peeled\n{SHA} refs/heads/other\n^{SHA}\n{SHA} refs/heads/main\n", encoding="utf-8"
+    )
+    assert ini.git_state(tmp_path) == ("commits", "main")
+
+
+def test_another_branchs_ref_is_not_this_branchs_history(tmp_path: Path) -> None:
+    git = _git(tmp_path)
+    (git / "refs" / "heads" / "other").write_text(SHA + "\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("empty", "main")
+
+
+def test_a_detached_head_is_a_history(tmp_path: Path) -> None:
+    _git(tmp_path, SHA + "\n")
+    assert ini.git_state(tmp_path) == ("commits", None)
+
+
+def test_a_worktrees_pointer_is_followed_to_its_history_or_its_lack_of_one(tmp_path: Path) -> None:
+    main = tmp_path / "main"
+    main.mkdir()
+    git = _git(main)
+    private = git / "worktrees" / "wt"
+    private.mkdir(parents=True)
+    (private / "HEAD").write_text("ref: refs/heads/feat\n", encoding="utf-8")
+    (private / "commondir").write_text("../..\n", encoding="utf-8")
+    tree = tmp_path / "wt"
+    tree.mkdir()
+    (tree / ".git").write_text("gitdir: ../main/.git/worktrees/wt\n", encoding="utf-8")
+    assert ini.git_state(tree) == ("empty", "feat")
+    (git / "refs" / "heads" / "feat").write_text(SHA + "\n", encoding="utf-8")
+    assert ini.git_state(tree) == ("commits", "feat")
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        None,
+        "",
+        "ref:\n",
+        "ref: refs/heads/../../../etc/passwd\n",
+        "ref: refs/tags/v1\n",
+        "ref: /absolute\n",
+        "ref: refs/heads/a b\n",
+        "not a sha\n",
+        "0123\n",
+        "\x00\x01\x02",
+    ],
+)
+def test_a_head_that_is_not_a_head_is_an_empty_repository_with_no_branch(head: str | None, tmp_path: Path) -> None:
+    """``HEAD`` is text someone else wrote: what cannot be read as a branch or a commit id is no history, and no
+    path made from it is opened."""
+    _git(tmp_path, head)
+    assert ini.git_state(tmp_path) == ("empty", None)
+
+
+def test_bytes_that_are_not_text_are_no_history(tmp_path: Path) -> None:
+    git = _git(tmp_path, None)
+    (git / "HEAD").write_bytes(b"\xff\xfe ref: refs/heads/main")
+    assert ini.git_state(tmp_path) == ("empty", None)
+
+
+@pytest.mark.parametrize("pointer", ["gitdir: nowhere/at/all\n", "gitdir:\n", "something else\n", ""])
+def test_a_pointer_that_leads_nowhere_is_an_empty_repository(pointer: str, tmp_path: Path) -> None:
+    (tmp_path / ".git").write_text(pointer, encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("empty", None)
+
+
+def test_a_git_folder_that_cannot_be_read_is_an_empty_repository(tmp_path: Path, monkeypatch) -> None:
+    """A history that cannot be read is not a history that is there: the steps are printed, and cost nothing."""
+    _git(tmp_path)
+    real = Path.read_text
+
+    def refuse(self, *args, **kwargs):
+        if self.name == "HEAD":
+            raise PermissionError("denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", refuse)
+    assert ini.git_state(tmp_path) == ("empty", None)
+
+
+def test_an_empty_repository_on_the_configured_branch_is_not_told_to_init_or_rename(
+    source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    target = tmp_path / "proj"
+    _git(target)
+    assert _new(source, answers, target) == 0
+    assert _steps(_closing(capsys)) == [
+        "make hooks",
+        "git add -A",
+        "git commit -s",
+        "git remote add origin <the repository's URL>",
+        "git push -u origin main",
+    ]
+
+
+@pytest.mark.parametrize("head", ["ref: refs/heads/master\n", "garbage\n"])
+def test_an_empty_repository_on_another_branch_renames_it_before_the_push(
+    head: str, source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    """``git init`` without ``-b`` may have made ``master``: the first commit lands there, and a push of ``main``
+    would find no such ref. A branch that cannot be told is renamed too, which is harmless when it was right."""
+    target = tmp_path / "proj"
+    _git(target, head)
+    assert _new(source, answers, target) == 0
+    steps = _steps(_closing(capsys))
+    assert not any(s.startswith("git init") for s in steps)
+    assert steps[steps.index("git commit -s") + 1] == "git branch -M main"
+    assert steps.index("git branch -M main") < steps.index("git push -u origin main")
+
+
+def test_a_repository_with_commits_is_given_no_git_steps(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
+    """``make regenerate`` runs ``init new`` over a repository that has a history; it is not told to make one."""
+    target = tmp_path / "proj"
+    git = _git(target)
+    (git / "refs" / "heads" / "main").write_text(SHA + "\n", encoding="utf-8")
+    assert _new(source, answers, target) == 0
+    lines = _closing(capsys)
+    assert "  uv sync: passed" in lines and _steps(lines) == []
+
+
+def test_a_dry_run_gives_no_closing_steps(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
+    assert _run(source, tmp_path / "proj", answers, "--dry-run") == 0
+    lines = _closing(capsys)
+    assert _steps(lines) == [] and not any("uv sync:" in ln for ln in lines)
+
+
+# --------------------------------------------------------------------------- an older Python (#373)
+def test_a_python_without_tomllib_is_told_the_version_it_needs_not_a_traceback(tmp_path: Path) -> None:
+    """Python 3.10 has no ``tomllib``. The stand-in hides it from this Python, and runs the script as its own file."""
+    stand_in = tmp_path / "old_python.py"
+    stand_in.write_text(
+        "import runpy, sys\n"
+        "class Hide:\n"
+        "    def find_spec(self, name, path=None, target=None):\n"
+        "        if name == 'tomllib':\n"
+        "            raise ModuleNotFoundError(\"No module named 'tomllib'\")\n"
+        "sys.modules.pop('tomllib', None)\n"
+        "sys.meta_path.insert(0, Hide())\n"
+        "sys.argv = [sys.argv[1], 'new', '--dry-run']\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+        encoding="utf-8",
+    )
+    ran = subprocess.run(
+        [sys.executable, str(stand_in), str(ROOT / "tools" / "init.py")],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert ran.returncode == 1, ran.stdout + ran.stderr
+    assert "Python 3.11" in ran.stderr and "uv run --python 3.11" in ran.stderr
+    assert "Traceback" not in ran.stderr and "ModuleNotFoundError" not in ran.stderr
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="an executable bit is a POSIX file mode")

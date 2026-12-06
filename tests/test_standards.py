@@ -8,6 +8,7 @@ tests on purpose: each assertion is a decision the owner made, so changing one i
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -264,7 +265,13 @@ def managed_standards() -> list[str]:
     )
 
 
-BASES = [f"Docs/standards/{name}" for name in managed_standards()]
+def bases(root: Path = ROOT) -> list[str]:
+    """The managed standards ``root`` is held to: with a lock, only those it lists, since a standard in a module that
+    is off is never written there; with no lock (the payload itself), every one the manifest lists."""
+    return shipped(root, [f"Docs/standards/{name}" for name in managed_standards()])
+
+
+BASES = bases()
 SHIPPED_SKILLS = shipped(
     ROOT, sorted(p.relative_to(ROOT).as_posix() for p in (ROOT / ".agents" / "skills").glob("*/SKILL.md"))
 )
@@ -309,3 +316,23 @@ def test_each_shipped_skill_names_project_md_in_its_folder_after_its_front_matte
 
 def test_the_payload_ships_at_least_the_two_skills() -> None:
     assert len(SHIPPED_SKILLS) >= 2, SHIPPED_SKILLS
+
+
+def test_a_standard_the_lock_does_not_list_is_not_a_base_to_read(tmp_path: Path) -> None:
+    """A standard in a module that is off is never written, and the test of each base read it anyway (#393): a
+    repository with ``journal``, ``harness-adapters`` or ``python-uv`` off failed its own suite."""
+    every = [f"Docs/standards/{name}" for name in managed_standards()]
+    assert bases(tmp_path) == every  # no lock: the payload itself, which holds them all
+    kept = [rel for rel in every if not rel.endswith("/journal.md")]
+    assert kept != every, "the manifest has no journal.md to leave out"
+    (tmp_path / "framework.lock").write_text(json.dumps({"files": dict.fromkeys(kept, "x")}), encoding="utf-8")
+    assert bases(tmp_path) == kept
+    (tmp_path / "framework.lock").write_text("{}", encoding="utf-8")
+    assert bases(tmp_path) == every  # a lock that cannot be read as one excuses nothing
+
+
+@pytest.mark.parametrize(
+    "rel", [pytest.param(rel, marks=pins(rel), id=rel) for rel in BASES]
+)  # one case per base: an override accepts a deletion (the sync check, ``missing``), and excuses that one only
+def test_every_base_this_repository_is_held_to_is_a_file_here(rel: str) -> None:
+    assert (ROOT / rel).is_file(), rel

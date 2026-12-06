@@ -4,6 +4,7 @@
 template. How a repository made from the template (`init new`) or brought under it (`init adopt`) takes a newer release:
 `framework_sync.py --update` does the mechanical part on a local branch (*With `--update`*), and the steps by hand stay,
 as what it does and for a release it cannot take.
+Where an older release's notes say board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: 0.13.0 renamed the board's unit, and the notes stand as written.
 
 **This project's additions** go in `updating-project.md` beside this file, when it has any: an extension adds rules and
 never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
@@ -966,3 +967,162 @@ rewrote the file.
    push again. A pull request that takes a release into a fork needs that release's tag in the checkout, which
    `fetch-depth: 0` in the `commits` job brings where the fork has the tag: push the release's tags to the fork
    first.
+
+## 0.13.0: the board's unit is a ticket, a gate that stops early, and tests the release proved
+
+0.13.0 is a minor: a repository's gate can turn red on the day it takes it, and the repairs are done by hand. The
+board's unit was called a row (a row id, a row file, a landed row, a board row), and the same word means a table row,
+so a reader could not tell which a sentence meant; the unit is now a **ticket**
+([#401](https://github.com/HogJonny-AMZN/ai-first-template/issues/401)). The glossary's board terms are *Ticket*,
+*Ticket id*, *Ticket file* and *Landed ticket*; *Board page* and *Waits on* are reworded; and a new term, *Jira issue*,
+says an item in Jira is a Jira issue and never a ticket. *Retired terms* gains `row id` (use ticket id), `row file`
+(use ticket file), `landed row` (use landed ticket) and `board row` (use ticket), and each plural on a row of its own
+(`row ids`, `row files`, `landed rows`, `board rows`), since the check matches a whole word and a plural is another
+word. The `vocabulary` check then names each line of a repository's own documents that uses one of those eight
+spellings without its replacement on the same line, outside the journal and a `Superseded` or `Abandoned` document.
+It cannot see a board-sense "row" in any other phrase ("an Icebox row", "a gate row", "the row this needs", "pull a
+row forward"), and bare "row" is not retired: it still means a table row. Two
+findings are renamed: `row-ref` is `ticket-ref`, and `row-kept` is `ticket-kept`. For this release a lookup by an old
+name (`check_docs.CHECKS[name]`, `in` and `get` on it, and `check_docs.check_named`) is still answered, with a warning
+that the name is retired; 0.14.0 removes the old names. The docs check's helpers follow the word with no alias
+(`ticket_files`, `parse_ticket`, `Ticket`, `ticket_file_name`, `ticket_problems`, `ticket_artifacts`,
+`check_ticket_ref`, `check_ticket_kept`, `TICKET_NAMES`, `TICKET_SLUG_MAX`, and `Context.base_tickets`), and the board
+page heads its tables' first column *Ticket* and lists what it cannot read under *Unreadable tickets*. The board's
+files stay in `Docs/plan/board/` under their names: no ticket file moves and no ticket id changes. The framework
+ledger's entries stand as written, with a header translation for the four terms. It gains no stage, and adds no
+framework ledger entry. A repository on 0.12.0 or older takes the earlier releases' hand steps too, by *Several
+releases at once*.
+
+**What else it holds.** Each arrives with the update unless it says otherwise; the steps below give the hand work.
+
+- **A glossary term has one row.** The `glossary-row` check refuses a live term that has a second row
+  ("... has a row already, at line N: a term has one row"). A repository whose glossary defines a term twice is
+  told so on the day it takes this (step 6).
+- **A failed fast stage means the tests did not run** ([#372](https://github.com/HogJonny-AMZN/ai-first-template/issues/372)). The gate stops before its `tests` stage
+  when a fast stage fails and prints `SKIP  tests ... not run: a fast stage failed (--keep-going runs it anyway)`;
+  the summary names each failed stage and the command that runs it alone. A red gate no longer says anything
+  about the tests: fix the stage and run again, or pass `--keep-going`.
+- **The gate's tests get a temp folder of their own** ([#385](https://github.com/HogJonny-AMZN/ai-first-template/issues/385)): the `tests` stage passes `--basetemp`,
+  under `PYTEST_DEBUG_TEMPROOT` when it is set and the system's temp folder otherwise, so two gates on one machine
+  do not delete each other's files.
+- **A test the release proved is skipped** ([#334](https://github.com/HogJonny-AMZN/ai-first-template/issues/334)). `tests/test_framework_sync_update.py` and
+  `tests/test_framework_sync_upstream.py`, 281 tests that were most of a repository's suite time, are skipped with
+  their reason shown wherever `framework.lock` says every managed tool and the files they name are the release's
+  bytes with no override. They run when any of those differs, when the lock cannot answer, and when
+  `FRAMEWORK_TESTS` is set (`FRAMEWORK_TESTS=all make check` in a POSIX shell). The rule and what the lock cannot
+  see (the machine: `uv.lock`, the Python version, git) are in `testing.md`, *A test the release proved*. **Nothing
+  in an existing repository asks for every test until its owner adds the line of step 9.**
+- **A pull request that changes only records can skip the tests step** in CI: `tools/records_only.py` and the
+  optional `records_dirs` key decide it, `ci.md` says how, and the workflow lines are in step 9.
+- **`--update` refuses a locked file that git does not track** ([#381](https://github.com/HogJonny-AMZN/ai-first-template/issues/381)), an ignored one included: the
+  sync check reads the disk and passed over it, and the update would have committed a lock naming a file the
+  commit does not hold (step 1).
+- **The logging example is 0.1.5** ([#382](https://github.com/HogJonny-AMZN/ai-first-template/issues/382)): a shared library's console handler follows the console on
+  every call, not only the first (step 7).
+- **Day 0 says what a machine needs** ([#373](https://github.com/HogJonny-AMZN/ai-first-template/issues/373)): `tooling.md` gains *What a machine needs*; `init` run by
+  a Python older than 3.11 says so, where it was a missing-module error; and `init new` ends with what ran and
+  the steps that follow.
+- **The description check reads `<param>` and `<source>` as block tags** ([#391](https://github.com/HogJonny-AMZN/ai-first-template/issues/391)): an attribution
+  line in a fence after either is now found, so a pull request's description that passed may be named.
+- **Every reference is a link that opens** ([#388](https://github.com/HogJonny-AMZN/ai-first-template/issues/388)): the rule is in `workflow.md`, the pull request
+  template's *Board* line is a link to the ticket file, and the `review-and-pr` skill says so. A repository that
+  wrote the same rule into its own `workflow-project.md` removes its copy.
+- **A batch has its word, its rule and its skill**: several tickets built on one branch and proved by one gate
+  run and one CI run (`workflow.md`, the `batch` skill, and the pull request template's *Board* line).
+- **`ci.md` gains *When each system runs***, for the workflow lines of step 9, and three smaller fixes come with
+  the update ([#392](https://github.com/HogJonny-AMZN/ai-first-template/issues/392), [#393](https://github.com/HogJonny-AMZN/ai-first-template/issues/393), [#394](https://github.com/HogJonny-AMZN/ai-first-template/issues/394)).
+
+**Seeds it fixed.** Each is project-owned, so the update leaves it alone: port it by hand as *Seeds it fixed* above
+says, from the release's copy under `payload/` at the tag `v0.13.0`, or pass over it where the repository removed or
+rewrote the file.
+
+- The glossary ([#401](https://github.com/HogJonny-AMZN/ai-first-template/issues/401)): in `Docs/glossary.md` the
+  rows **Row id**, **Row file** and **Landed row** become **Ticket id**, **Ticket file** and **Landed ticket**; it
+  gains **Ticket** and **Jira issue**; **Board**, **Waits on**, **Decider**, **Board page**, **Unsized** and **Status
+  copy** say ticket; and *Retired terms* gains the four rows above. Replace the old rows, never keep them beside the
+  retired ones, and copy the rest from the release's `payload/Docs/glossary.md`. The retired rows are what turn the
+  check on: a repository that does not copy them is not told where its documents still say row.
+- The board's README: `Docs/plan/board/README.md` says ticket wherever it meant the board's unit (its title is "The
+  board's tickets", and *Moving a row* is *Moving a ticket*). Copy it from the release where the repository kept the
+  seed's text.
+- The docs map: the *Board* row of `Docs/README.md` reads "rendered by `make board` from the ticket files under
+  `plan/board/` (the tickets' README says the lines)", its link unchanged.
+- The handoff's day-0 checklist and the board's two example tickets (`Docs/handoffs/CURRENT.md`,
+  `Docs/plan/board/<day>-first-gate.md` and `<day>-first-idea.md`) say ticket, and the Icebox example names
+  `ticket-kept`. A repository past day 0 has rewritten or dropped them, and passes over them.
+- The glossary, three more rows: **Records-only pull request**, **Batch** and **Proven at the release**. Copy each
+  from the release's `payload/Docs/glossary.md`: a managed standard that arrives with the update uses each word.
+- The workflow, `.github/workflows/ci.yml`: the *Records only* step, the nightly schedule with its `changed` job,
+  the Windows exclusion, `!cancelled()` in the job's condition, the event in the concurrency group and the
+  `FRAMEWORK_TESTS` line. All are optional and none turns a gate red; step 9 gives them.
+- The README ([#373](https://github.com/HogJonny-AMZN/ai-first-template/issues/373)): one paragraph, "To set up a machine (Python, `uv`, the hooks): ...", pointing at
+  `tooling.md`'s *What a machine needs*.
+- The docs map, a second row: "Setting up a machine, running the checks, adding a stage, or setting up a clone's
+  git hooks", whose description starts "what a machine needs".
+- The handoff's day-0 checklist is in the order a new machine does it ([#373](https://github.com/HogJonny-AMZN/ai-first-template/issues/373)). A repository past day 0
+  passes over it.
+- The Makefile: the `make board` help line says "ticket files".
+- The mock project ([#373](https://github.com/HogJonny-AMZN/ai-first-template/issues/373)): in the 15 files under `apps/your-project-name` and
+  `packages/python/your-project-name-core`, a module's docstring puts the name on a line of its own, so a long
+  project name does not push a line past the limit. A repository made before this already has its names in
+  place and passes over it.
+
+1. **Take 0.13.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start from
+   (*Before you start*), then sync as your CI syncs, extras included, before `make check`. If it refuses
+   because a locked file is on disk and not tracked by git, track the file, or list it under `[[overrides]]`
+   with a reason if the repository means to keep its own; an ignored file is un-ignored first.
+2. **Port the glossary first**, as *Seeds it fixed* says: until its retired rows are in, the `vocabulary` check does
+   not know the words, and step 3 finds nothing.
+3. **`vocabulary` findings.** Each names a line of your own documents that uses a retired term without its
+   replacement. In a living document (the handoff, the docs map, an open ticket, a proposed design, your own
+   standards) say the new word: ticket id, ticket file, landed ticket, ticket. A record that stands as written (an ADR,
+   an accepted design, spec or plan, a landed ticket, the project ledger, whose entries are append-only) is not
+   rewritten: give it a header translation, one line in its first 12 lines naming each term with its replacement, such
+   as "Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written." Keep that sentence on one line: the check reads a line, and a pair split across two is not a translation. The journal is not read, and a
+   `Superseded` or `Abandoned` document is not either. A line that names the `landed-rows` finding is a finding too,
+   since a hyphen reads as a space: say what it holds on the same line ("`landed-rows`, for landed tickets"), as the
+   definition of done does. Bare "row" is never a finding, so read for the rest by hand: in the living documents,
+   `git grep -niwE "row (file|id)s?|landed rows?|board rows?|icebox rows?|gate rows?|(now|next|blocked) rows?|a rows? forward|rows? this needs"`
+   lists the phrases that most often mean the board's unit. Where a line means the board's unit, say ticket, and leave
+   a table's row a row.
+4. **`terms` findings.** A design, spec or plan whose *Terms introduced* lists **Row id** or **Row file** names a term
+   the glossary no longer has. Amend the line with a dated note rather than rewriting it:
+   "**Ticket id** (named *row id* until YYYY-MM-DD)".
+5. **The old finding names.** Search for them outside the journal and the records that stand as written
+   (`git grep -n -e row-ref -e row-kept`). A test that looks a check up by an old name still runs until 0.14.0 and
+   logs that the name is retired: rename it. A test that compares a finding's `check` with an old name finds nothing
+   now, so rename it there too, and in a ledger's `**Mechanised by:**` line, a CI comment and a document. Code of your
+   own that imported a docs-check helper by its old name (`row_files`, `parse_row`, `Row`, `base_rows`...) takes the
+   new one, listed above.
+6. **`glossary-row` findings.** Each names a term your glossary defines in two rows. Keep one row and fold what
+   the other said into it; a term retired under *Retired terms* is not a second row of the live one.
+7. **An App that copied the logging example brings its copy to 0.1.5**, as for 0.1.4 in 0.12.1, so a library's
+   console handler follows the console on each call. Port the whole of the change to `configure_logging()`,
+   keeping the App's own settings: the `_LIBRARY_MARK` constant, the `library_consoles` dictionary and the loop
+   over the shared libraries that fills it, and both later loops that read it (the one that marks the handlers
+   and the one that installs them). A part of it alone does not run: the loops name `library_consoles`. Compare
+   your copy with the release's `Docs/standards/examples/tool_root_logging.py`. An older copy's handler carries
+   no mark and is left in place by a newer copy in the same process: bring every App's copy level together. A
+   repository that never copied the example has nothing to do.
+8. **A pull request's description that is now refused** has an attribution line in a fence after a line holding
+   `<param>` or `<source>`: edit the description and run the check again.
+9. **The workflow, if you want what a new repository gets.** `.github/workflows/ci.yml` is yours, so the update
+   leaves it alone, and nothing fails without these. Read `ci.md`, *When each system runs*, then copy from the
+   release's `payload/.github/workflows/ci.yml` at the tag `v0.13.0` the ones you want:
+   - **Ask for every test somewhere (recommended).** On the `check` job:
+     `env:` with `FRAMEWORK_TESTS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'all' || '' }}`.
+     Without it no run of your repository runs the two skipped files again. A repository with no schedule and no
+     run by hand runs `FRAMEWORK_TESTS=all make check` on a machine before it takes a release.
+   - **Records only**: the step with `id: changes` before *Sync dependencies*, and
+     `if: steps.changes.outputs.records_only != 'true'` on *Tests*.
+   - **Windows nightly, Linux on a push**: `schedule:` with its `cron` line and `workflow_dispatch:` under `on:`;
+     the `changed` job; `needs: changed` and the `if:` on the `check` job; and the two `exclude:` lines of the
+     matrix. Windows minutes are billed at about twice Linux's; a repository that wants both systems on every
+     pull request leaves the `exclude:` lines out.
+   - **`!cancelled()`, not `always()`**, in any job condition of your own: a job whose condition says `always()`
+     is not cancelled when a newer push supersedes its run, and goes on being billed.
+   - **The event in the concurrency group**:
+     `group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}`, so a push to the default
+     branch does not cancel the nightly run that shares its ref.
+   - The comment beside `fetch-depth: 0` names `ticket-kept`.
+10. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.13.0 locked`.

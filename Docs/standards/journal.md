@@ -76,7 +76,7 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 ### A heading
 **By:** @login[, @login ...] · **Agent:** the tool and model, or none
 **Said by:** @login[, @login ...]                <- optional; the line directly after the By line
-**Board:** [`<row id>`](../../plan/board/<row id>.md)   <- optional; when the entry is about a board row
+**Board:** [`<ticket id>`](../../plan/board/<ticket id>.md)   <- optional; when the entry is about a ticket
 
 Prose. A quote is tagged at the start of its line: @login: "what was said".
 ```
@@ -85,9 +85,9 @@ Prose. A quote is tagged at the start of its line: @login: "what was said".
 - An **entry** is a `###` section. Its first non-blank line is the `By:` line; `·` (U+00B7) separates `By` from `Agent`. `Agent:`
   is free text and may be `none`; it is never read beyond being present. **An agent is a tool, not a person**: it never appears in
   `By:` or `Said by:`.
-- An entry about a board row may name it in a **`Board:`** line in its header (after `By:` and `Said by:`, before
-  the first blank line), as a design does: the row's id as the link's text. The `row-ref` check reads it there, and
-  the board page lists the entry under the row.
+- An entry about a ticket may name it in a **`Board:`** line in its header (after `By:` and `Said by:`, before
+  the first blank line), as a design does: the ticket's id as the link's text. The `ticket-ref` check reads it there, and
+  the board page lists the entry under the ticket.
 - A pairing session lists both people in `By:`. Several people may write in one file only by editing an entry they author.
 - `@login:` at the start of a line tags a quote; write a doc tag such as `@param:` inside code or not at the start of a line.
 

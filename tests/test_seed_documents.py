@@ -115,7 +115,7 @@ def test_every_governed_document_has_a_status_in_its_first_twelve_lines(made: Pa
             or re.fullmatch(r"Docs/journal/\d{4}-\d{2}-\d{2}-session-\d{2}\.md", rel)
             or re.fullmatch(r"Docs/plan/board/\d{4}-\d{2}-\d{2}-[a-z0-9-]+\.md", rel)
         ):
-            continue  # only Docs/ is governed; a session file and a board row file are governed by their own rules
+            continue  # only Docs/ is governed; a session file and a ticket file are governed by their own rules
         head = "\n".join(path.read_text(encoding="utf-8").splitlines()[:12])
         match = re.search(r"\*\*Status:\*\*\s*(\w+)", head)
         assert match, f"{rel}: no **Status:** line in the first 12 lines"
@@ -130,7 +130,7 @@ def test_every_relative_link_resolves_with_the_right_case(made: Path) -> None:
             # normpath, not resolve(): resolve() corrects the case on Windows and would hide a case-only mistake
             normalised = Path(os.path.normpath(path.parent / target.split("#")[0]))
             if normalised == made / "Docs/plan/BOARD.md":
-                continue  # the board page is rendered from the row files and absent on a fresh clone
+                continue  # the board page is rendered from the ticket files and absent on a fresh clone
             assert _exists_exact(normalised, made), f"{path.relative_to(made)}: broken link {target}"
 
 
@@ -151,7 +151,8 @@ def test_the_handoff_is_dated_and_the_journal_has_that_day(made: Path) -> None:
 
 
 def test_the_board_has_its_five_sections_and_the_first_gate(made: Path, tmp_path: Path) -> None:
-    """The seeded board is a directory of row files: the page is rendered, and has the sections and the first gate."""
+    """The seeded board is a directory of ticket files: the page is rendered, and has the sections and the first
+    gate."""
     copy = tmp_path / "render"
     shutil.copytree(made, copy, ignore=shutil.ignore_patterns(".venv", "logs"))
     assert not (copy / "Docs/plan/BOARD.md").exists()
@@ -187,8 +188,8 @@ def test_the_seeds_stay_neutral_about_vendors_and_the_projects_the_template_came
 def test_the_seeds_agree_on_the_journal_cadence_and_the_icebox_columns(made: Path) -> None:
     for path in _markdown(made):
         assert "One file per calendar day" not in path.read_text(encoding="utf-8"), path.relative_to(made)
-    rows = (made / "Docs/plan/board/README.md").read_text(encoding="utf-8")
-    assert "**Cost:**" in rows and "**Verdict:**" in rows and "**Raised:**" in rows
+    tickets = (made / "Docs/plan/board/README.md").read_text(encoding="utf-8")
+    assert "**Cost:**" in tickets and "**Verdict:**" in tickets and "**Raised:**" in tickets
     agents = " ".join((made / "AGENTS.md").read_text(encoding="utf-8").split())  # the wrapping is not the rule
     assert "cost, a reason and a verdict" in agents and "a link to where it was said" in agents
     idea = (made / f"Docs/plan/board/{TODAY}-first-idea.md").read_text(encoding="utf-8")

@@ -74,9 +74,30 @@ def test_the_frontmatter_parser_rejects_what_a_real_yaml_loader_would() -> None:
         raise AssertionError(f"accepted {bad!r}")
 
 
-def test_every_skill_is_a_folder_with_a_skill_md_whose_name_is_the_folder() -> None:
-    folders = sorted(p for p in SKILLS.iterdir() if p.is_dir())
-    assert {p.name for p in folders} >= {"local-review", "review-and-pr"}
+# The skills every repository has, whatever its modules: each is asked for by name below.
+ALWAYS_SHIPPED = ("batch", "local-review", "review-and-pr")
+
+
+def _skill_names(skills: Path = SKILLS) -> list[str]:
+    """Every skill to ask for: the ones always shipped, and each folder there is, a project's own included."""
+    return sorted({*ALWAYS_SHIPPED, *(p.name for p in skills.iterdir() if p.is_dir())})
+
+
+def test_the_skills_asked_for_are_the_shipped_ones_and_every_folder(tmp_path: Path) -> None:
+    (tmp_path / "our-own").mkdir()
+    (tmp_path / "a-file.md").write_text("not a skill\n", encoding="utf-8")
+    assert _skill_names(tmp_path) == sorted([*ALWAYS_SHIPPED, "our-own"])
+
+
+@pytest.mark.parametrize(
+    "name", [pytest.param(name, marks=pins(f".agents/skills/{name}/SKILL.md"), id=name) for name in _skill_names()]
+)  # one case per skill: an override accepts a deletion (the sync check, ``missing``), and excuses that one only
+def test_every_skill_is_a_folder_with_a_skill_md(name: str) -> None:
+    assert (SKILLS / name / "SKILL.md").is_file(), name
+
+
+def test_every_skill_md_has_the_frontmatter_a_harness_reads_and_its_folders_name() -> None:
+    folders = sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file())  # presence is the test above
     for folder in folders:
         meta = _frontmatter((folder / "SKILL.md").read_text(encoding="utf-8"))
         assert set(meta) <= FRONTMATTER_KEYS and {"name", "description"} <= set(meta), folder.name
@@ -191,6 +212,10 @@ def test_review_and_pr_keeps_the_rules_the_ledger_and_the_definition_of_done_sta
         "--body-file",
         "decide valid or not from the code, not from the comment's confidence",
         "open a tracker issue before the pull request merges",
+        "Look for the review without being asked.",
+        "resolve each answered one, without waiting to be told",
+        "the reply does not wait",
+        "The only thread left open is one that asks a person a question",
         "names the commit only after the commit exists",
         "suppressed comments",
         "--paginate",
@@ -245,3 +270,89 @@ def test_the_review_trigger_has_its_name_in_the_template() -> None:
 @pins(".agents/skills/local-review/SKILL.md")
 def test_the_review_trigger_has_its_name_in_the_skill() -> None:
     assert REVIEW_TRIGGER in _flat(SKILLS / "local-review" / "SKILL.md")
+
+
+def _relative_links(text: str) -> list[str]:
+    """The link targets that have no scheme and are not a fragment. A forge does not rewrite one of these in a pull
+    request's description, so it opens nothing there. A target may hold a space (a placeholder, ``<ticket id>``)."""
+    return [
+        target
+        for target in re.findall(r"\]\(([^)]+)\)", text)
+        if not re.match(r"[a-zA-Z][a-zA-Z0-9+.-]*:", target) and not target.startswith("#")
+    ]
+
+
+def test_the_relative_link_finder_sees_a_placeholder_path_and_passes_an_address_and_a_fragment() -> None:
+    text = (
+        "[a](Docs/plan/board/<ticket id>.md) [b](https://h/o/r/blob/main/a.md) [c](#x) [d](../a.md) [e](mailto:a@b.c)"
+    )
+    assert _relative_links(text) == ["Docs/plan/board/<ticket id>.md", "../a.md"]
+    assert _relative_links("no link here, and `[x]` is not one") == []
+
+
+@pins(".github/pull_request_template.md")
+def test_the_pull_request_template_carries_no_relative_link() -> None:
+    """Its Board line was one, and every pull request opened from the template had a Board link that opened nothing."""
+    text = TEMPLATE.read_text(encoding="utf-8")
+    assert _relative_links(text) == []
+    assert "/blob/<branch>/Docs/plan/board/<ticket id>.md" in text
+
+
+@pins(".agents/skills/review-and-pr/SKILL.md")
+def test_review_and_pr_asks_for_links_that_open_in_the_description_and_in_a_reply() -> None:
+    skill = _flat(SKILLS / "review-and-pr" / "SKILL.md")
+    for phrase in (
+        "Every pull request, issue and file the description mentions is a link that opens",
+        "/blob/<branch>/<path>",
+        "`Closes #N` stays bare",
+        "A reply links what it mentions the same way",
+    ):
+        assert phrase in skill, phrase
+
+
+@pins("Docs/standards/workflow.md")
+def test_the_workflow_has_the_three_rules_for_a_reference() -> None:
+    workflow = _flat(ROOT / "Docs" / "standards" / "workflow.md")
+    for phrase in (
+        "Every reference is a link that opens.",
+        "every pull request and every issue mentioned is a link to it",
+        "is a link to the file itself on its branch",
+        "a link to another of its files stays relative",
+    ):
+        assert phrase in workflow, phrase
+
+
+@pins(".agents/skills/batch/SKILL.md")
+def test_the_batch_skill_keeps_what_may_join_what_goes_alone_and_the_one_proof() -> None:
+    skill = _flat(SKILLS / "batch" / "SKILL.md")
+    for phrase in (
+        "It is decided.",
+        "It is independent of the others.",
+        "a one-way door; a rename or a rewrite across many files; and a change to the gate, a check or the CI workflow",
+        "six tickets or eight decisions, whichever comes first",
+        "Tests for every ticket first.",
+        "Tickets that change managed files share the lock",
+        "Run the full gate once, alone and unpiped",
+        "do not rerun it per ticket",
+        "What changed has one block per ticket",
+        "each issue has its own `Closes #N` line",
+    ):
+        assert phrase in skill, phrase
+
+
+@pins("Docs/standards/workflow.md")
+def test_the_workflow_has_the_batch_rule_and_names_the_skill() -> None:
+    workflow = _flat(ROOT / "Docs" / "standards" / "workflow.md")
+    for phrase in (
+        "Independent, decided tickets are built as one batch.",
+        "one gate run, one CI run and one read by a person",
+        "never go in a batch",
+        "the `batch` skill",
+    ):
+        assert phrase in workflow, phrase
+
+
+@pins(".github/pull_request_template.md")
+def test_the_pull_request_template_takes_a_batch() -> None:
+    text = " ".join(TEMPLATE.read_text(encoding="utf-8").split())
+    assert "a batch lists each of its tickets" in text and "one block per ticket" in text

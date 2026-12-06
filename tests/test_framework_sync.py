@@ -407,3 +407,25 @@ def test_a_real_symlink_loop_is_a_finding_not_a_traceback(tmp_path: Path) -> Non
     found = _check(root)
     assert any(f.startswith("[") and "tools/one.py" in f for f in found)
     assert not any("AGENTS.md" in f for f in found)
+
+
+@pytest.mark.parametrize("handler", ["onexc", "onerror"])
+def test_remove_tree_logs_a_failure_that_is_not_a_delete_and_never_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, handler: str
+) -> None:
+    """rmtree reports a folder it cannot open with ``os.open`` as the function; calling that again with the name
+    alone raises ``TypeError``, which the ``OSError`` handler does not take (the same fault as the gate's, #385)."""
+    import os
+
+    error = PermissionError(13, "Permission denied")
+
+    def rmtree(path: Path, **kwargs: object) -> None:
+        if "onexc" in kwargs:
+            kwargs["onexc"](os.open, str(path), error)  # type: ignore[operator]
+        else:
+            kwargs["onerror"](os.open, str(path), (PermissionError, error, None))  # type: ignore[operator]
+
+    monkeypatch.setattr(fs.shutil, "rmtree", rmtree)
+    if handler == "onerror":
+        monkeypatch.setattr(fs.sys, "version_info", (3, 11, 0))
+    fs.remove_tree(tmp_path)

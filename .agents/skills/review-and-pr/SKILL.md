@@ -13,6 +13,12 @@ Commands for the forge are shown for GitHub (`gh`). On another forge you need th
 inline comments, list its review bodies and issue-level comments, reply on a thread, resolve a thread, read the checks, and
 find the repository's default branch.
 
+**When the forge's command line is there and cannot sign in** (an expired or missing token, a sandbox without one):
+say so once and do not ask for a token. `git push` has its own credentials and usually still works. Push the branch,
+write the filled description to a file, and give the person the branch's compare page and that file, so they open the
+pull request in a browser. What needed the command line was then not done by you: say in the description and in your
+reply that the checks and the reviews were not read, and read them from what the person pastes back.
+
 ## Before the pull request
 
 1. **The gate.** `make check` (or `uv run python tools/check.py` where there is no make), run **unpiped** and its verdict
@@ -21,9 +27,9 @@ find the repository's default branch.
 2. **Docs in the same pull request**, the ones [the definition of done](../../../Docs/standards/definition-of-done.md) lists
    (the board, the plan task ticked with its verification, the spec, the journal, the handoff, the ledger if the process
    failed). Do not keep a second list here.
-3. **A pull request that lands a board row opens first, as a draft.** The row's `State: Landed` names the pull request
-   (`landed-rows`, which the pre-commit hook runs), and the number exists only once it is open: commit the work with
-   the row still in flight, push, `gh pr create --draft`, then mark the row landed with the number, run the review,
+3. **A pull request that lands a ticket opens first, as a draft.** The ticket's `State: Landed` names the pull request
+   (`landed-rows`, which holds landed tickets to it and which the pre-commit hook runs), and the number exists only once it is open: commit the work with
+   the ticket still in flight, push, `gh pr create --draft`, then mark the ticket landed with the number, run the review,
    and `gh pr ready` after it. A later commit is staged and committed as step 5 says and pushed; the pull request
    already exists, so its description is brought up to date with `gh pr edit <n> --body-file <file>` rather than
    created again, and its checks are read (step 7) before `gh pr ready`.
@@ -38,12 +44,20 @@ find the repository's default branch.
    `.github/pull_request_template.md` filled in, not typed over it: `gh pr create --base <default> --title "..."
    --body-file <file>`. Every two-way-door decision goes in *Decisions* (at most eight), what was verified, what is still open;
    an open gate is stated, never implied. **An issue the pull request fixes is named with `Closes #N`**, one line per
-   issue, so the merge closes it; "answers #N" leaves it open after the fix lands. **Every number and every "cannot" in
+   issue, so the merge closes it; "answers #N" leaves it open after the fix lands. **Every pull request, issue and file
+   the description mentions is a link that opens**: a pull request or an issue by its address, a file by its address on
+   this branch (on GitHub, `https://<host>/<owner>/<repo>/blob/<branch>/<path>`), the Board line included. A relative
+   link in a description opens nothing, since it is not resolved against the repository's files. `Closes #N` stays
+   bare. **Every number and every "cannot" in
    the body comes from a command run on the commit it names**, pasted, not recalled; read them again after each fix
    commit (the framework ledger's entry 46, *A fact in a pull request description written from memory*).
 7. **Read CI** on the pull request after pushing (`gh pr checks <n> --watch`): a claim of green comes after the run.
 
 ## Assessing an automated review
+
+**Look for the review without being asked.** After a push, and after marking a pull request ready, read the automated
+review's threads and its body; reply on every thread and resolve each answered one, without waiting to be told that a
+review has landed.
 
 ```bash
 gh api --paginate repos/<owner>/<repo>/pulls/<n>/comments --jq '.[] | "\(.id) \(.path):\(.line)\n\(.body)\n"'
@@ -60,7 +74,9 @@ about most things and wrong about some; the one that is wrong is wrong with the 
 - **Valid:** fix it, and test the fix.
 - **Wrong:** refute it with evidence (a test, a spec line, a measured number), never with an assertion.
 - **Valid but out of scope:** open a tracker issue before the pull request merges and put its number in the reply; never
-  write "follow-up" with no number.
+  write "follow-up" with no number. When opening it waits on a person's go, the reply does not wait: give the
+  assessment and the evidence, say what waits on whom and where the pull request records it, and resolve the thread.
+  Add the issue's number in a further reply once it exists.
 
 Reply on the thread, then resolve it:
 
@@ -69,10 +85,12 @@ gh api -X POST repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body="...
 gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<thread id>"}){thread{isResolved}}}'
 ```
 
-A reply states what was done, or why not, and names the commit only after the commit exists. A claim in a reply is made after
+A reply states what was done, or why not, and names the commit only after the commit exists. A reply links what it
+mentions the same way as the description does (*Before the pull request*, step 6). A claim in a reply is made after
 the evidence exists. **Every thread gets a reply before the merge**, a wrong finding as much as a valid one: list the
 threads again after the last push (`gh api graphql` with `reviewThreads { isResolved }`) and answer any left open. An
-unanswered thread is a finding nobody decided. Update the pull request body (the test count, the *Review* section, any decision you added), and wait for
+unanswered thread is a finding nobody decided. **The only thread left open is one that asks a person a question**, and
+its reply says so: a decision that waits on a person is no reason to hold a thread open. Update the pull request body (the test count, the *Review* section, any decision you added), and wait for
 CI on the fix commit. A CI failure the reviewer did not mention is still yours.
 
 Before merging, or asking a person to merge, a pull request that others are stacked on, retarget the stack to the default

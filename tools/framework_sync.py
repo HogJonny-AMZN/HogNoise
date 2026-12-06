@@ -103,8 +103,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_sync"
-__version__ = "0.3.0"
-__updated__ = "2026-11-16"
+__version__ = "0.3.1"
+__updated__ = "2026-12-04"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -502,6 +502,10 @@ def remove_tree(path: Path) -> None:
     What still cannot be removed is logged, never raised: the work is done, and only a temporary folder is left."""
 
     def writable(func: Callable[..., object], name: str, error: object) -> None:
+        # rmtree also reports what is not a delete (a folder it could not open or list, with os.open or os.scandir):
+        # calling that again with the name alone is a TypeError, so only a delete is tried again
+        if func not in (os.unlink, os.rmdir):
+            raise error[1] if isinstance(error, tuple) else error  # onerror gives exc_info, onexc the exception
         os.chmod(name, stat.S_IWRITE)
         func(name)
 
@@ -896,7 +900,9 @@ def _in_the_way(plan: UpdatePlan, untracked: list[str], gained: Iterable[str] = 
 
     A path the lock gains is in the way even when nothing writes it: an untracked file that already holds the
     release's bytes is planned as unchanged, and the commit's lock would then name a file the commit does not
-    hold, which a clone's ``--check`` reports as missing.
+    hold, which a clone's ``--check`` reports as missing. A file the lock named already is not judged here (#381):
+    nothing writes it, so a neighbour that differs only in case is no collision, and whether it left the index is
+    asked by name (``_kept_out_of_git``).
     """
     targets = {
         rel.casefold() for rel in [*plan.write, *plan.seeds, *plan.delete, *gained, "framework.lock", "framework.toml"]
@@ -929,9 +935,10 @@ def _kept_out_of_git(git: str, root: Path, paths: Iterable[str]) -> list[str]:
 
     ``git status`` does not list an ignored file, and one is as far beyond git's help as any other untracked file:
     the update would delete it, write over it, or commit a lock that names it without holding it. So the paths the
-    update deletes, the ones the lock gains, the lock and ``framework.toml`` are asked of the index by name, as
-    they are spelled and not as patterns. (A file the update writes over is refused before this when it is
-    ignored.)
+    update deletes, the ones the new lock holds the commit to, the lock and ``framework.toml`` are asked of the
+    index by name, as they are spelled and not as patterns. (A file the update writes over is refused before this
+    when it is ignored.) The lock's files are all of them, changed by the release or not (#381): the sync check
+    reads the disk, so it passes over a locked file that left the index.
 
     :raises UpstreamError: git failed."""
     there = [rel for rel in paths if os.path.lexists(root / rel)]
@@ -1027,9 +1034,13 @@ def _update(root: Path, which: Callable[[str], str | None]) -> tuple[int, list[s
         else:
             plan.notes.append(f"{old_tag} has no tag, so no project-owned seed is written")
         _decide(plan, root, git, config, old_files, planned, older)
+        # every file the new lock names, changed by the release or not (#381), but for the ones an override
+        # still accepts: the sync check passes a clone that lacks those
+        accepted = {o.target for o in config.overrides} - {target for target, _ in plan.removed_overrides}
+        named = sorted(set(json.loads(plan.lock_text)["files"]) - accepted)
         gained = sorted(set(json.loads(plan.lock_text)["files"]) - set(old_files))
         blocking = _in_the_way(plan, untracked, gained)
-        asked = [*plan.delete, *gained, "framework.lock", "framework.toml"]
+        asked = [*plan.delete, *named, "framework.lock", "framework.toml"]
         blocking += [rel for rel in _kept_out_of_git(git, root, asked) if rel not in blocking]
         _LOGGER.info(f"{len(untracked)} untracked path(s), {len(blocking)} where the update writes")
         if blocking:

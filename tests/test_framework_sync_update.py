@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 import pytest
@@ -30,6 +30,11 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 import framework_sync as fs  # noqa: E402
 import git_upstream as gu  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_framework_sync_update.py", "tests/git_upstream.py")
 
 GIT = shutil.which("git") or "git"
 DAY_A = datetime.date(2026, 10, 1)
@@ -319,6 +324,11 @@ def _removed_path(repo: Path) -> str:
     return "tools/two.py"
 
 
+def _locked_path_the_release_leaves_alone(repo: Path) -> str:
+    _untrack(repo, "AGENTS.md")  # locked before and after, the same bytes: nothing writes it, the lock still names it
+    return "AGENTS.md"
+
+
 def _the_lock(repo: Path) -> str:
     _untrack(repo, "framework.lock")
     return "framework.lock"
@@ -346,6 +356,8 @@ IN_THE_WAY = "untracked path(s) where the update writes"
         (_added_path_with_the_release_s_own_bytes, IN_THE_WAY, "\n  tools/three.py"),
         (_managed_path, IN_THE_WAY, "\n  tools/one.py"),
         (_removed_path, IN_THE_WAY, "\n  tools/two.py"),
+        # #381: the lock named it before, so it is not gained, and the commit's lock would still name it
+        (_locked_path_the_release_leaves_alone, IN_THE_WAY, "\n  AGENTS.md"),
         (_the_lock, IN_THE_WAY, "\n  framework.lock"),
         (_the_configuration, IN_THE_WAY, "\n  framework.toml"),
     ],
@@ -485,7 +497,14 @@ def test_the_log_says_how_many_untracked_paths_were_seen(
 
 @pytest.mark.parametrize("how", ["exclude", "gitignore"])
 @pytest.mark.parametrize(
-    "spoil", [_added_path_with_the_release_s_own_bytes, _removed_path, _the_lock, _the_configuration]
+    "spoil",
+    [
+        _added_path_with_the_release_s_own_bytes,
+        _removed_path,
+        _locked_path_the_release_leaves_alone,
+        _the_lock,
+        _the_configuration,
+    ],
 )
 def test_an_ignored_file_where_the_update_writes_is_refused_too(
     made: Callable[..., Path], spoil: Callable[[Path], str], how: str
@@ -507,6 +526,47 @@ def test_an_ignored_file_where_the_update_writes_is_refused_too(
     assert code == 1, out
     assert IN_THE_WAY in out and f"\n  {rel}" in out, out
     assert _state(repo) == before
+
+
+def test_an_overridden_file_kept_out_of_git_is_not_in_the_way(made: Callable[..., Path]) -> None:
+    """An override accepts a locked file that is not there, so a clone without it passes the sync check (#381)."""
+    repo = made()
+    (repo / "AGENTS.md").write_text("# ours\n", encoding="utf-8")
+    _override(repo, "AGENTS.md", "ours, and kept on this machine only")
+    _commit_all(repo, "chore: our own AGENTS.md")
+    _untrack(repo, "AGENTS.md")
+    code, out = _update(repo)
+    assert code == 0, out
+    assert "AGENTS.md" not in gu.git(repo, "ls-files").split()
+
+
+def test_an_untracked_file_that_differs_only_in_case_from_a_locked_file_nothing_writes_is_left_alone(
+    made: Callable[..., Path],
+) -> None:
+    """Names are compared without regard to case only where the update writes: a locked file the release leaves
+    alone is asked of the index as it is spelled, so a neighbour in another case is nobody's business."""
+    repo = made()
+    (repo / "agents.md").write_text("mine\n", encoding="utf-8")
+    if (repo / "agents.md").samefile(repo / "AGENTS.md"):
+        pytest.skip("this file system ignores case, so the two names are one file")
+    code, out = _update(repo)
+    assert code == 0, out
+    assert (repo / "agents.md").read_text(encoding="utf-8") == "mine\n"
+
+
+def test_which_paths_the_collision_check_is_given(made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch) -> None:
+    """On every system: the check that ignores case is given the paths the lock gains, never the ones it keeps."""
+    seen: list[list[str]] = []
+    real = fs._in_the_way
+
+    def spy(plan: fs.UpdatePlan, untracked: list[str], named: Iterable[str] = ()) -> list[str]:
+        seen.append(sorted(named))
+        return real(plan, untracked, named)
+
+    monkeypatch.setattr(fs, "_in_the_way", spy)
+    code, out = _update(made())
+    assert code == 0, out
+    assert seen == [["tools/three.py"]]
 
 
 def test_a_tracked_file_with_a_pattern_s_characters_in_its_name_is_not_in_the_way(made: Callable[..., Path]) -> None:

@@ -2,9 +2,11 @@
 Title: what is now true -- e.g. "Rate limiter: requests over the limit are refused with a retry hint (plan task 3)".
 Branch: type/<slug> (feat, fix, docs, chore). A person on the roster merges and deletes the branch.
 Delete any section that has nothing in it.
+Every pull request, issue and file mentioned here is a link that opens: a file by its address on this branch, never a
+relative path, which a description does not resolve (Docs/standards/workflow.md, "Every reference is a link that opens").
 -->
 
-**Board:** <!-- the row this lands, closes or adds, by its id: [`<row id>`](Docs/plan/board/<row id>.md); "none (reason)" is an answer, an omission is not -->
+**Board:** <!-- the ticket this lands, closes or adds, by its id, as a link to the ticket file on this branch (on GitHub: [`<ticket id>`](https://<host>/<owner>/<repo>/blob/<branch>/Docs/plan/board/<ticket id>.md)); "none (reason)" is an answer, an omission is not; a batch lists each of its tickets, and *What changed* has one block per ticket -->
 
 ## What changed
 

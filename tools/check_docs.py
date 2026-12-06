@@ -41,34 +41,39 @@ Checks, in the order they run:
   indexed one exists
 - **adr-duplicate**: two ADR files with one ADR id (a number, or a date and slug); a dated name with an unreal day, no
   slug, or a slug that breaks the rule
-- **board**: a hand-kept board exists and keeps its sections; a board in directory form (row files under
-  ``board_dir``) has a title and the header lines its section needs on every row file, no header line below a row's
-  body (nothing reads one there), nothing else in the directory, and no hand-kept page beside the rows
-- **landed-rows**: a struck-through board row, or a row file whose state starts with ``Landed``, names the pull
-  request that landed it
-- **board-state**: a row file's section agrees with its state: a landed row is in *Now*, a queued row is not, and an
-  Icebox row never says it was pulled forward (a row is moved, not copied)
-- **waits-on**: a row file's ``Waits on`` line links rows on the board that are not done; a link to a done row means
-  the wait is over and the row is decided again
-- **row-ref**: a design, spec or plan names its board row in a ``**Board:**`` header line, by the row's id (its file
+- **board**: a hand-kept board exists and keeps its sections; a board in directory form (ticket files under
+  ``board_dir``) has a title and the header lines its section needs on every ticket file, no header line below a
+  ticket's body (nothing reads one there), nothing else in the directory, and no hand-kept page beside the tickets
+- **landed-rows**: a landed ticket (a ticket file whose state starts with ``Landed``, or a struck-through row of a
+  hand-kept board) names the pull request that landed it
+- **board-state**: a ticket file's section agrees with its state: a landed ticket is in *Now*, a queued ticket is not,
+  and an Icebox ticket never says it was pulled forward (a ticket is moved, not copied)
+- **waits-on**: a ticket file's ``Waits on`` line links tickets on the board that are not done; a link to a done ticket
+  means the wait is over and the ticket is decided again
+- **ticket-ref**: a design, spec or plan names its ticket in a ``**Board:**`` header line, by the ticket's id (its file
   name) or ``none (reason)``; an ADR or a journal entry may, and is checked when it does
-- **landed-docs**: a design, spec or plan whose rows have all landed no longer says the work is open: its
+- **landed-docs**: a design, spec or plan whose tickets have all landed no longer says the work is open: its
   status is not ``Proposed``, its status paragraph holds none of ``OPEN_PHRASES`` and no branch after ``on``,
   and it has no unticked ``- [ ]`` item left without its ``(not done: reason)``
-- **row-kept**: every row file on the base (the pull request's base in CI, the merge base with the default branch
+- **ticket-kept**: every ticket file on the base (the pull request's base in CI, the merge base with the default branch
   locally) is still in the tree under the same name; ``main`` reads the base with git, and says when there is none
 - **handoff**: the handoff exists, carries a real ``**Last updated:**`` date and is within ``handoff_max_lines``;
   a per-login handoff (``<handoff_people_dir>/<login>.md``, that person's session truth) is held to the same two rules,
   is named for a login that is on the roster when there is one, and nothing else lives in that directory
 - **adr-refs**: ADR relation headers (``Superseded by``/``Supersedes``, ``Extended by``/``Extends``) point both ways
 - **glossary-row**, **terms**, **vocabulary**: every row of the glossary's retired table parses into one enforceable
-  term; every design, spec and plan carries a *Terms introduced* section whose terms have glossary rows; a retired
-  term is used only on a line that names its replacement
+  term, and a live term has one row (a second sense is told apart in parentheses after the term); every design, spec
+  and plan carries a *Terms introduced* section whose terms have glossary rows; a retired term is used only on a line
+  that names its replacement
 - **orphan**: every governed document is linked from another document (an extension beside its base is reached
   through the base, as a session file is through the index)
 - **extension-base**: a governed ``<name>-project.md`` has its base ``<name>.md`` beside it; the journal, the board
-  and the per-login handoff directories are not read (there a name is a session, a row or a login)
+  and the per-login handoff directories are not read (there a name is a session, a ticket or a login)
 - **nested-instructions**: no instruction file below the repository root (``instructions_allow`` for a deliberate one)
+
+Two names were retired in 0.13.0, when the board's unit became a ticket: ``row-ref`` is ``ticket-ref`` and
+``row-kept`` is ``ticket-kept``. For that release a lookup by an old name (``CHECKS[name]``, ``in``, ``get``,
+``check_named``) is still answered, with a warning that the name is retired (``RETIRED_CHECKS``); 0.14.0 removes them.
 
 Where the checks look and what they leave alone is the ``[docs]`` table of ``framework.toml`` (see
 ``framework_config.DocsConfig``); the status words are not configurable, on purpose.
@@ -114,8 +119,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_docs"
-__version__ = "0.5.1"
-__updated__ = "2026-11-21"
+__version__ = "0.6.0"
+__updated__ = "2026-12-05"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The closed set of document statuses. A reader must be able to tell a decision from a hypothesis and a live document
@@ -177,6 +182,8 @@ _PR_REF_RE = re.compile(r"/pull/\d+|(?<![\w/.#&-])#\d{1,5}(?![\w-])|\bPRs?[ \t]*
 _TERMS_HEADING_RE = re.compile(r"##[ \t]+Terms introduced[ \t]*#*", re.IGNORECASE)  # matched against a whole line
 _NONE_RE = re.compile(r"none\b", re.IGNORECASE)  # the section's first words; anything may follow
 _BOLD_RE = re.compile(r"\*\*([^*\n]+)\*\*")
+#: A term in a glossary row's first cell and the sense it may give in parentheses after it: ``**Gate** (board)``.
+_TERM_SENSE_RE = re.compile(r"\*\*([^*\n]+)\*\*(?:[ \t]*\(([^()\n]*)\))?")
 #: ``**Superseded by:** [ADR-002](ADR-002-x.md)`` and its three siblings, optionally in a block quote.
 _ADR_REF_RE = re.compile(
     r"^[ \t]*(?:>[ \t]*)*(?:[-*+][ \t]+)?\*\*(Superseded by|Supersedes|Extended by|Extends)(?::\*\*|\*\*:)(.*)$",
@@ -190,13 +197,13 @@ _ADR_INVERSE = {
 }
 _ADR_KIND = {kind.lower(): kind for kind in _ADR_INVERSE}  # the header's spelling, any case, to the canonical one
 _INSTRUCTION_NAMES = ("CLAUDE.md", "CLAUDE.local.md", "GEMINI.md", "AGENTS.md")
-#: A struck row may say it closed without a pull request, and must then give some reason after the words.
+#: A struck ticket may say it closed without a pull request, and must then give some reason after the words.
 _NO_PR_RE = re.compile(r"\bno pull request\b\W*\w", re.IGNORECASE)
-#: The board section whose rows close by a person's decision, not by a pull request.
+#: The board section whose tickets close by a person's decision, not by a pull request.
 _DECISION_SECTION = "## Gates"
-#: The first line of a rendered board page: a page without it beside row files is a hand-kept page, a second tracker.
+#: The first line of a rendered board page: a page without it beside ticket files is a hand-kept page, a second tracker.
 BOARD_HEADER = "<!-- generated by tools/render_board.py; not committed; do not edit -->"
-#: A row file's sections, in the page's order, and the heading each renders under (fixed in directory form).
+#: A ticket file's sections, in the page's order, and the heading each renders under (fixed in directory form).
 BOARD_SECTIONS = ("gate", "now", "next", "blocked", "icebox")
 BOARD_HEADINGS = {
     "gate": "## Gates",
@@ -205,29 +212,29 @@ BOARD_HEADINGS = {
     "blocked": "## Blocked",
     "icebox": "## Icebox",
 }
-#: ``YYYY-MM-DD-<slug>.md``: the day the row was written and a slug of lowercase letters, digits and single hyphens.
-_ROW_FILE_RE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md\Z")
-ROW_SLUG_MAX = 60
-#: ``**Name:** value`` in a row file's header, the colon inside or outside the bold.
-_ROW_LINE_RE = re.compile(r"^\*\*(?P<name>[A-Za-z][A-Za-z ]*?)(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
-ROW_NAMES = ("Section", "Owner", "State", "Decider", "Cost", "Verdict", "Raised", "Waits on", "Was owned by")
-#: Which lines each section requires, allows, and refuses. A row pulled forward from the Icebox is moved, not copied, so
-#: it keeps its ``Verdict``; a ``Waits on`` line is decided before a row reaches *Now*.
-_ROW_REQUIRED = {
+#: ``YYYY-MM-DD-<slug>.md``: the day the ticket was written and a slug of lowercase letters, digits and single hyphens.
+_TICKET_FILE_RE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md\Z")
+TICKET_SLUG_MAX = 60
+#: ``**Name:** value`` in a ticket file's header, the colon inside or outside the bold.
+_TICKET_LINE_RE = re.compile(r"^\*\*(?P<name>[A-Za-z][A-Za-z ]*?)(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
+TICKET_NAMES = ("Section", "Owner", "State", "Decider", "Cost", "Verdict", "Raised", "Waits on", "Was owned by")
+#: Which lines each section requires, allows, and refuses. A ticket pulled forward from the Icebox is moved, not copied,
+#: so it keeps its ``Verdict``; a ``Waits on`` line is decided before a ticket reaches *Now*.
+_TICKET_REQUIRED = {
     "gate": ("Section", "Owner", "State"),
     "now": ("Section", "Owner", "State"),
     "next": ("Section", "Owner", "State"),
     "blocked": ("Section", "Owner", "State"),
     "icebox": ("Section", "Owner", "State", "Cost", "Verdict", "Raised"),
 }
-_ROW_ALLOWED = {
+_TICKET_ALLOWED = {
     "gate": ("Decider", "Raised", "Was owned by"),
     "now": ("Cost", "Verdict", "Raised", "Was owned by"),
     "next": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by"),
     "blocked": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by"),
     "icebox": ("Waits on", "Was owned by"),
 }
-#: The first word of a state, for ``board-state``: the section a row with that state belongs in, or must leave.
+#: The first word of a state, for ``board-state``: the section a ticket with that state belongs in, or must leave.
 _STATE_WORD_RE = re.compile(r"^(?P<word>landed|queued|pulled forward)\b", re.IGNORECASE)
 #: A done word, capitalised, opening a later clause of a state: it reads as the state, and is not one.
 _LATE_DONE_RE = re.compile(r"[;.,:]\s+(?P<word>Landed|Closed|Dropped)\b")
@@ -269,7 +276,7 @@ class Context:
     unreadable: Mapping[str, str] = field(default_factory=dict)  # path -> why it could not be read
     instructions: tuple[str, ...] = ()  # instruction files below the root, found by their own walk
     people: tuple[fc.Person, ...] = ()  # the roster: empty means authorship is not checked
-    base_rows: frozenset[str] | None = None  # the row ids on the base; None: no base, row-kept is skipped
+    base_tickets: frozenset[str] | None = None  # the ticket ids on the base; None: no base, ticket-kept is skipped
     #: The paths this branch's commits change against the base, and who wrote them; ``None``: not known, so
     #: ``journal-branch`` is silent.
     branch_changed: frozenset[str] | None = None
@@ -289,8 +296,8 @@ class Context:
 
     @cached_property
     def board_is_directory(self) -> bool:
-        """The board is a directory of row files (at least one exists under ``board_dir``): the page is rendered, a
-        link to it resolves unrendered, and the row rules apply. Decided once per run from the corpus."""
+        """The board is a directory of ticket files (at least one exists under ``board_dir``): the page is rendered, a
+        link to it resolves unrendered, and the ticket rules apply. Decided once per run from the corpus."""
         return board_in_directory_form(self.files, self.docs)
 
     def listing(self, directory: Path) -> frozenset[str]:
@@ -700,10 +707,10 @@ def _session_shaped_in_journal(ctx: Context, rel: str) -> bool:
 
 def _governed(ctx: Context, rel: str) -> bool:
     """A document that must carry a status: inside a governed directory, not exempt, not a dated session file, not a
-    board row file (its state is its ``State:`` line)."""
+    ticket file (its state is its ``State:`` line)."""
     if rel in ctx.docs.status_exempt or _session_shaped_in_journal(ctx, rel):
         return False
-    if _is_row_file(ctx, rel):
+    if _is_ticket_file(ctx, rel):
         return False
     return any(_in_dir(rel, d) for d in ctx.docs.governed_dirs)
 
@@ -1222,7 +1229,7 @@ def _people_files(ctx: Context) -> list[str]:
 def _extension_base(ctx: Context, rel: str) -> str | None:
     """The base ``rel``'s name claims, ``<dir>/<name>.md`` for a governed ``<dir>/<name>-project.md``, or ``None`` when
     ``rel`` is not an extension's name: outside the governed directories, or in the journal, the board or the per-login
-    handoff directory, where a name is a session, a row or a login (a login may end in ``-project``). The match is
+    handoff directory, where a name is a session, a ticket or a login (a login may end in ``-project``). The match is
     case-exact, as the ``links`` check is: ``One-project.md`` claims ``One.md``."""
     docs = ctx.docs
     if not any(_in_dir(rel, d) for d in docs.governed_dirs):
@@ -1528,16 +1535,16 @@ def _heading_matches(line: str, name: str) -> bool:
     return heading.startswith(name) and not heading[len(name)].isalnum()
 
 
-def row_file_name(name: str) -> tuple[str, str] | None:
-    """``(day, slug)`` of a row file's name, or ``None`` when the name has another shape; the day and the slug's length
-    are judged by the ``board`` check, not here."""
-    match = _ROW_FILE_RE.fullmatch(name)
+def ticket_file_name(name: str) -> tuple[str, str] | None:
+    """``(day, slug)`` of a ticket file's name, or ``None`` when the name has another shape; the day and the slug's
+    length are judged by the ``board`` check, not here."""
+    match = _TICKET_FILE_RE.fullmatch(name)
     return (match.group("day"), match.group("slug")) if match else None
 
 
 @dataclass(frozen=True)
-class Row:
-    """One board row file as read: its title, its header lines, and what was wrong with its shape."""
+class Ticket:
+    """One ticket file as read: its title, its header lines, and what was wrong with its shape."""
 
     rel: str
     day: str
@@ -1566,20 +1573,20 @@ class Row:
         return _DONE_RE.match(self.state) is not None
 
 
-def parse_row(rel: str, text: str) -> Row:
-    """Read a row file: the title is the first ``# `` heading, the header the run of ``**Name:** value`` lines directly
-    after it (blank lines before the first allowed; the first blank line after it ends the header), and the body is
-    the rest. A missing title, an unknown name and a name given twice are problems the ``board`` check reports; the
-    rules per section are ``row_problems``'s. A line in the body that reads as a header line with a known name is kept
-    in ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can
+def parse_ticket(rel: str, text: str) -> Ticket:
+    """Read a ticket file: the title is the first ``# `` heading, the header the run of ``**Name:** value`` lines
+    directly after it (blank lines before the first allowed; the first blank line after it ends the header), and the
+    body is the rest. A missing title, an unknown name and a name given twice are problems the ``board`` check reports;
+    the rules per section are ``ticket_problems``'s. A line in the body that reads as a header line with a known name is
+    kept in ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can
     refuse it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept."""
     name = posixpath.basename(rel)
-    day, slug = row_file_name(name) or ("", "")
+    day, slug = ticket_file_name(name) or ("", "")
     lines = [line for _, line in prose_lines(text)[0]]
     title, problems, header = "", [], {}
     start = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
     if start is None:
-        problems.append("no title: the first line is `# <the row>`")
+        problems.append("no title: the first line is `# <the ticket>`")
         start = -1
     else:
         title = lines[start][2:].strip()
@@ -1591,15 +1598,15 @@ def parse_row(rel: str, text: str) -> Row:
                 end = index
                 break  # a blank line after the header ends it; the body follows
             continue
-        match = _ROW_LINE_RE.match(line.strip())
+        match = _TICKET_LINE_RE.match(line.strip())
         if match is None:
             end = index
             break
         key = " ".join(match.group("name").split())
-        canonical = next((n for n in ROW_NAMES if n.lower() == key.lower()), None)
+        canonical = next((n for n in TICKET_NAMES if n.lower() == key.lower()), None)
         if canonical is None:
             problems.append(
-                f"unknown header line `{key}` (one of {', '.join(ROW_NAMES)}); a typo would drop a required line"
+                f"unknown header line `{key}` (one of {', '.join(TICKET_NAMES)}); a typo would drop a required line"
             )
         elif canonical in header:
             problems.append(f"`{canonical}` is given twice")
@@ -1608,15 +1615,15 @@ def parse_row(rel: str, text: str) -> Row:
     below: dict[str, str] = {}
     for line in rest[end:]:
         if line.startswith(("    ", "\t")):
-            continue  # indented code, or a list item's continuation: an example, not the row's data
-        match = _ROW_LINE_RE.match(line.strip())
+            continue  # indented code, or a list item's continuation: an example, not the ticket's data
+        match = _TICKET_LINE_RE.match(line.strip())
         if match is None:
             continue
         key = " ".join(match.group("name").split())
-        canonical = next((n for n in ROW_NAMES if n.lower() == key.lower()), None)
+        canonical = next((n for n in TICKET_NAMES if n.lower() == key.lower()), None)
         if canonical is not None:
             below.setdefault(canonical, match.group("value").strip())
-    return Row(rel, day, slug, title, header, tuple(problems), below)
+    return Ticket(rel, day, slug, title, header, tuple(problems), below)
 
 
 def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: bool) -> str | None:
@@ -1631,12 +1638,12 @@ def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: boo
     return None
 
 
-def row_problems(row: Row, logins: set[str]) -> list[str]:
-    """Everything wrong with a row file's name and header under the rules of its section, and any header line written
+def ticket_problems(ticket: Ticket, logins: set[str]) -> list[str]:
+    """Everything wrong with a ticket file's name and header under the rules of its section, and any header line written
     below its body, which nothing reads (#308)."""
-    problems = list(row.problems)
-    for name in row.below:
-        if name in row.lines:
+    problems = list(ticket.problems)
+    for name in ticket.below:
+        if name in ticket.lines:
             problems.append(
                 f"`{name}` is given again below the body, where nothing reads it; remove the one in the body"
             )
@@ -1646,54 +1653,54 @@ def row_problems(row: Row, logins: set[str]) -> list[str]:
                 "ends at its first blank line or at a line that is not a header line (a header line wrapped onto "
                 "two ends it)"
             )
-    if not row.day:
+    if not ticket.day:
         problems.append(
-            "not a row file: the name is `YYYY-MM-DD-<slug>.md` (a real day; the slug lowercase letters, digits and "
+            "not a ticket file: the name is `YYYY-MM-DD-<slug>.md` (a real day; the slug lowercase letters, digits and "
             "single hyphens)"
         )
     else:
-        if _real_day(row.day) is None:
-            problems.append(f"the day {row.day} in the name is not a real day")
-        if len(row.slug) > ROW_SLUG_MAX:
-            problems.append(f"the slug is {len(row.slug)} characters; the limit is {ROW_SLUG_MAX}")
-    section = row.section
-    if "Section" not in row.lines:
+        if _real_day(ticket.day) is None:
+            problems.append(f"the day {ticket.day} in the name is not a real day")
+        if len(ticket.slug) > TICKET_SLUG_MAX:
+            problems.append(f"the slug is {len(ticket.slug)} characters; the limit is {TICKET_SLUG_MAX}")
+    section = ticket.section
+    if "Section" not in ticket.lines:
         problems.append("no `**Section:**` line (gate, now, next, blocked or icebox)")
         return problems
     if section not in BOARD_SECTIONS:
-        problems.append(f"`Section` is {row.lines['Section']!r}, not one of {', '.join(BOARD_SECTIONS)}")
+        problems.append(f"`Section` is {ticket.lines['Section']!r}, not one of {', '.join(BOARD_SECTIONS)}")
         return problems
-    done = bool(_DONE_RE.match(row.lines.get("State", "").strip()))
-    for name in _ROW_REQUIRED[section]:
-        if name == "Cost" and done:  # a done row's cost is moot; one it keeps is still read below (#100)
+    done = bool(_DONE_RE.match(ticket.lines.get("State", "").strip()))
+    for name in _TICKET_REQUIRED[section]:
+        if name == "Cost" and done:  # a done ticket's cost is moot; one it keeps is still read below (#100)
             continue
-        if name not in row.lines:
+        if name not in ticket.lines:
             article = "an" if section[0] in "aeiou" else "a"
-            problems.append(f"no `**{name}:**` line, which {article} {section} row needs")
-    for name in row.lines:
-        if name not in _ROW_REQUIRED[section] and name not in _ROW_ALLOWED[section]:
-            problems.append(f"`{name}` is not allowed on a {section} row")
-    if "Owner" in row.lines:
-        found = _login_problem(row.owner, "Owner", logins, none_allowed=section in ("gate", "icebox"))
+            problems.append(f"no `**{name}:**` line, which {article} {section} ticket needs")
+    for name in ticket.lines:
+        if name not in _TICKET_REQUIRED[section] and name not in _TICKET_ALLOWED[section]:
+            problems.append(f"`{name}` is not allowed on a {section} ticket")
+    if "Owner" in ticket.lines:
+        found = _login_problem(ticket.owner, "Owner", logins, none_allowed=section in ("gate", "icebox"))
         if found:
             problems.append(found)
-    if "Decider" in row.lines and section == "gate":
-        found = _login_problem(row.lines["Decider"].strip(), "Decider", logins, none_allowed=False)
+    if "Decider" in ticket.lines and section == "gate":
+        found = _login_problem(ticket.lines["Decider"].strip(), "Decider", logins, none_allowed=False)
         if found:
             problems.append(found)
-    if "Was owned by" in row.lines:
-        for part in [p.strip() for p in row.lines["Was owned by"].split(",") if p.strip()]:
+    if "Was owned by" in ticket.lines:
+        for part in [p.strip() for p in ticket.lines["Was owned by"].split(",") if p.strip()]:
             found = _login_problem(part, "Was owned by", logins, none_allowed=False)
             if found:
                 problems.append(found)
-    cost = row.lines.get("Cost", "").strip()
-    if "Cost" in row.lines and not (_COST_RE.match(cost) or _UNSIZED_RE.match(cost)):
+    cost = ticket.lines.get("Cost", "").strip()
+    if "Cost" in ticket.lines and not (_COST_RE.match(cost) or _UNSIZED_RE.match(cost)):
         problems.append(
-            f"`Cost` is {row.lines['Cost']!r}; it needs a number or a range and a unit (`2 d`, `½ d`, `1 to 2 w`), "
+            f"`Cost` is {ticket.lines['Cost']!r}; it needs a number or a range and a unit (`2 d`, `½ d`, `1 to 2 w`), "
             "then optionally an explanation, or `unsized: <reason>` when no one can size it yet"
         )
-    if "Raised" in row.lines:
-        raised = row.lines["Raised"].strip()
+    if "Raised" in ticket.lines:
+        raised = ticket.lines["Raised"].strip()
         unrecorded = _RAISED_UNRECORDED_RE.match(raised)
         if unrecorded:
             if _real_day(unrecorded.group(1)) is None:
@@ -1701,9 +1708,9 @@ def row_problems(row: Row, logins: set[str]) -> list[str]:
         elif not _RAISED_LINK_RE.match(raised):
             problems.append(
                 "`Raised` is not a markdown link to where the idea was said (or `unrecorded (converted YYYY-MM-DD)` "
-                "on a converted row)"
+                "on a converted ticket)"
             )
-    if "State" in row.lines and not row.state:
+    if "State" in ticket.lines and not ticket.state:
         problems.append("`State` is empty")
     return problems
 
@@ -1716,34 +1723,36 @@ def _board_entries(ctx: Context) -> list[str]:
     return sorted(listed | {rel for rel in ctx.files if _in_scope(rel, directory, False)})
 
 
-def row_files(ctx: Context) -> list[str]:
-    """The row files of the corpus: readable markdown files directly in the board directory whose name is a row's."""
+def ticket_files(ctx: Context) -> list[str]:
+    """The ticket files of the corpus: readable markdown files directly in the board directory whose name is a
+    ticket's."""
     return [
         rel
         for rel in ctx.files
-        if _in_scope(rel, ctx.docs.board_dir, False) and row_file_name(posixpath.basename(rel)) is not None
+        if _in_scope(rel, ctx.docs.board_dir, False) and ticket_file_name(posixpath.basename(rel)) is not None
     ]
 
 
 def board_in_directory_form(files: tuple[str, ...] | list[str], docs: fc.DocsConfig) -> bool:
-    """The board is a directory of row files when at least one row file exists; it is the hand-kept page otherwise."""
+    """The board is a directory of ticket files when at least one ticket file exists; it is the hand-kept page
+    otherwise."""
     return any(
-        _in_scope(rel, docs.board_dir, False) and row_file_name(posixpath.basename(rel)) is not None for rel in files
+        _in_scope(rel, docs.board_dir, False) and ticket_file_name(posixpath.basename(rel)) is not None for rel in files
     )
 
 
-def _is_row_file(ctx: Context, rel: str) -> bool:
+def _is_ticket_file(ctx: Context, rel: str) -> bool:
     """A file the ``board`` check owns once the board is a directory: any markdown file directly in the board
-    directory but its README. A row file's status is its ``State:`` line and the rendered page reaches it; a stray
+    directory but its README. A ticket file's status is its ``State:`` line and the rendered page reaches it; a stray
     file there is the board check's one finding, not a status and an orphan finding as well."""
     if not _in_scope(rel, ctx.docs.board_dir, False) or posixpath.basename(rel) == "README.md":
         return False
     return ctx.board_is_directory
 
 
-def _check_row_files(ctx: Context) -> list[Finding]:
-    """The directory form: every entry is a row file or the README, every row file has what its section needs, and
-    no hand-kept page sits beside the rows."""
+def _check_ticket_files(ctx: Context) -> list[Finding]:
+    """The directory form: every entry is a ticket file or the README, every ticket file has what its section needs, and
+    no hand-kept page sits beside the tickets."""
     findings: list[Finding] = []
     logins = {person.login.lower() for person in ctx.people}
     for rel in _board_entries(ctx):
@@ -1751,19 +1760,19 @@ def _check_row_files(ctx: Context) -> list[Finding]:
         if (ctx.root / rel).is_dir():  # a folder, whatever its name: the corpus never sees it, the renderer would
             findings.append(
                 Finding(
-                    "board", rel, "a folder in the board directory; nothing lives there but row files and README.md"
+                    "board", rel, "a folder in the board directory; nothing lives there but ticket files and README.md"
                 )
             )
             continue
         if name == "README.md":
             continue
-        if row_file_name(name) is None:
+        if ticket_file_name(name) is None:
             detail = (
-                "not a row file (`YYYY-MM-DD-<slug>.md`: a real day; the slug lowercase letters, digits and single "
+                "not a ticket file (`YYYY-MM-DD-<slug>.md`: a real day; the slug lowercase letters, digits and single "
                 "hyphens)"
             )
-            if name.lower().endswith(".md") and row_file_name(name.lower()) is not None:
-                detail = "not a row file: the slug is lowercase letters, digits and single hyphens"
+            if name.lower().endswith(".md") and ticket_file_name(name.lower()) is not None:
+                detail = "not a ticket file: the slug is lowercase letters, digits and single hyphens"
             findings.append(
                 Finding(
                     "board", rel, detail + "; nothing else, file or folder, lives in the board directory but README.md"
@@ -1772,15 +1781,15 @@ def _check_row_files(ctx: Context) -> list[Finding]:
             continue
         if rel not in ctx.texts:
             continue  # unreadable: the corpus check's finding
-        row = parse_row(rel, ctx.text(rel))
-        findings += [Finding("board", rel, problem) for problem in row_problems(row, logins)]
+        ticket = parse_ticket(rel, ctx.text(rel))
+        findings += [Finding("board", rel, problem) for problem in ticket_problems(ticket, logins)]
     page = ctx.root / ctx.docs.board
     if page.is_file():
         try:
             first = page.read_text(encoding="utf-8-sig").split("\n", 1)[0].strip()
         except (OSError, UnicodeDecodeError) as e:
             detail = (
-                f"the board page beside row files could not be read ({type(e).__name__}); the page is rendered by "
+                f"the board page beside ticket files could not be read ({type(e).__name__}); the page is rendered by "
                 "`make board` and git-ignored once the board is a directory: delete this one and render it again"
             )
             findings.append(Finding("board", ctx.docs.board, detail))
@@ -1790,8 +1799,8 @@ def _check_row_files(ctx: Context) -> list[Finding]:
                     Finding(
                         "board",
                         ctx.docs.board,
-                        "a hand-kept board page beside row files is two trackers: the page is rendered by `make board` "
-                        "and git-ignored once the board is a directory; delete the page or the rows",
+                        "a hand-kept board page beside ticket files is two trackers: the page is rendered by "
+                        "`make board` and git-ignored once the board is a directory; delete the page or the tickets",
                     )
                 )
     return findings
@@ -1799,9 +1808,9 @@ def _check_row_files(ctx: Context) -> list[Finding]:
 
 def check_board(ctx: Context) -> list[Finding]:
     """A hand-kept board exists and keeps every section a reader looks for: a missing section is a tracker degrading. A
-    board in directory form is held to the row-file rules instead (``_check_row_files``)."""
+    board in directory form is held to the ticket-file rules instead (``_check_ticket_files``)."""
     if ctx.board_is_directory:
-        return _check_row_files(ctx)
+        return _check_ticket_files(ctx)
     if not ctx.has(ctx.docs.board):
         return [Finding("board", ctx.docs.board, "missing; the tracker lives here")]
     lines = [line for _, line in prose_lines(ctx.text(ctx.docs.board))[0]]
@@ -1813,40 +1822,41 @@ def check_board(ctx: Context) -> list[Finding]:
 
 
 def check_landed_rows(ctx: Context) -> list[Finding]:
-    """A struck-through board row names the pull request that landed it.
+    """A landed ticket names the pull request that landed it: a ticket file whose state starts with ``Landed``, or a
+    struck-through row of a hand-kept board.
 
-    A landed row keeps its number and is struck through, never deleted, because the number is what survives: the branch
-    is deleted on merge, so a row naming only a branch points at nothing a month later. The number does not exist until
-    the push, so a row is written with a placeholder and nothing comes back to fill it in; a check that goes red is the
+    A landed ticket keeps its number and is never deleted, because the number is what survives: the branch is deleted
+    on merge, so a ticket naming only a branch points at nothing a month later. The number does not exist until the
+    push, so a ticket is written with a placeholder and nothing comes back to fill it in; a check that goes red is the
     only thing that does. Either spelling counts: a ``/pull/N`` link or a bare ``#N``.
 
-    A row is a table row whose first cell starts with ``~~`` (bold or italic markers around it are ignored). Two things
-    are not landed rows and are not asked for a number: a row in the **Gates** section (a gate closes by a person's
-    decision, not by a pull request), and a row that says it closed without one (the words ``no pull request`` and
-    some reason after them). Run against HogShade's real board, the rule found seven struck rows: two were closed gates,
-    four closed without a pull request, and one said it landed "on branch X" and named no number, which is the failure
-    the rule exists for.
+    On a hand-kept board a landed ticket is a table row whose first cell starts with ``~~`` (bold or italic markers
+    around it are ignored). Two things are not landed tickets and are not asked for a number: a ticket in the
+    **Gates** section (a gate closes by a person's decision, not by a pull request), and a ticket that says it closed
+    without one (the words ``no pull request`` and some reason after them). Run against HogShade's real board, the rule
+    found seven struck rows: two were closed gates, four closed without a pull request, and one said it landed "on
+    branch X" and named no number, which is the failure the rule exists for.
 
-    **It cannot tell a reference from the one that landed the row**: a row citing an issue (``closes issue #12``) as
-    evidence passes while its own number is missing. It narrows what a reviewer reads; it does not replace reading a
-    landed row.
+    **It cannot tell a reference from the one that landed the ticket**: a ticket citing an issue (``closes issue #12``)
+    as evidence passes while its own number is missing. It narrows what a reviewer reads; it does not replace reading
+    a landed ticket.
     """
     if ctx.board_is_directory:
         findings: list[Finding] = []
-        for rel in row_files(ctx):
+        for rel in ticket_files(ctx):
             if rel not in ctx.texts:
                 continue
-            row = parse_row(rel, ctx.text(rel))
-            if row.section == "gate" or not row.state.lower().startswith("landed"):
+            ticket = parse_ticket(rel, ctx.text(rel))
+            if ticket.section == "gate" or not ticket.state.lower().startswith("landed"):
                 continue
-            if _PR_REF_RE.search(row.state) or _NO_PR_RE.search(row.state):
+            if _PR_REF_RE.search(ticket.state) or _NO_PR_RE.search(ticket.state):
                 continue
             findings.append(
                 Finding(
                     "landed-rows",
                     rel,
-                    f'landed row "{row.title[:60]}" names no pull request; a landed row keeps its number (#N or a '
-                    "/pull/N link) because the branch is deleted on merge",
+                    f'landed ticket "{ticket.title[:60]}" names no pull request; a landed ticket keeps its number (#N '
+                    "or a /pull/N link) because the branch is deleted on merge",
                 )
             )
         return findings
@@ -1870,59 +1880,59 @@ def check_landed_rows(ctx: Context) -> list[Finding]:
             Finding(
                 "landed-rows",
                 f"{ctx.docs.board}:{number}",
-                f'landed row "{re.sub(r"[~`]", "", first)[:60]}" names no pull request; a struck row keeps its number '
-                "(#N or a /pull/N link) because the branch is deleted on merge",
+                f'struck row "{re.sub(r"[~`]", "", first)[:60]}" names no pull request; a landed ticket keeps its '
+                "number (#N or a /pull/N link) because the branch is deleted on merge",
             )
         )
     return findings
 
 
 def check_board_state(ctx: Context) -> list[Finding]:
-    """A row file's section agrees with its state.
+    """A ticket file's section agrees with its state.
 
-    A row's ``Section`` and its ``State`` are two lines, and moving work forward edits the state; nothing made the
-    section follow. On the template's own board two rows sat in *Next* for days saying they had landed, and three
-    Icebox rows said "Pulled forward: see the Now row", a second copy of a fact the *Now* row already held. Three
-    rules, each read from the first word of the state (whatever its case): a landed row belongs in *Now* (a gate stays
-    in the gates: it closes in place, by a person's decision, as ``landed-rows`` already allows); a queued row does
-    not; an Icebox row never says it was pulled forward, because pulling an idea forward moves its row. And a state
-    that is not done, with ``Landed``, ``Closed`` or ``Dropped`` opening a later clause, is a finding: a row is done
-    only when its state starts with the word, so one written at the end leaves the row open on the page and to
-    ``waits-on`` (the row id's state, 2026-11-05). A row with no known section is the ``board`` check's to report,
-    not this one's. A hand-kept board has no state lines.
+    A ticket's ``Section`` and its ``State`` are two lines, and moving work forward edits the state; nothing made the
+    section follow. On the template's own board two tickets sat in *Next* for days saying they had landed, and three
+    Icebox tickets said "Pulled forward: see the Now ticket", a second copy of a fact the *Now* ticket already held.
+    Three rules, each read from the first word of the state (whatever its case): a landed ticket belongs in *Now* (a
+    gate stays in the gates: it closes in place, by a person's decision, as ``landed-rows`` already allows); a queued
+    ticket does not; an Icebox ticket never says it was pulled forward, because pulling an idea forward moves its
+    ticket. And a state that is not done, with ``Landed``, ``Closed`` or ``Dropped`` opening a later clause, is a
+    finding: a ticket is done only when its state starts with the word, so one written at the end leaves the ticket open
+    on the page and to ``waits-on`` (the ticket id's state, 2026-11-05). A ticket with no known section is the ``board``
+    check's to report, not this one's. A hand-kept board has no state lines.
     """
     if not ctx.board_is_directory:
         return []
     findings: list[Finding] = []
-    for rel in row_files(ctx):
+    for rel in ticket_files(ctx):
         if rel not in ctx.texts:
             continue
-        row = parse_row(rel, ctx.text(rel))
-        if row.section not in BOARD_SECTIONS:
+        ticket = parse_ticket(rel, ctx.text(rel))
+        if ticket.section not in BOARD_SECTIONS:
             continue
-        late = None if row.done else _LATE_DONE_RE.search(row.state)
+        late = None if ticket.done else _LATE_DONE_RE.search(ticket.state)
         if late is not None:
             findings.append(
                 Finding(
                     "board-state",
                     rel,
-                    f'"{row.title[:60]}" says {late.group("word")} later in its state, but a row is done only when its '
-                    "state starts with that word: move it to the front",
+                    f'"{ticket.title[:60]}" says {late.group("word")} later in its state, but a ticket is done only '
+                    "when its state starts with that word: move it to the front",
                 )
             )
             continue
-        match = _STATE_WORD_RE.match(row.state)
+        match = _STATE_WORD_RE.match(ticket.state)
         if match is None:
             continue
-        word, title = match.group("word").lower(), row.title[:60]
-        if word == "landed" and row.section not in ("now", "gate"):  # a gate closes in place, by a decision
-            detail = f'"{title}" says it landed, so the row belongs in now, not {row.section}: change its Section'
-        elif word == "queued" and row.section == "now":
-            detail = f'"{title}" says it is queued, so the row belongs in next, not now: change its Section'
-        elif word == "pulled forward" and row.section == "icebox":
+        word, title = match.group("word").lower(), ticket.title[:60]
+        if word == "landed" and ticket.section not in ("now", "gate"):  # a gate closes in place, by a decision
+            detail = f'"{title}" says it landed, so the ticket belongs in now, not {ticket.section}: change its Section'
+        elif word == "queued" and ticket.section == "now":
+            detail = f'"{title}" says it is queued, so the ticket belongs in next, not now: change its Section'
+        elif word == "pulled forward" and ticket.section == "icebox":
             detail = (
-                f'"{title}" says it was pulled forward: move this row to now instead of keeping a copy (its Section, '
-                "Owner and State; Cost, Verdict and Raised stay), and delete any second row written for it"
+                f'"{title}" says it was pulled forward: move this ticket to now instead of keeping a copy (its '
+                "Section, Owner and State; Cost, Verdict and Raised stay), and delete any second ticket written for it"
             )
         else:
             continue
@@ -1935,17 +1945,17 @@ def _reference_label(label: str) -> str:
     return " ".join(label.split()).casefold()
 
 
-def _wait_destinations(value: str, row_text: str) -> tuple[list[str], list[str]]:
-    """A ``Waits on`` line's destinations, and the reference labels on it that the row defines nowhere.
+def _wait_destinations(value: str, ticket_text: str) -> tuple[list[str], list[str]]:
+    """A ``Waits on`` line's destinations, and the reference labels on it that the ticket defines nowhere.
 
     Inline links are read by ``_destinations``; a full or collapsed reference (``[text][label]``, ``[label][]``) is
-    resolved against the reference definitions in the row's own prose, as a renderer would.
+    resolved against the reference definitions in the ticket's own prose, as a renderer would.
     """
     line = _ESCAPED_BRACKET_RE.sub("  ", _blank_code_spans(value))
     destinations, _ = _destinations(line)
     definitions: dict[str, str] = {}
-    for row_line in prose(row_text).split("\n"):
-        definition = _REFDEF_RE.match(row_line)
+    for ticket_line in prose(ticket_text).split("\n"):
+        definition = _REFDEF_RE.match(ticket_line)
         if definition:
             definitions.setdefault(_reference_label(definition.group("label")), definition.group("dest").strip("<>"))
     undefined: list[str] = []
@@ -1960,31 +1970,31 @@ def _wait_destinations(value: str, row_text: str) -> tuple[list[str], list[str]]
 
 
 def check_waits_on(ctx: Context) -> list[Finding]:
-    """A row file's ``Waits on`` line links rows on the board that are not done.
+    """A ticket file's ``Waits on`` line links tickets on the board that are not done.
 
     A wait written as prose ("needed with increment 2") has nothing to notice when that work lands: on the template's
     own board five Icebox verdicts waited on work that had landed, one of them for three weeks. A ``Waits on`` line
-    links the rows it waits for, so a check can. Each link is resolved from the row file; one that reaches no row file
-    in the board directory, a URL, or a line with no link at all, waits on nothing the board has. A link to a row that
-    is done (landed, closed or dropped) means the wait is over: the row is decided again. Links are read as the
-    ``links`` check reads them (``_destinations``: an angle destination, a title, a fragment, percent-encoding; a
-    reference link resolved against the row's own definitions), so a link one check accepts the other does too. The
-    line is read only where its section allows it; elsewhere the ``board`` check refuses it. A line written below the
-    body is read too, and a finding on it says to move it into the header: a row that waits on landed work is the
-    case this check exists for, wherever the line sits (#294).
+    links the tickets it waits for, so a check can. Each link is resolved from the ticket file; one that reaches no
+    ticket file in the board directory, a URL, or a line with no link at all, waits on nothing the board has. A link to
+    a ticket that is done (landed, closed or dropped) means the wait is over: the ticket is decided again. Links are
+    read as the ``links`` check reads them (``_destinations``: an angle destination, a title, a fragment,
+    percent-encoding; a reference link resolved against the ticket's own definitions), so a link one check accepts the
+    other does too. The line is read only where its section allows it; elsewhere the ``board`` check refuses it. A line
+    written below the body is read too, and a finding on it says to move it into the header: a ticket that waits on
+    landed work is the case this check exists for, wherever the line sits (#294).
     """
     if not ctx.board_is_directory:
         return []
-    rows = set(row_files(ctx))
+    tickets = set(ticket_files(ctx))
     findings: list[Finding] = []
-    for rel in sorted(rows):
+    for rel in sorted(tickets):
         if rel not in ctx.texts:
             continue
-        row = parse_row(rel, ctx.text(rel))
-        value, where = row.lines.get("Waits on"), ""
-        if value is None and "Waits on" in row.below:
-            value, where = row.below["Waits on"], " (the line is below the body; move it into the header)"
-        if value is None or row.section not in BOARD_SECTIONS or "Waits on" not in _ROW_ALLOWED[row.section]:
+        ticket = parse_ticket(rel, ctx.text(rel))
+        value, where = ticket.lines.get("Waits on"), ""
+        if value is None and "Waits on" in ticket.below:
+            value, where = ticket.below["Waits on"], " (the line is below the body; move it into the header)"
+        if value is None or ticket.section not in BOARD_SECTIONS or "Waits on" not in _TICKET_ALLOWED[ticket.section]:
             continue
         found: list[str] = []
         destinations, undefined = _wait_destinations(value, ctx.text(rel))
@@ -1995,27 +2005,28 @@ def check_waits_on(ctx: Context) -> list[Finding]:
         for destination in destinations:
             path = unquote(destination.strip().split("#")[0].split("?")[0].strip())
             if _URL_RE.match(path):
-                found.append(f"waits on {path[:60]}: a URL is not a row, so nothing the board has")
+                found.append(f"waits on {path[:60]}: a URL is not a ticket, so nothing the board has")
                 continue
             target = _resolve(rel, path)
-            if target not in rows or target not in ctx.texts:
+            if target not in tickets or target not in ctx.texts:
                 found.append(f"waits on {path[:60]}, which is nothing the board has")
                 continue
-            awaited = parse_row(target, ctx.text(target))
+            awaited = parse_ticket(target, ctx.text(target))
             if awaited.done:
                 found.append(
-                    f'waits on "{awaited.title[:60]}", which is done ({awaited.state[:40]}): decide this row again'
+                    f'waits on "{awaited.title[:60]}", which is done ({awaited.state[:40]}): decide this ticket again'
                 )
         findings += [Finding("waits-on", rel, detail + where) for detail in found]
     return findings
 
 
 # -------------------------------------------------------------------------
-# the row id: a design, spec or plan names its row (``row-ref``); a row on the base is never gone (``row-kept``)
+# the ticket id: a design, spec or plan names its ticket (``ticket-ref``); a ticket on the base is never gone
+# (``ticket-kept``)
 #: A heading of level two or deeper: the end of a file's header.
 _HEADING_TWO_RE = re.compile(r" {0,3}#{2,6}(?:[ \t]|$)")
 _BOARD_PREFIX = "**Board:**"
-#: The old form, before the row id: a plain ``Board:`` line linking the board page.
+#: The old form, before the ticket id: a plain ``Board:`` line linking the board page.
 _OLD_BOARD_RE = re.compile(r"Board:(?:\s|$)")
 #: ``none`` and a reason in parentheses: an answer, as in the pull request template.
 _NONE_REASON_RE = re.compile(r"none\s*\(.*\S.*\)", re.IGNORECASE)
@@ -2025,13 +2036,13 @@ _BOARD_LINK_RE = re.compile(r"\[([^\]]*)\]\(\s*(?:<([^>\n]*)>|([^)\s]+))(?:\s+\"
 _SETEXT_TWO_RE = re.compile(r" {0,3}-+[ \t]*$")
 #: Any ATX heading, which ends an open journal entry header.
 _ANY_HEADING_RE = re.compile(r" {0,3}#{1,6}(?:[ \t]|$)")
-_NAME_A_ROW = "say which row, or none (reason)"
+_NAME_A_TICKET = "say which ticket, or none (reason)"
 
 
 def header_lines(text: str) -> list[tuple[int, str]]:
     """A file's header: its prose lines (fences and comments removed) before its first heading of level two or deeper.
-    The ``row-ref`` check and the board page read ``**Board:**`` lines here and nowhere else in a file, so a line shown
-    as an example in a body is not a reference."""
+    The ``ticket-ref`` check and the board page read ``**Board:**`` lines here and nowhere else in a file, so a line
+    shown as an example in a body is not a reference."""
     out: list[tuple[int, str]] = []
     for number, line in prose_lines(text)[0]:
         if _HEADING_TWO_RE.match(line):
@@ -2078,16 +2089,16 @@ def board_refs(value: str) -> tuple[list[tuple[str, str]], list[str]]:
     answer only with a reason in parentheses; a value that is neither links nor ``none`` names nothing."""
     bare = value.strip()
     if bare.lower().startswith("none"):
-        return ([], []) if _NONE_REASON_RE.fullmatch(bare) else ([], [_NAME_A_ROW])
+        return ([], []) if _NONE_REASON_RE.fullmatch(bare) else ([], [_NAME_A_TICKET])
     links = [(m.group(1), m.group(2) if m.group(2) is not None else m.group(3)) for m in _BOARD_LINK_RE.finditer(bare)]
-    return (links, []) if links else ([], [_NAME_A_ROW])
+    return (links, []) if links else ([], [_NAME_A_TICKET])
 
 
 def _board_values(header: list[tuple[int, str]]) -> list[str]:
     return [found for _, line in header if (found := _after(_BOARD_PREFIX, line)) is not None]
 
 
-def _row_ref_headers(ctx: Context, rel: str, adrs: frozenset[str]) -> tuple[bool, list[list[tuple[int, str]]]]:
+def _ticket_ref_headers(ctx: Context, rel: str, adrs: frozenset[str]) -> tuple[bool, list[list[tuple[int, str]]]]:
     """Whether ``rel`` must carry a ``**Board:**`` line, and the headers it may carry one in: a design, spec or plan
     (required, its file header), an ADR (optional, its file header), a journal session file (optional, each entry's
     header). Anything else carries none."""
@@ -2101,87 +2112,91 @@ def _row_ref_headers(ctx: Context, rel: str, adrs: frozenset[str]) -> tuple[bool
     return False, []
 
 
-def _row_id_of(rel: str, destination: str, rows: set[str]) -> str | None:
-    """The row id a ``Board:`` link names from ``rel``, or ``None`` when it reaches no row file."""
+def _ticket_id_of(rel: str, destination: str, tickets: set[str]) -> str | None:
+    """The ticket id a ``Board:`` link names from ``rel``, or ``None`` when it reaches no ticket file."""
     path = unquote(destination.strip().split("#")[0].split("?")[0].strip())
     if not path or _URL_RE.match(path):
         return None
     target = _resolve(rel, path)
-    return posixpath.basename(target)[: -len(".md")] if target in rows else None
+    return posixpath.basename(target)[: -len(".md")] if target in tickets else None
 
 
-def check_row_ref(ctx: Context) -> list[Finding]:
-    """A design, spec or plan names the board row it serves in a ``**Board:**`` header line, and every such line names
-    rows that exist, by their id.
+def check_ticket_ref(ctx: Context) -> list[Finding]:
+    """A design, spec or plan names the ticket it serves in a ``**Board:**`` header line, and every such line names
+    tickets that exist, by their id.
 
-    A row id is a row file's name without ``.md``, kept for the row's life: the file is the id, so the link's text is
-    the id in backticks and its target the row file. ``none (reason)`` is an answer; ``none`` alone, or a line naming
-    nothing, is not. The line is required in a file under ``terms_dirs`` (an index, ``README.md``, is not asked) and
-    optional in an ADR's header and in a journal entry's header, where it is checked the same way when present. Only
-    headers are read, so a ``Board:`` in a body or a code block is not a reference. The old form, a plain ``Board:``
-    line linking the board page, is named so it is rewritten rather than reported as missing. A board kept as one page
-    has no row ids, and the check stands down.
+    A ticket id is a ticket file's name without ``.md``, kept for the ticket's life: the file is the id, so the link's
+    text is the id in backticks and its target the ticket file. ``none (reason)`` is an answer; ``none`` alone, or a
+    line naming nothing, is not. The line is required in a file under ``terms_dirs`` (an index, ``README.md``, is not
+    asked) and optional in an ADR's header and in a journal entry's header, where it is checked the same way when
+    present. Only headers are read, so a ``Board:`` in a body or a code block is not a reference. The old form, a plain
+    ``Board:`` line linking the board page, is named so it is rewritten rather than reported as missing. A board kept as
+    one page has no ticket ids, and the check stands down.
     """
     if not ctx.board_is_directory:
         return []
-    rows, adrs = set(row_files(ctx)), frozenset(_adr_files(ctx))
-    linked_from: dict[str, set[str]] = {}  # a document, and the row ids whose files link it: the hint for choosing
-    for row in rows:
-        for target in link_targets(ctx.text(row)):
-            linked_from.setdefault(_resolve(row, target), set()).add(posixpath.basename(row)[: -len(".md")])
+    tickets, adrs = set(ticket_files(ctx)), frozenset(_adr_files(ctx))
+    linked_from: dict[str, set[str]] = {}  # a document, and the ticket ids whose files link it: the hint for choosing
+    for ticket in tickets:
+        for target in link_targets(ctx.text(ticket)):
+            linked_from.setdefault(_resolve(ticket, target), set()).add(posixpath.basename(ticket)[: -len(".md")])
     findings: list[Finding] = []
     for rel in ctx.files:
         if rel not in ctx.texts:
             continue
-        required, headers = _row_ref_headers(ctx, rel, adrs)
+        required, headers = _ticket_ref_headers(ctx, rel, adrs)
         for header in headers:
             values = _board_values(header)
             if not values:
                 if required:
                     old = any(_OLD_BOARD_RE.match(line.strip()) for _, line in header)
                     detail = (
-                        "write the row as **Board:** with its id"
+                        "write the ticket as **Board:** with its id"
                         if old
-                        else "no `**Board:**` line: name its row, or say none (reason)"
+                        else "no `**Board:**` line: name its ticket, or say none (reason)"
                     )
                     if rel in linked_from:
-                        detail += "; rows whose files link it: " + ", ".join(f"`{r}`" for r in sorted(linked_from[rel]))
-                    findings.append(Finding("row-ref", rel, detail))
+                        detail += "; tickets whose files link it: " + ", ".join(
+                            f"`{r}`" for r in sorted(linked_from[rel])
+                        )
+                    findings.append(Finding("ticket-ref", rel, detail))
                 continue
             if len(values) > 1:
-                findings.append(Finding("row-ref", rel, "one `**Board:**` line, several rows separated by commas"))
+                findings.append(
+                    Finding("ticket-ref", rel, "one `**Board:**` line, several tickets separated by commas")
+                )
                 continue
             links, problems = board_refs(values[0])
-            findings += [Finding("row-ref", rel, problem) for problem in problems]
+            findings += [Finding("ticket-ref", rel, problem) for problem in problems]
             for text, destination in links:
-                row_id = _row_id_of(rel, destination, rows)
-                if row_id is None:
-                    findings.append(Finding("row-ref", rel, f"names no row: {destination[:80]}"))
-                elif text != f"`{row_id}`":
-                    findings.append(Finding("row-ref", rel, f"link text is not the row's id: `{row_id}`"))
+                ticket_id = _ticket_id_of(rel, destination, tickets)
+                if ticket_id is None:
+                    findings.append(Finding("ticket-ref", rel, f"names no ticket: {destination[:80]}"))
+                elif text != f"`{ticket_id}`":
+                    findings.append(Finding("ticket-ref", rel, f"link text is not the ticket's id: `{ticket_id}`"))
     return findings
 
 
-def row_artifacts(ctx: Context) -> dict[str, list[str]]:
-    """Each row id, and the files whose ``**Board:**`` header lines name it, sorted by path: the designs, specs, plans,
-    ADRs and journal files about the row. Read with the same headers ``row-ref`` checks, so what the check validates is
-    what the board page lists. A link that reaches no row is left out (``row-ref`` reports it)."""
-    rows, adrs = set(row_files(ctx)), frozenset(_adr_files(ctx))
+def ticket_artifacts(ctx: Context) -> dict[str, list[str]]:
+    """Each ticket id, and the files whose ``**Board:**`` header lines name it, sorted by path: the designs, specs,
+    plans, ADRs and journal files about the ticket. Read with the same headers ``ticket-ref`` checks, so what the check
+    validates is what the board page lists. A link that reaches no ticket is left out (``ticket-ref`` reports it)."""
+    tickets, adrs = set(ticket_files(ctx)), frozenset(_adr_files(ctx))
     found: dict[str, list[str]] = {}
     for rel in ctx.files:
         if rel not in ctx.texts:
             continue
-        for header in _row_ref_headers(ctx, rel, adrs)[1]:
+        for header in _ticket_ref_headers(ctx, rel, adrs)[1]:
             for value in _board_values(header):
                 for _, destination in board_refs(value)[0]:
-                    row_id = _row_id_of(rel, destination, rows)
-                    if row_id is not None and rel not in found.setdefault(row_id, []):
-                        found[row_id].append(rel)
-    return {row_id: sorted(paths) for row_id, paths in sorted(found.items())}
+                    ticket_id = _ticket_id_of(rel, destination, tickets)
+                    if ticket_id is not None and rel not in found.setdefault(ticket_id, []):
+                        found[ticket_id].append(rel)
+    return {ticket_id: sorted(paths) for ticket_id, paths in sorted(found.items())}
 
 
 # ---- landed-docs (#297)
-#: What a status paragraph says while the work is open. Once the row has landed, it says how the work landed.
+#: What a status paragraph says while the work is open. Once the ticket has landed, it says how the work landed.
 OPEN_PHRASES = ("in review", "in progress", "being built")
 _OPEN_PHRASE_RE = re.compile(
     r"(?<![\w-])(" + "|".join(phrase.replace(" ", r"\s+") for phrase in OPEN_PHRASES) + r")(?![\w-])", re.IGNORECASE
@@ -2230,7 +2245,7 @@ def _status_paragraph(text: str) -> tuple[str, list[tuple[int, str]]] | None:
         paragraph = [(number, line)]
         for later_number, later in lines[index + 1 :]:
             bare = _QUOTE_PREFIX_RE.sub("", later, count=1).strip()
-            if not bare or _ANY_HEADING_RE.match(bare) or _ROW_LINE_RE.match(bare):
+            if not bare or _ANY_HEADING_RE.match(bare) or _TICKET_LINE_RE.match(bare):
                 break
             paragraph.append((later_number, later))
         return status[0], paragraph
@@ -2297,13 +2312,13 @@ def _open_claims(paragraph: list[tuple[int, str]]) -> list[tuple[int, str]]:
 
 
 def check_landed_docs(ctx: Context) -> list[Finding]:
-    """A design, spec or plan whose board row has landed no longer says the work is open.
+    """A design, spec or plan whose ticket has landed no longer says the work is open.
 
-    The board row is fixed when work lands, and ``landed-rows`` and ``board-state`` hold it. The documents that name
-    the row in their ``**Board:**`` line are a second copy of the same fact, and nothing compared the two: a plan said
-    "in review" on a branch already deleted, its row said ``Landed``, and a reader following the row's link would have
-    resumed work that had landed. For a document under ``terms_dirs`` whose rows have **all** landed (a row file's
-    ``State`` starts with ``Landed``), three things are findings:
+    The ticket is fixed when work lands, and ``landed-rows`` and ``board-state`` hold it. The documents that name
+    the ticket in their ``**Board:**`` line are a second copy of the same fact, and nothing compared the two: a plan
+    said "in review" on a branch already deleted, its ticket said ``Landed``, and a reader following the ticket's link
+    would have resumed work that had landed. For a document under ``terms_dirs`` whose tickets have **all** landed (a
+    ticket file's ``State`` starts with ``Landed``), three things are findings:
 
     - its status is still ``Proposed``: the merge that landed the work accepted the document;
     - its status paragraph says one of ``OPEN_PHRASES``, or names a branch in backticks after ``on`` (``on the branch
@@ -2312,21 +2327,21 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
     - it has an unticked ``- [ ]`` item left, unless the item says why on one of its lines:
       ``*(not done: reason)*``. One finding counts them.
 
-    A ``Superseded`` or ``Abandoned`` document is history and is not read. A document that names no row, or a row
-    that does not exist (``row-ref`` reports that), is not judged, and neither is an ADR or a journal file, wherever
+    A ``Superseded`` or ``Abandoned`` document is history and is not read. A document that names no ticket, or a ticket
+    that does not exist (``ticket-ref`` reports that), is not judged, and neither is an ADR or a journal file, wherever
     ``terms_dirs`` points. A board
-    kept as one page has no row ids, and the check stands down.
+    kept as one page has no ticket ids, and the check stands down.
 
     **It reads a closed list of phrases**, so a status that says the work is open in other words passes. It narrows
     what a reviewer reads after a merge; it does not replace reading the status.
     """
     if not ctx.board_is_directory:
         return []
-    rows = set(row_files(ctx))
+    tickets = set(ticket_files(ctx))
     landed = {
         posixpath.basename(rel)[: -len(".md")]
-        for rel in rows
-        if rel in ctx.texts and parse_row(rel, ctx.text(rel)).state.lower().startswith("landed")
+        for rel in tickets
+        if rel in ctx.texts and parse_ticket(rel, ctx.text(rel)).state.lower().startswith("landed")
     }
     adrs = frozenset(_adr_files(ctx))
     findings: list[Finding] = []
@@ -2335,33 +2350,33 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
             continue
         if rel in adrs or _in_scope(rel, ctx.docs.journal_dir, True):
             continue  # a record, even where `terms_dirs` is set wide enough to hold it
-        required, headers = _row_ref_headers(ctx, rel, adrs)
+        required, headers = _ticket_ref_headers(ctx, rel, adrs)
         if not required:
             continue
         named = [
-            _row_id_of(rel, destination, rows)
+            _ticket_id_of(rel, destination, tickets)
             for value in _board_values(headers[0])
             for _, destination in board_refs(value)[0]
         ]
-        if not named or any(row_id not in landed for row_id in named):
+        if not named or any(ticket_id not in landed for ticket_id in named):
             continue
         status = _status_paragraph(ctx.text(rel))
         if status is None or status[0] in _HISTORY_STATUSES:
             continue
-        ids = ", ".join(f"`{row_id}`" for row_id in dict.fromkeys(named))
-        its_rows = f"its row {ids} is Landed" if len(set(named)) == 1 else f"its rows {ids} are Landed"
+        ids = ", ".join(f"`{ticket_id}`" for ticket_id in dict.fromkeys(named))
+        its_tickets = f"its ticket {ids} is Landed" if len(set(named)) == 1 else f"its tickets {ids} are Landed"
         if status[0] == "Proposed":
             findings.append(
                 Finding(
                     "landed-docs",
                     f"{rel}:{status[1][0][0]}",
-                    f"the status is `Proposed`, but {its_rows}: the merge accepted it, so say `Accepted` and how "
+                    f"the status is `Proposed`, but {its_tickets}: the merge accepted it, so say `Accepted` and how "
                     "the work landed",
                 )
             )
         for number, claim in _open_claims(status[1]):
             findings.append(
-                Finding("landed-docs", f"{rel}:{number}", f"{claim}, but {its_rows}: say how the work landed")
+                Finding("landed-docs", f"{rel}:{number}", f"{claim}, but {its_tickets}: say how the work landed")
             )
         unticked = _unticked_items(prose_lines(ctx.text(rel))[0])
         if unticked:
@@ -2369,24 +2384,24 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
                 Finding(
                     "landed-docs",
                     rel,
-                    f"{len(unticked)} unticked `- [ ]` (the first on line {unticked[0]}), but {its_rows}: tick each, "
-                    "or say in the item why not, as `*(not done: reason)*`",
+                    f"{len(unticked)} unticked `- [ ]` (the first on line {unticked[0]}), but {its_tickets}: tick "
+                    "each, or say in the item why not, as `*(not done: reason)*`",
                 )
             )
     return findings
 
 
 class BaseError(Exception):
-    """A base that should exist could not be read: the run cannot judge ``row-kept`` and must not skip it."""
+    """A base that should exist could not be read: the run cannot judge ``ticket-kept`` and must not skip it."""
 
 
 @dataclass(frozen=True)
 class Base:
-    """The row ids on the base (``None``: no base, so ``row-kept`` is skipped), and which base it is, or why none;
+    """The ticket ids on the base (``None``: no base, so ``ticket-kept`` is skipped), and which base it is, or why none;
     and what the branch's own commits change against it, with their authors (``changed`` is ``None`` when git gave no
     answer, so ``journal-branch`` is silent), and the paths staged in the index."""
 
-    rows: frozenset[str] | None
+    tickets: frozenset[str] | None
     note: str
     changed: frozenset[str] | None = None
     authors: frozenset[str] = frozenset()
@@ -2421,14 +2436,14 @@ def run_git(argv: list[str]) -> tuple[int, str, str]:
 GIT_TIMEOUT = 60
 
 
-def _base_rows(git: Callable[..., tuple[int, str, str]], base: str, board_dir: str) -> frozenset[str] | None:
-    """The row ids in ``board_dir`` at ``base``, or ``None`` when git cannot list it. A base whose board directory is
-    absent or holds no row file has no rows: an empty set, not an error."""
+def _base_tickets(git: Callable[..., tuple[int, str, str]], base: str, board_dir: str) -> frozenset[str] | None:
+    """The ticket ids in ``board_dir`` at ``base``, or ``None`` when git cannot list it. A base whose board directory is
+    absent or holds no ticket file has no tickets: an empty set, not an error."""
     code, out, _ = git("ls-tree", "--name-only", base, "--", f"{board_dir}/")
     if code != 0:
         return None
     names = [posixpath.basename(line.strip()) for line in out.splitlines() if line.strip()]
-    return frozenset(name[: -len(".md")] for name in names if row_file_name(name) is not None)
+    return frozenset(name[: -len(".md")] for name in names if ticket_file_name(name) is not None)
 
 
 def _answer(git: Callable[..., tuple[int, str, str]], *args: str) -> str | None:
@@ -2463,7 +2478,7 @@ def _branch(
 
 
 def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner) -> Base:
-    """The base ``row-kept`` compares the tree with, and ``journal-branch`` reads the branch's own commits against.
+    """The base ``ticket-kept`` compares the tree with, and ``journal-branch`` reads the branch's own commits against.
 
     **In a pull request on CI** (``GITHUB_BASE_REF`` set and not empty, and the root is the checkout,
     ``GITHUB_WORKSPACE``) the base is ``origin/<that branch>``, decided from the environment before git is asked
@@ -2474,7 +2489,7 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
     default branch (``origin/HEAD``, else a branch ``main``); on the default branch itself that is ``HEAD``, so an
     uncommitted rename is still found. A repository a CI job builds inside the runner (the day-0 run's) is not the
     checkout and is read this way. No git installed, no work tree, a root below the top, no commit yet, no default
-    branch and no common ancestor are absent answers: a ``Base`` with no rows and the reason. Any other git failure,
+    branch and no common ancestor are absent answers: a ``Base`` with no tickets and the reason. Any other git failure,
     a timeout or a refusal included, is an error.
     """
 
@@ -2486,16 +2501,16 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
     if ref and workspace and Path(workspace).resolve() == root.resolve():
         base = f"origin/{ref}"
         try:
-            rows = _base_rows(git, base, board_dir)
-            changed, authors, staged = (None, frozenset(), frozenset()) if rows is None else _branch(git, base)
+            tickets = _base_tickets(git, base, board_dir)
+            changed, authors, staged = (None, frozenset(), frozenset()) if tickets is None else _branch(git, base)
         except OSError as e:
             raise BaseError(f"git could not be run in the pull request's checkout ({type(e).__name__}: {e})") from e
-        if rows is None:
+        if tickets is None:
             raise BaseError(
-                f"the pull request's base {base} cannot be read, so row-kept cannot run; a shallow checkout has no "
+                f"the pull request's base {base} cannot be read, so ticket-kept cannot run; a shallow checkout has no "
                 "base: add `fetch-depth: 0` to the checkout step in .github/workflows/ci.yml"
             )
-        return Base(rows, f"against {base}", changed, authors, staged)
+        return Base(tickets, f"against {base}", changed, authors, staged)
     try:
         code, out, err = git("rev-parse", "--show-toplevel")
         if code != 0:
@@ -2515,36 +2530,36 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
         commit = _answer(git, "merge-base", "HEAD", branch)
         if not commit:
             return Base(None, f"HEAD and {branch} have no common ancestor")
-        rows = _base_rows(git, commit, board_dir)
+        tickets = _base_tickets(git, commit, board_dir)
         changed, authors, staged = _branch(git, commit)
     except FileNotFoundError as e:  # git is not installed: a skip
         return Base(None, f"git could not be run ({type(e).__name__}: {e})")
     except OSError as e:  # a git that hangs or is refused: the lookup failed, so the gate must not pass quietly
         raise BaseError(f"git failed in {root} ({type(e).__name__}: {e})") from e
-    if rows is None:
+    if tickets is None:
         raise BaseError(f"git cannot list {board_dir} at {commit}, the merge base with {branch}")
-    return Base(rows, f"against the merge base with {branch}", changed, authors, staged)
+    return Base(tickets, f"against the merge base with {branch}", changed, authors, staged)
 
 
-def check_row_kept(ctx: Context) -> list[Finding]:
-    """Every row file on the base is still in the tree under the same name.
+def check_ticket_kept(ctx: Context) -> list[Finding]:
+    """Every ticket file on the base is still in the tree under the same name.
 
-    A row id never changes once the row is on the default branch: designs, specs, plans, pull requests and commit
+    A ticket id never changes once the ticket is on the default branch: designs, specs, plans, pull requests and commit
     messages name it, and the ones outside the checkout cannot be fixed by a rename. The links in the checkout cannot
     prove it either: a rename with every link updated passes them. So the tree is compared with the base (``read_base``,
-    run by ``main``): a row file there that is gone here, deleted or renamed, is a finding. A new row is not. With no
-    base the check finds nothing, and ``main`` prints why.
+    run by ``main``): a ticket file there that is gone here, deleted or renamed, is a finding. A new ticket is not. With
+    no base the check finds nothing, and ``main`` prints why.
     """
-    if ctx.base_rows is None:
+    if ctx.base_tickets is None:
         return []
-    present = {posixpath.basename(rel)[: -len(".md")] for rel in row_files(ctx)}
+    present = {posixpath.basename(rel)[: -len(".md")] for rel in ticket_files(ctx)}
     return [
         Finding(
-            "row-kept",
-            posixpath.join(ctx.docs.board_dir, f"{row_id}.md"),
-            f"row `{row_id}` is on the base and gone: a row id never changes once on main",
+            "ticket-kept",
+            posixpath.join(ctx.docs.board_dir, f"{ticket_id}.md"),
+            f"ticket `{ticket_id}` is on the base and gone: a ticket id never changes once on main",
         )
-        for row_id in sorted(ctx.base_rows - present)
+        for ticket_id in sorted(ctx.base_tickets - present)
     ]
 
 
@@ -2711,8 +2726,41 @@ def _term_key(term: str) -> str:
     return " ".join(word for word in re.split(r"[\s-]+", term.lower()) if word)
 
 
+def _live_term_findings(ctx: Context) -> list[Finding]:
+    """A live term with a second row (#374): two rows for one term are two definitions, and a reader finds one.
+
+    A term is the same when ``_term_key`` says so (any case, a hyphen for a space) and its sense, the words in
+    parentheses after it, is the same or absent in both: ``**Gate** (board)`` beside ``**Gate** (workflow)`` is two
+    senses told apart, and so is a bare ``**Gate**`` beside either. A plural is another word, since nothing here can
+    tell ``Specs`` from a term of its own. A term a row holds twice is one definition, not two.
+    """
+    findings: list[Finding] = []
+    first: dict[tuple[str, str], int] = {}
+    for number, cells, header in _glossary_rows(ctx):
+        if header or not cells or cells[0].lstrip("*_` ").startswith("~~"):
+            continue
+        named: dict[tuple[str, str], str] = {}
+        for match in _TERM_SENSE_RE.finditer(cells[0]):
+            term, sense = _term_text(match.group(1)), " ".join((match.group(2) or "").split())
+            named.setdefault((_term_key(term), _term_key(sense)), f"{term!r} ({sense})" if sense else repr(term))
+        for key, shown in named.items():
+            if key in first:
+                findings.append(
+                    Finding(
+                        "glossary-row",
+                        f"{ctx.docs.glossary}:{number}",
+                        f"{shown} has a row already, at line {first[key]}: a term has one row; change that row, or "
+                        "if this is another sense say which in parentheses after the term, as in `**Gate** (board)`",
+                    )
+                )
+            else:
+                first[key] = number
+    return findings
+
+
 def check_glossary_row(ctx: Context) -> list[Finding]:
-    """Every row of the glossary's retired table parses into one enforceable term and a replacement, once.
+    """Every row of the glossary's retired table parses into one enforceable term and a replacement, once; and a
+    live term has one row (``_live_term_findings``).
 
     A row the parser cannot read is a term nobody enforces and nobody can tell is unenforced, which is worse than not
     listing it. So the table is machine-valid by construction: one retired spelling per row, unqualified, with a
@@ -2741,7 +2789,7 @@ def check_glossary_row(ctx: Context) -> list[Finding]:
             findings.append(Finding("glossary-row", where, f"{parsed[0]!r} is retired twice; keep one row"))
         else:
             seen.add(_term_key(parsed[0]))
-    return findings
+    return sorted(findings + _live_term_findings(ctx), key=lambda f: int(f.location.rpartition(":")[2]))
 
 
 def _terms_section(lines: list[tuple[int, str]]) -> list[str] | None:
@@ -2906,7 +2954,7 @@ def check_orphan(ctx: Context) -> list[Finding]:
         if any(_in_dir(rel, d) for d in ctx.docs.governed_dirs)
         and not is_session(rel)
         and rel not in people
-        and not _is_row_file(ctx, rel)  # a row file is reached by the rendered page; its own links still count
+        and not _is_ticket_file(ctx, rel)  # a ticket file is reached by the rendered page; its own links still count
         and rel not in unreadable_base  # the corpus check's finding, not a second one here
     }
     reached = {rel for rel in ctx.files if rel not in documents} | set(ctx.docs.orphan_allow)
@@ -3014,37 +3062,90 @@ def check_nested_instructions(ctx: Context) -> list[Finding]:
 
 Check = Callable[[Context], list[Finding]]
 
+#: The finding names retired in 0.13.0, when the board's unit became a ticket (#401), each with the name that replaced
+#: it. For that one release a lookup by the old name is still answered, with a warning that it is retired; the old
+#: names are never run or listed, and 0.14.0 removes this table.
+RETIRED_CHECKS: Mapping[str, str] = {"row-ref": "ticket-ref", "row-kept": "ticket-kept"}
+
+
+def _current_name(name: str) -> str:
+    """``name``, or the name that replaced it when it is retired (``RETIRED_CHECKS``), with a warning saying so."""
+    new = RETIRED_CHECKS.get(name)
+    if new is None:
+        return name
+    _LOGGER.warning(
+        f"the finding name {name!r} is retired: it is {new!r} now; the old name is answered until 0.14.0, so rename "
+        "it where this repository names it (a test, a ledger's Mechanised by line, a document)"
+    )
+    return new
+
+
+class _Checks(dict[str, Check]):
+    """The checks by name, in the order they run; a lookup by a retired name answers with the check that replaced it.
+
+    Iterating gives the current names only, so ``run`` never runs a check twice and the definition of done is compared
+    with the names in force; ``in``, ``[]`` and ``get`` accept a retired name for one release, and warn.
+    """
+
+    def __missing__(self, name: str) -> Check:
+        current = _current_name(name)
+        if current == name:
+            raise KeyError(name)
+        return super().__getitem__(current)
+
+    def __contains__(self, name: object) -> bool:
+        return isinstance(name, str) and super().__contains__(_current_name(name))
+
+    def get(self, name: str, default: Check | None = None) -> Check | None:  # type: ignore[override]
+        return super().get(_current_name(name), default)
+
+    def current(self, name: str) -> tuple[str, Check]:
+        """``name``'s current name and its check; ``KeyError`` for a name that is neither current nor retired."""
+        current = _current_name(name)
+        if not super().__contains__(current):
+            raise KeyError(name)
+        return current, super().__getitem__(current)
+
+
+def check_named(name: str) -> tuple[str, Check]:
+    """The check a name means, and its current name: a retired name (``RETIRED_CHECKS``) is answered with the check
+    that replaced it and a warning. An unknown name raises ``KeyError``."""
+    return CHECKS.current(name)
+
+
 #: Check name -> function, in the order they run. A function emits findings under exactly its own name.
-CHECKS: dict[str, Check] = {
-    "corpus": check_corpus,
-    "control-char": check_control_chars,
-    "links": check_links,
-    "fences": check_fences,
-    "status": check_status,
-    "single-status": check_single_status,
-    "status-copy": check_status_copy,
-    "journal-index": check_journal_index,
-    "journal-day": check_journal_day,
-    "journal-branch": check_journal_branch,
-    "journal-author": check_journal_author,
-    "adr-index": check_adr_index,
-    "adr-duplicate": check_adr_duplicate,
-    "adr-refs": check_adr_refs,
-    "board": check_board,
-    "landed-rows": check_landed_rows,
-    "board-state": check_board_state,
-    "waits-on": check_waits_on,
-    "row-ref": check_row_ref,
-    "landed-docs": check_landed_docs,
-    "row-kept": check_row_kept,
-    "handoff": check_handoff,
-    "glossary-row": check_glossary_row,
-    "terms": check_terms,
-    "vocabulary": check_vocabulary,
-    "orphan": check_orphan,
-    "extension-base": check_extension_base,
-    "nested-instructions": check_nested_instructions,
-}
+CHECKS: _Checks = _Checks(
+    {
+        "corpus": check_corpus,
+        "control-char": check_control_chars,
+        "links": check_links,
+        "fences": check_fences,
+        "status": check_status,
+        "single-status": check_single_status,
+        "status-copy": check_status_copy,
+        "journal-index": check_journal_index,
+        "journal-day": check_journal_day,
+        "journal-branch": check_journal_branch,
+        "journal-author": check_journal_author,
+        "adr-index": check_adr_index,
+        "adr-duplicate": check_adr_duplicate,
+        "adr-refs": check_adr_refs,
+        "board": check_board,
+        "landed-rows": check_landed_rows,
+        "board-state": check_board_state,
+        "waits-on": check_waits_on,
+        "ticket-ref": check_ticket_ref,
+        "landed-docs": check_landed_docs,
+        "ticket-kept": check_ticket_kept,
+        "handoff": check_handoff,
+        "glossary-row": check_glossary_row,
+        "terms": check_terms,
+        "vocabulary": check_vocabulary,
+        "orphan": check_orphan,
+        "extension-base": check_extension_base,
+        "nested-instructions": check_nested_instructions,
+    }
+)
 
 
 def run(ctx: Context, checks: Mapping[str, Check] = CHECKS) -> list[Finding]:
@@ -3085,17 +3186,17 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             print(f"docs check: cannot run: {e}", file=sys.stderr)
             return 2
         base = Base(None, "")  # a one-page board needs no `fetch-depth: 0`: no base read is no base
-    if not ctx.board_is_directory and not base.rows:
-        # One page, and no row file on the base either: it was always one page, so row-kept has nothing to keep. A
-        # base with rows is still compared, so deleting every row file does not turn the check off.
-        base = replace(base, rows=None, note="the board is one page, so its rows have no ids")
-    if base.rows is None:
-        print(f"row-kept: skipped: {base.note}")
+    if not ctx.board_is_directory and not base.tickets:
+        # One page, and no ticket file on the base either: it was always one page, so ticket-kept has nothing to keep. A
+        # base with tickets is still compared, so deleting every ticket file does not turn the check off.
+        base = replace(base, tickets=None, note="the board is one page, so its tickets have no ids")
+    if base.tickets is None:
+        print(f"ticket-kept: skipped: {base.note}")
     else:
-        _LOGGER.info(f"row-kept: {len(base.rows)} row(s) on the base, {base.note}")
+        _LOGGER.info(f"ticket-kept: {len(base.tickets)} ticket(s) on the base, {base.note}")
     ctx = replace(
         ctx,
-        base_rows=base.rows,
+        base_tickets=base.tickets,
         branch_changed=base.changed,
         branch_authors=base.authors,
         branch_staged=base.staged,

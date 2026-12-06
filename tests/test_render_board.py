@@ -2,9 +2,10 @@
 Framework: tests for tools/render_board.py, the board page renderer for a board in directory form.
 Package: tests/test_render_board
 
-The page is derived and git-ignored, so the tests prove what it is made of (the five sections in order, open rows before
-done ones and newest first, the view by owner, the unreadable rows), that a link resolves from the page as it did from
-the row, that a failure never leaves half a page, and that the docs check neither needs the page nor trips on it.
+The page is derived and git-ignored, so the tests prove what it is made of (the five sections in order, open tickets
+before done ones and newest first, the view by owner, the unreadable tickets), that a link resolves from the page as it
+did from the ticket, that a failure never leaves half a page, and that the docs check neither needs the page nor trips
+on it.
 """
 
 from __future__ import annotations
@@ -50,25 +51,25 @@ handoff_max_lines = 150
 """
 
 
-def row(section: str, title: str, owner: str = "@ada", state: str = "Open", extra: str = "", body: str = "") -> str:
+def ticket(section: str, title: str, owner: str = "@ada", state: str = "Open", extra: str = "", body: str = "") -> str:
     return f"# {title}\n\n**Section:** {section}\n**Owner:** {owner}\n**State:** {state}\n{extra}\n{body}"
 
 
 ICEBOX = "**Cost:** 2 d\n**Verdict:** Good\n**Raised:** [said](../../README.md)\n"
 
 
-def rows() -> dict[str, str]:
-    """A board with every section, an owner in two cases, a done row and an Icebox row."""
+def tickets() -> dict[str, str]:
+    """A board with every section, an owner in two cases, a done ticket and an Icebox ticket."""
     return {
-        f"{BOARD_DIR}/2026-10-01-first-gate.md": row("gate", "G1", "none", "Open", "**Decider:** @ada\n"),
-        f"{BOARD_DIR}/2026-10-02-build-it.md": row(
+        f"{BOARD_DIR}/2026-10-01-first-gate.md": ticket("gate", "G1", "none", "Open", "**Decider:** @ada\n"),
+        f"{BOARD_DIR}/2026-10-02-build-it.md": ticket(
             "now", "Build it", "@ada", "Started, see [the design](../../design/x.md)"
         ),
-        f"{BOARD_DIR}/2026-10-06-newer.md": row("now", "Newer", "@Bo-B", "Open"),
-        f"{BOARD_DIR}/2026-10-03-then-this.md": row("next", "Then this", "@bo-b", "Queued"),
-        f"{BOARD_DIR}/2026-10-04-stuck.md": row("blocked", "Stuck", "@ada", "Waiting on G1"),
-        f"{BOARD_DIR}/2026-10-05-an-idea.md": row("icebox", "An idea", "none", "Iceboxed", ICEBOX),
-        f"{BOARD_DIR}/2026-09-30-done-thing.md": row("now", "Done thing", "@ada", "Landed 2026-10-01 as #12"),
+        f"{BOARD_DIR}/2026-10-06-newer.md": ticket("now", "Newer", "@Bo-B", "Open"),
+        f"{BOARD_DIR}/2026-10-03-then-this.md": ticket("next", "Then this", "@bo-b", "Queued"),
+        f"{BOARD_DIR}/2026-10-04-stuck.md": ticket("blocked", "Stuck", "@ada", "Waiting on G1"),
+        f"{BOARD_DIR}/2026-10-05-an-idea.md": ticket("icebox", "An idea", "none", "Iceboxed", ICEBOX),
+        f"{BOARD_DIR}/2026-09-30-done-thing.md": ticket("now", "Done thing", "@ada", "Landed 2026-10-01 as #12"),
     }
 
 
@@ -93,7 +94,7 @@ def corpus() -> dict[str, str]:
             "**Board:** [`2026-10-02-build-it`](../plan/board/2026-10-02-build-it.md)\n\n"
             "Text.\n\n## Terms introduced\n\nNone.\n"
         ),
-        **rows(),
+        **tickets(),
     }
 
 
@@ -120,11 +121,11 @@ def test_the_page_has_the_five_sections_in_order_with_tables_and_none_where_empt
     positions = [text.index(h) for h in ("## Gates", "## Now", "## Next", "## Blocked", "## Icebox", "## By owner")]
     assert positions == sorted(positions)
     next_section = text.split("## Next", 1)[1].split("## Blocked", 1)[0]
-    assert "None." in next_section and "| Row |" not in next_section
+    assert "None." in next_section and "| Ticket |" not in next_section
     assert "| G1 | @ada | Open |" not in text and "| [G1](board/2026-10-01-first-gate.md) | @ada | Open |" in text
 
 
-def test_open_rows_come_first_newest_first_and_done_rows_are_struck_after_them(tmp_path: Path) -> None:
+def test_open_tickets_come_first_newest_first_and_done_tickets_are_struck_after_them(tmp_path: Path) -> None:
     _, text = render_in(make_repo(tmp_path, corpus()))
     now = text.split("## Now", 1)[1].split("## Next", 1)[0]
     newer, build, done = (now.index(s) for s in ("[Newer]", "[Build it]", "~~[Done thing]"))
@@ -132,13 +133,13 @@ def test_open_rows_come_first_newest_first_and_done_rows_are_struck_after_them(t
     assert "~~[Done thing](board/2026-09-30-done-thing.md)~~ | @ada | Landed 2026-10-01 as #12" in now
 
 
-def test_a_done_row_newer_than_every_open_row_still_comes_after_them(tmp_path: Path) -> None:
+def test_a_done_ticket_newer_than_every_open_ticket_still_comes_after_them(tmp_path: Path) -> None:
     files = corpus()
-    files[f"{BOARD_DIR}/2026-10-09-landed-late.md"] = row("now", "Landed late", "@ada", "Landed 2026-10-09 as #13")
+    files[f"{BOARD_DIR}/2026-10-09-landed-late.md"] = ticket("now", "Landed late", "@ada", "Landed 2026-10-09 as #13")
     _, text = render_in(make_repo(tmp_path, files))
     now = text.split("## Now", 1)[1].split("## Next", 1)[0]
     newer, build, late, done = (now.index(s) for s in ("[Newer]", "[Build it]", "~~[Landed late]", "~~[Done thing]"))
-    assert newer < build < late < done  # open rows first, then the done rows, each group newest first
+    assert newer < build < late < done  # open tickets first, then the done tickets, each group newest first
 
 
 def test_the_icebox_table_carries_cost_and_verdict_and_the_owner_none(tmp_path: Path) -> None:
@@ -148,27 +149,27 @@ def test_the_icebox_table_carries_cost_and_verdict_and_the_owner_none(tmp_path: 
     assert "| [An idea](board/2026-10-05-an-idea.md) | none | 2 d | Good | Iceboxed |" in icebox
 
 
-def test_by_owner_lists_each_logins_open_rows_ignoring_case_without_the_icebox_or_done_rows(tmp_path: Path) -> None:
+def test_by_owner_lists_each_logins_open_tickets_ignoring_case_without_the_icebox_or_done_ones(tmp_path: Path) -> None:
     _, text = render_in(make_repo(tmp_path, corpus()))
     view = text.split("## By owner", 1)[1]
     assert view.index("### @ada") < view.index("### @Bo-B")
     assert view.count("### @") == 2  # @Bo-B and @bo-b are one owner
     bo = view.split("### @Bo-B", 1)[1]
     assert "Now: [Newer]" in bo and "Next: [Then this]" in bo and bo.index("Now:") < bo.index("Next:")
-    assert "Done thing" not in view and "An idea" not in view and "[G1]" not in view  # done, Icebox, gate rows
+    assert "Done thing" not in view and "An idea" not in view and "[G1]" not in view  # done, Icebox, gate tickets
 
 
 def test_a_gate_without_a_decider_renders_the_owner_as_its_decider(tmp_path: Path) -> None:
     files = corpus()
-    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = row("gate", "G1", "none", "Open")
+    files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = ticket("gate", "G1", "none", "Open")
     _, text = render_in(make_repo(tmp_path, files))
     assert "| [G1](board/2026-10-01-first-gate.md) | the owner | Open |" in text
 
 
-def test_an_icebox_row_with_an_owner_stays_out_of_the_by_owner_view(tmp_path: Path) -> None:
-    """The view is each person's work, and an Icebox row is not work: it is excluded by section, not by its owner."""
+def test_an_icebox_ticket_with_an_owner_stays_out_of_the_by_owner_view(tmp_path: Path) -> None:
+    """The view is each person's work, and an Icebox ticket is not work: it is excluded by section, not by its owner."""
     files = corpus()
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = row("icebox", "An idea", "@ada", "Iceboxed", ICEBOX)
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = ticket("icebox", "An idea", "@ada", "Iceboxed", ICEBOX)
     _, text = render_in(make_repo(tmp_path, files))
     view = text.split("## By owner", 1)[1]
     assert "An idea" not in view and "An idea" in text.split("## Icebox", 1)[1].split("## By owner", 1)[0]
@@ -185,13 +186,13 @@ def test_a_link_in_a_rendered_field_is_rebased_so_it_resolves_from_the_page_too(
     assert rb.rebase_links("[d](../../a.md#frag)", BOARD_DIR, "Docs/plan") == "[d](../a.md#frag)"
 
 
-def test_a_row_that_fails_the_rules_is_listed_as_unreadable_and_the_run_exits_one(tmp_path: Path, capsys) -> None:
+def test_a_ticket_that_fails_the_rules_is_listed_as_unreadable_and_the_run_exits_one(tmp_path: Path, capsys) -> None:
     files = corpus()
     files[f"{BOARD_DIR}/2026-10-07-bad.md"] = "# Bad\n\n**Section:** now\n**State:** Open\n"
     code, text = render_in(make_repo(tmp_path, files))
-    assert code == 1 and "## Unreadable rows" in text and "2026-10-07-bad.md" in text and "Owner" in text
+    assert code == 1 and "## Unreadable tickets" in text and "2026-10-07-bad.md" in text and "Owner" in text
     assert "[board] Docs/plan/board/2026-10-07-bad.md" in capsys.readouterr().out
-    assert "[Bad]" not in text.split("## Unreadable rows", 1)[0]
+    assert "[Bad]" not in text.split("## Unreadable tickets", 1)[0]
 
 
 def test_the_page_is_the_same_text_every_time(tmp_path: Path) -> None:
@@ -203,7 +204,7 @@ def test_the_page_is_the_same_text_every_time(tmp_path: Path) -> None:
 
 def test_a_field_with_pipes_and_control_characters_cannot_break_the_table(tmp_path: Path) -> None:
     files = corpus()
-    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = row("now", "A | title", "@ada", "Open and | more")
+    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = ticket("now", "A | title", "@ada", "Open and | more")
     _, text = render_in(make_repo(tmp_path, files))
     assert "[A \\| title](board/2026-10-06-newer.md) | @ada | Open and \\| more |" in text
 
@@ -216,18 +217,20 @@ def test_print_writes_the_page_text_to_standard_output_and_no_file(tmp_path: Pat
 
 
 def test_the_board_directory_and_the_page_come_from_the_configuration(tmp_path: Path) -> None:
-    files = {k.replace(BOARD_DIR, "Docs/rows"): v for k, v in corpus().items()}
-    extra = '[docs]\nboard_dir = "Docs/rows"\nboard = "Docs/plan/VIEW.md"\n'
+    files = {k.replace(BOARD_DIR, "Docs/tickets"): v for k, v in corpus().items()}
+    extra = '[docs]\nboard_dir = "Docs/tickets"\nboard = "Docs/plan/VIEW.md"\n'
     root = make_repo(tmp_path, files, extra=extra)
     assert rb.main([], root=root) == 0
     text = (root / "Docs/plan/VIEW.md").read_text(encoding="utf-8")
-    assert "[Build it](../rows/2026-10-02-build-it.md)" in text
+    assert "[Build it](../tickets/2026-10-02-build-it.md)" in text
 
 
-def test_a_hand_kept_page_beside_rows_is_never_rendered_over(tmp_path: Path, capsys) -> None:
+def test_a_hand_kept_page_beside_tickets_is_never_rendered_over(tmp_path: Path, capsys) -> None:
     """The two-trackers condition the docs check rejects: rendering first would destroy the page and its notes."""
     root = make_repo(tmp_path, corpus())
-    hand_kept = "# The Board\n\n**Status:** Living.\n\n## Now\n\n| Row | State |\n| --- | --- |\n| Not yet | Open |\n"
+    hand_kept = (
+        "# The Board\n\n**Status:** Living.\n\n## Now\n\n| Ticket | State |\n| --- | --- |\n| Not yet | Open |\n"
+    )
     (root / PAGE).write_text(hand_kept, encoding="utf-8")
     assert rb.main([], root=root) == 2
     assert (root / PAGE).read_text(encoding="utf-8") == hand_kept
@@ -240,7 +243,7 @@ def test_a_hand_kept_page_beside_rows_is_never_rendered_over(tmp_path: Path, cap
 
 def test_an_angle_bracket_destination_is_rebased_with_its_brackets_kept(tmp_path: Path) -> None:
     files = corpus()
-    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = row(
+    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = ticket(
         "now", "Newer", "@ada", "See [d](<../../design/x.md>) and [u](<https://x.example/a b>)"
     )
     _, text = render_in(make_repo(tmp_path, files))
@@ -291,7 +294,7 @@ def test_a_board_path_that_is_a_file_is_not_a_hand_kept_board(tmp_path: Path, ca
     assert "cannot list the board directory" in err and "hand-kept" not in err, err
 
 
-def test_a_row_file_that_cannot_be_read_exits_two_and_writes_nothing(tmp_path: Path, capsys) -> None:
+def test_a_ticket_file_that_cannot_be_read_exits_two_and_writes_nothing(tmp_path: Path, capsys) -> None:
     root = make_repo(tmp_path, corpus())
     (root / BOARD_DIR / "2026-10-08-bytes.md").write_bytes(b"\xff\xfe not utf-8")
     assert rb.main([], root=root) == 2 and not (root / PAGE).exists()
@@ -299,7 +302,7 @@ def test_a_row_file_that_cannot_be_read_exits_two_and_writes_nothing(tmp_path: P
 
 
 def test_a_document_that_cannot_be_read_exits_two_and_writes_no_partial_page(tmp_path: Path, capsys) -> None:
-    """The docs check records an undecodable document instead of raising; the page would silently miss its row."""
+    """The docs check records an undecodable document instead of raising; the page would silently miss its ticket."""
     root = make_repo(tmp_path, corpus())
     (root / "Docs/design/y.md").write_bytes(b"# Y\n\n\xff\xfe not utf-8\n")
     assert rb.main([], root=root) == 2 and not (root / PAGE).exists()
@@ -337,7 +340,7 @@ def test_the_docs_check_passes_with_the_page_absent_rendered_and_hand_edited(tmp
     assert [f.check for f in found] == ["board"] and "two trackers" in found[0].detail
 
 
-# --------------------------------------------------------------------------- each row's artifacts
+# --------------------------------------------------------------------------- each ticket's artifacts
 BUILD = "2026-10-02-build-it"
 
 
@@ -345,7 +348,7 @@ def _board_line(prefix: str) -> str:
     return f"**Board:** [`{BUILD}`]({prefix}plan/board/{BUILD}.md)"
 
 
-def test_each_row_lists_the_files_that_name_it_one_of_each_kind(tmp_path: Path) -> None:
+def test_each_ticket_lists_the_files_that_name_it_one_of_each_kind(tmp_path: Path) -> None:
     files = corpus()
     files["Docs/superpowers/specs/s.md"] = (
         f"# S\n\n**Status:** Accepted.\n{_board_line('../../')}\n\n## Terms introduced\n\nNone.\n"
@@ -388,7 +391,7 @@ def test_an_artifact_link_is_percent_encoded_and_still_resolves(tmp_path: Path, 
     assert "BOARD.md" not in capsys.readouterr().out
 
 
-def test_a_board_line_in_a_body_is_not_an_artifact_and_a_row_named_nowhere_is_not_listed(tmp_path: Path) -> None:
+def test_a_board_line_in_a_body_is_not_an_artifact_and_a_ticket_named_nowhere_is_not_listed(tmp_path: Path) -> None:
     files = corpus()
     files["Docs/design/x.md"] = (
         "# A design\n\n**Status:** Accepted.\n**Board:** none (a test)\n\n## Body\n\n"

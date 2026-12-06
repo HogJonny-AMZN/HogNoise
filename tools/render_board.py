@@ -1,5 +1,5 @@
 """
-Framework: render the board page from the row files of a board in directory form.
+Framework: render the board page from the ticket files of a board in directory form.
 Package: tools/render_board
 
     uv run python tools/render_board.py            # the same as --write: render the board page from <board_dir>
@@ -7,27 +7,27 @@ Package: tools/render_board
 
 ``make board`` runs the first form; the command is the interface and the target is a convenience.
 
-A board in directory form keeps one file per row under ``board_dir`` (``Docs/plan/board/``), named
+A board in directory form keeps one file per ticket under ``board_dir`` (``Docs/plan/board/``), named
 ``YYYY-MM-DD-<slug>.md``, each with a title and the header lines its section needs (``check_docs`` holds the rules). The
 page is the configured board path (``Docs/plan/BOARD.md``): a section per board heading in the fixed order Gates, Now,
-Next, Blocked, Icebox, each a table of the section's rows (open rows first, newest first by the file's day and then its
-slug; done rows after them, struck through; ``None.`` when there are none), then ``## By owner``, each login's open rows
-of every section but the Icebox, then ``## Artifacts``: under each row that one names, the designs, specs, plans,
-ADRs and journal files whose ``**Board:**`` header line names its id (``check_docs.row_artifacts``, the same
-reading the ``row-ref`` check validates). It is **derived and not committed** (git-ignored, and the docs check skips
-exactly that path once row files exist), so a pull request that adds a row never edits the page and the page cannot
-drift.
+Next, Blocked, Icebox, each a table of the section's tickets (open tickets first, newest first by the file's day and
+then its slug; done tickets after them, struck through; ``None.`` when there are none), then ``## By owner``, each
+login's open tickets of every section but the Icebox, then ``## Artifacts``: under each ticket that one names, the
+designs, specs, plans, ADRs and journal files whose ``**Board:**`` header line names its id
+(``check_docs.ticket_artifacts``, the same reading the ``ticket-ref`` check validates). It is **derived and not
+committed** (git-ignored, and the docs check skips exactly that path once ticket files exist), so a pull request that
+adds a ticket never edits the page and the page cannot drift.
 
-Every inline markdown link in a rendered field is rebased from the row file's directory to the page's, so a link that
-resolves from a row resolves from the page; a reference-style link in a field does not resolve on the page (its
+Every inline markdown link in a rendered field is rebased from the ticket file's directory to the page's, so a link that
+resolves from a ticket resolves from the page; a reference-style link in a field does not resolve on the page (its
 definition lives in the body, which is not rendered), so a field writes inline links. The roster is not read here: the
-docs check holds a row's logins to it, and the page renders whatever the rows say.
+docs check holds a ticket's logins to it, and the page renders whatever the tickets say.
 
-Exit codes: 0 written; 1 a row file failed the header rules (the page is still written, and the row is listed under
-``## Unreadable rows``); 2 something could not be read or written (the configuration, the board directory, a row file,
-the page), or the board is not in directory form (no row file under ``board_dir``: the board is hand-kept and there is
-nothing to render). ``--root PATH`` points it at another repository (the default is the one this file is in); ``-v``
-logs what it read, decided and wrote to standard error.
+Exit codes: 0 written; 1 a ticket file failed the header rules (the page is still written, and the ticket is listed
+under ``## Unreadable tickets``); 2 something could not be read or written (the configuration, the board directory, a
+ticket file, the page), or the board is not in directory form (no ticket file under ``board_dir``: the board is
+hand-kept and there is nothing to render). ``--root PATH`` points it at another repository (the default is the one this
+file is in); ``-v`` logs what it read, decided and wrote to standard error.
 """
 
 from __future__ import annotations
@@ -49,8 +49,8 @@ import framework_config as fc
 import log_setup
 
 _MODULE_NAME = "tools.render_board"
-__version__ = "0.2.1"
-__updated__ = "2026-11-07"
+__version__ = "0.3.0"
+__updated__ = "2026-12-05"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -66,18 +66,18 @@ class BoardError(Exception):
 
 @dataclass(frozen=True)
 class Rendered:
-    """A row read for the page: the parsed row and the problems the rules found with it."""
+    """A ticket read for the page: the parsed ticket and the problems the rules found with it."""
 
-    row: cd.Row
+    ticket: cd.Ticket
     problems: tuple[str, ...]
 
     @property
     def sort_key(self) -> tuple[str, str]:
-        return (self.row.day, self.row.slug)
+        return (self.ticket.day, self.ticket.slug)
 
 
 # -------------------------------------------------------------------------
-# reading the rows
+# reading the tickets
 def _configuration(base: Path) -> fc.DocsConfig:
     path = base / "framework.toml"
     if not path.exists():
@@ -96,9 +96,9 @@ def _configuration(base: Path) -> fc.DocsConfig:
     return docs
 
 
-def read_rows(base: Path, docs: fc.DocsConfig) -> list[Rendered]:
-    """Every row file under the board directory, parsed, with the problems the rules found; a file that is not a row
-    file is left alone (the docs check's finding), and a row file that cannot be read stops the run."""
+def read_tickets(base: Path, docs: fc.DocsConfig) -> list[Rendered]:
+    """Every ticket file under the board directory, parsed, with the problems the rules found; a file that is not a
+    ticket file is left alone (the docs check's finding), and a ticket file that cannot be read stops the run."""
     directory = base / docs.board_dir
     try:
         names = sorted(entry.name for entry in directory.iterdir())
@@ -106,21 +106,23 @@ def read_rows(base: Path, docs: fc.DocsConfig) -> list[Rendered]:
         names = []
     except OSError as e:  # there, and unreadable or not a directory: an error, never "hand-kept" (ledger P-16)
         raise BoardError(f"cannot list the board directory {directory}: {type(e).__name__}: {e}") from e
-    rows: list[Rendered] = []
+    tickets: list[Rendered] = []
     for name in names:
-        if cd.row_file_name(name) is None:
+        if cd.ticket_file_name(name) is None:
             continue
         try:
             text = (directory / name).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
             raise BoardError(f"cannot read {directory / name}: {type(e).__name__}: {e}") from e
         rel = posixpath.join(docs.board_dir, name)
-        row = cd.parse_row(rel, text)
-        rows.append(Rendered(row, tuple(cd.row_problems(row, set()))))
-    _LOGGER.info(f"read {len(names)} entries in {directory}: {len(rows)} row file(s)")
-    if not rows:
-        raise BoardError(f"no row file under {docs.board_dir}: the board is hand-kept, and there is nothing to render")
-    return rows
+        ticket = cd.parse_ticket(rel, text)
+        tickets.append(Rendered(ticket, tuple(cd.ticket_problems(ticket, set()))))
+    _LOGGER.info(f"read {len(names)} entries in {directory}: {len(tickets)} ticket file(s)")
+    if not tickets:
+        raise BoardError(
+            f"no ticket file under {docs.board_dir}: the board is hand-kept, and there is nothing to render"
+        )
+    return tickets
 
 
 # -------------------------------------------------------------------------
@@ -161,25 +163,25 @@ def _href(rel: str, page_dir: str) -> str:
 
 
 def _title_link(rendered: Rendered, page_dir: str) -> str:
-    row = rendered.row
-    target = _href(row.rel, page_dir)
-    return f"[{_cell(row.title) or row.slug}]({target})"
+    ticket = rendered.ticket
+    target = _href(ticket.rel, page_dir)
+    return f"[{_cell(ticket.title) or ticket.slug}]({target})"
 
 
-def _owner(row: cd.Row) -> str:
-    return _cell(row.owner) if row.owner else "none"
+def _owner(ticket: cd.Ticket) -> str:
+    return _cell(ticket.owner) if ticket.owner else "none"
 
 
-def _section_rows(rows: list[Rendered], section: str) -> list[Rendered]:
-    members = [r for r in rows if not r.problems and r.row.section == section]
-    open_rows = sorted((r for r in members if not r.row.done), key=lambda r: r.sort_key, reverse=True)
-    done_rows = sorted((r for r in members if r.row.done), key=lambda r: r.sort_key, reverse=True)
-    return open_rows + done_rows
+def _section_tickets(tickets: list[Rendered], section: str) -> list[Rendered]:
+    members = [r for r in tickets if not r.problems and r.ticket.section == section]
+    open_tickets = sorted((r for r in members if not r.ticket.done), key=lambda r: r.sort_key, reverse=True)
+    done_tickets = sorted((r for r in members if r.ticket.done), key=lambda r: r.sort_key, reverse=True)
+    return open_tickets + done_tickets
 
 
-def render(rows: list[Rendered], docs: fc.DocsConfig, artifacts: dict[str, list[str]] | None = None) -> str:
-    """The page text for ``rows``: the sections in order, the view by owner, each row's artifacts (``artifacts``:
-    row id to the files naming it), then the unreadable rows."""
+def render(tickets: list[Rendered], docs: fc.DocsConfig, artifacts: dict[str, list[str]] | None = None) -> str:
+    """The page text for ``tickets``: the sections in order, the view by owner, each ticket's artifacts (``artifacts``:
+    ticket id to the files naming it), then the unreadable tickets."""
     board_dir, page_dir = docs.board_dir, posixpath.dirname(docs.board)
 
     def rebase(text: str) -> str:
@@ -190,12 +192,13 @@ def render(rows: list[Rendered], docs: fc.DocsConfig, artifacts: dict[str, list[
         "",
         "# The board",
         "",
-        f"Rendered from the row files under `{board_dir}/` by `tools/render_board.py` (`make board`); not committed.",
-        "A row is one file there: change the row, not this page. Open rows first, newest first; done rows struck.",
+        f"Rendered from the ticket files under `{board_dir}/` by `tools/render_board.py` (`make board`); not",
+        "committed. A ticket is one file there: change the ticket, not this page. Open tickets first, newest first;",
+        "done tickets struck.",
     ]
     for section in cd.BOARD_SECTIONS:
         lines += ["", cd.BOARD_HEADINGS[section], ""]
-        members = _section_rows(rows, section)
+        members = _section_tickets(tickets, section)
         if not members:
             lines.append("None.")
             continue
@@ -204,56 +207,57 @@ def render(rows: list[Rendered], docs: fc.DocsConfig, artifacts: dict[str, list[
         elif section == "icebox":
             lines += ["| Idea | Owner | Cost | Verdict | State |", "| --- | --- | --- | --- | --- |"]
         else:
-            lines += ["| Row | Owner | State |", "| --- | --- | --- |"]
+            lines += ["| Ticket | Owner | State |", "| --- | --- | --- |"]
         for r in members:
-            row = r.row
+            ticket = r.ticket
             title = _title_link(r, page_dir)
-            if row.done:
+            if ticket.done:
                 title = f"~~{title}~~"
-            state = rebase(row.state)
+            state = rebase(ticket.state)
             if section == "gate":
-                decider = _cell(row.lines.get("Decider", "")) or "the owner"
+                decider = _cell(ticket.lines.get("Decider", "")) or "the owner"
                 lines.append(f"| {title} | {decider} | {state} |")
             elif section == "icebox":
-                cost = rebase(row.lines.get("Cost", ""))
-                verdict = rebase(row.lines.get("Verdict", ""))
-                lines.append(f"| {title} | {_owner(row)} | {cost} | {verdict} | {state} |")
+                cost = rebase(ticket.lines.get("Cost", ""))
+                verdict = rebase(ticket.lines.get("Verdict", ""))
+                lines.append(f"| {title} | {_owner(ticket)} | {cost} | {verdict} | {state} |")
             else:
-                lines.append(f"| {title} | {_owner(row)} | {state} |")
+                lines.append(f"| {title} | {_owner(ticket)} | {state} |")
     lines += ["", "## By owner", ""]
     owners: dict[str, list[tuple[str, Rendered]]] = {}
-    for r in rows:
-        row = r.row
-        if r.problems or row.done or row.section == "icebox" or not row.owner.startswith("@"):
+    for r in tickets:
+        ticket = r.ticket
+        if r.problems or ticket.done or ticket.section == "icebox" or not ticket.owner.startswith("@"):
             continue
-        owners.setdefault(row.owner.lower(), []).append((row.section, r))
+        owners.setdefault(ticket.owner.lower(), []).append((ticket.section, r))
     if not owners:
         lines.append("None.")
     for login in sorted(owners):
-        shown = max((r for _, r in owners[login]), key=lambda r: r.sort_key).row.owner  # the newest row's spelling
+        newest = max((r for _, r in owners[login]), key=lambda r: r.sort_key)
+        shown = newest.ticket.owner  # the newest ticket's spelling
         lines += [f"### {_cell(shown)}", ""]
         ordered = sorted(owners[login], key=lambda pair: (cd.BOARD_SECTIONS.index(pair[0]), pair[1].sort_key))
         for section, r in ordered:
-            lines.append(f"- {cd.BOARD_HEADINGS[section][3:]}: {_title_link(r, page_dir)}: {rebase(r.row.state)}")
+            lines.append(f"- {cd.BOARD_HEADINGS[section][3:]}: {_title_link(r, page_dir)}: {rebase(r.ticket.state)}")
         lines.append("")
-    lines += _artifact_lines(rows, artifacts or {}, page_dir)
-    unreadable = [r for r in rows if r.problems]
+    lines += _artifact_lines(tickets, artifacts or {}, page_dir)
+    unreadable = [r for r in tickets if r.problems]
     if unreadable:
-        lines += ["## Unreadable rows", ""]
-        for r in sorted(unreadable, key=lambda r: r.row.rel):
-            target = _href(r.row.rel, page_dir)
-            lines.append(f"- [{posixpath.basename(r.row.rel)}]({target}): {'; '.join(_cell(p) for p in r.problems)}")
+        lines += ["## Unreadable tickets", ""]
+        for r in sorted(unreadable, key=lambda r: r.ticket.rel):
+            target = _href(r.ticket.rel, page_dir)
+            lines.append(f"- [{posixpath.basename(r.ticket.rel)}]({target}): {'; '.join(_cell(p) for p in r.problems)}")
         lines.append("")
     return "\n".join(lines).rstrip("\n") + "\n"
 
 
-def _artifact_lines(rows: list[Rendered], artifacts: dict[str, list[str]], page_dir: str) -> list[str]:
-    """``## Artifacts``: each row that a file names, newest first, with a link to each file; ``None.`` when none."""
+def _artifact_lines(tickets: list[Rendered], artifacts: dict[str, list[str]], page_dir: str) -> list[str]:
+    """``## Artifacts``: each ticket that a file names, newest first, with a link to each file; ``None.`` when none."""
     lines = ["## Artifacts", ""]
     named = [
-        (r, artifacts[row_id])
-        for r in sorted(rows, key=lambda r: r.sort_key, reverse=True)
-        if not r.problems and (row_id := posixpath.basename(r.row.rel)[: -len(".md")]) in artifacts
+        (r, artifacts[ticket_id])
+        for r in sorted(tickets, key=lambda r: r.sort_key, reverse=True)
+        if not r.problems and (ticket_id := posixpath.basename(r.ticket.rel)[: -len(".md")]) in artifacts
     ]
     if not named:
         return [*lines, "None.", ""]
@@ -290,16 +294,16 @@ def write_page(page: Path, text: str) -> None:
 
 
 def _artifacts(base: Path) -> dict[str, list[str]]:
-    """Each row id and the files naming it, read from the whole corpus as the docs check reads it."""
+    """Each ticket id and the files naming it, read from the whole corpus as the docs check reads it."""
     try:
         ctx = cd.load_context(base)
     except fc.ConfigError as e:
         raise BoardError(f"cannot read the documents under {base}: {e}") from e
-    if ctx.unreadable:  # a document left out would drop its row's artifacts from a page that looks complete
+    if ctx.unreadable:  # a document left out would drop its ticket's artifacts from a page that looks complete
         rel, why = sorted(ctx.unreadable.items())[0]
         raise BoardError(f"cannot read {rel}: {why} ({len(ctx.unreadable)} unreadable; the docs check names each)")
-    found = cd.row_artifacts(ctx)
-    _LOGGER.info(f"read {len(ctx.files)} documents: {len(found)} row(s) named by a Board line")
+    found = cd.ticket_artifacts(ctx)
+    _LOGGER.info(f"read {len(ctx.files)} documents: {len(found)} ticket(s) named by a Board line")
     return found
 
 
@@ -324,7 +328,7 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
     parser.add_argument("--root", type=Path, default=None, help="the repository to read (default: this one)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log what was read, decided and written")
     args = parser.parse_args(argv)
-    for stream in (sys.stdout, sys.stderr):  # rows may hold non-ASCII text; reporting them must not crash
+    for stream in (sys.stdout, sys.stderr):  # tickets may hold non-ASCII text; reporting them must not crash
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(errors="backslashreplace")
@@ -335,13 +339,13 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
         return 2
     try:
         docs = _configuration(base)
-        rows = read_rows(base, docs)
-        text = render(rows, docs, _artifacts(base))
-        unreadable = [r for r in rows if r.problems]
+        tickets = read_tickets(base, docs)
+        text = render(tickets, docs, _artifacts(base))
+        unreadable = [r for r in tickets if r.problems]
         findings = sys.stderr if args.show else sys.stdout  # --print's standard output is the page and nothing else
         for r in unreadable:
             for problem in r.problems:
-                print(f"[board] {r.row.rel}: {problem}", file=findings)
+                print(f"[board] {r.ticket.rel}: {problem}", file=findings)
         if args.show:
             _emit(text)
         else:
@@ -349,11 +353,11 @@ def main(argv: list[str] | None = None, root: Path | None = None) -> int:
             if page.is_file() and not _is_rendered(page):
                 raise BoardError(
                     f"{docs.board} exists and is not a rendered page (no generated header): a hand-kept board beside "
-                    "row files is two trackers, and rendering over it would lose it; convert or delete it first"
+                    "ticket files is two trackers, and rendering over it would lose it; convert or delete it first"
                 )
             write_page(page, text)
-            _LOGGER.info(f"wrote {docs.board}: {len(rows)} row(s), {len(unreadable)} unreadable")
-            print(f"board: wrote {docs.board} ({len(rows)} rows)")
+            _LOGGER.info(f"wrote {docs.board}: {len(tickets)} ticket(s), {len(unreadable)} unreadable")
+            print(f"board: wrote {docs.board} ({len(tickets)} tickets)")
         return 1 if unreadable else 0
     except BoardError as e:
         print(f"board: cannot run: {e}", file=sys.stderr)
