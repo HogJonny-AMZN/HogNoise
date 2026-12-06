@@ -1,5 +1,7 @@
 # The CI proof, third pull request: the emitted SPIR-V in a Vulkan driver, on lavapipe
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-27, by the merge of [PR #64](https://github.com/HogJonny-AMZN/HogNoise/pull/64)
 (`2792a39`, 23:30 UTC), with L1 to L7 as recommended; landed 2026-11-28 in [PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65) (`bf18d0a`).
 Proposed 2026-11-27, on the owner's "Do it" for (c)'s plan. Written from [the spec](../specs/2026-11-22-emitted-shaders-ci-proof.md),

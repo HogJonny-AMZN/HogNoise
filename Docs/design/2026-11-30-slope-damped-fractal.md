@@ -1,5 +1,7 @@
 # The slope-damped fractal: its formula and its parameter
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-30 by the owner's merge of [PR #73](https://github.com/HogJonny-AMZN/HogNoise/pull/73), SD1 to SD5 as recommended. Stage 2 of
 [the derivatives design](2026-11-28-analytic-derivatives.md), Accepted 2026-11-28, which left this fractal's "formula
 and parameters" to "its own short design". This is that design; its spec and plan follow it.

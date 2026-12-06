@@ -1,5 +1,7 @@
 # Failure modes: HogNoise
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Living. Seeded on 2026-10-31. This project's ledger: how the process has gone wrong here, as triggers. It is
 the project's to edit and starts without entries. The framework's own lessons are in
 [failure-modes.md](failure-modes.md); read both before starting work, because retrieval is the enforcement.

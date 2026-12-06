@@ -1,5 +1,7 @@
 # Derivatives, stage 2: the slope-damped fractal
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-30 by the owner's merge of [PR #77](https://github.com/HogJonny-AMZN/HogNoise/pull/77) (`7256c9e`, 19:58 UTC), with H1 to H7 as recommended; landed 2026-11-30 in [PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78) (`0c2ab4f`, 21:19 UTC), with the build's I1 as recommended. Proposed 2026-11-30. Written from [the spec](../specs/2026-11-30-slope-damped-fractal.md),
 Accepted 2026-11-30 by the owner's merge of [PR #75](https://github.com/HogJonny-AMZN/HogNoise/pull/75), with T1 to T5
 as recommended. Trial-run before it was proposed: its code is the branch

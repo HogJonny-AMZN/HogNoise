@@ -1,5 +1,7 @@
 # The conformance harness: implementation plan
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-12 (the owner: "accepted"). Written 2026-11-12 from
 [the spec](../specs/2026-11-11-conformance-harness.md), Accepted the same day. The build ticks each step as it lands.
 **Board:** [`2026-11-01-conformance-harness-and-portable-vectors`](../../plan/board/2026-11-01-conformance-harness-and-portable-vectors.md)

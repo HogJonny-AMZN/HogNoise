@@ -1,5 +1,7 @@
 # Derivatives, stage 1: the gradient call on the CPU
 
+Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written.
+
 **Status:** Accepted 2026-11-29 by the owner's merge of [PR #70](https://github.com/HogJonny-AMZN/HogNoise/pull/70) (`3bdb19a`, 00:51 UTC), with G1 to G7 as recommended; landed 2026-11-29 in [PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71) (`fb08219`, 04:39 UTC). Proposed 2026-11-29. Written from [the spec](../specs/2026-11-28-derivatives-stage-1.md), Accepted
 2026-11-28 by the owner's merge of [PR #69](https://github.com/HogJonny-AMZN/HogNoise/pull/69), with S1 to S4 as
 recommended. Trial-run before it was proposed: its code is the branch
