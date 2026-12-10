@@ -71,6 +71,12 @@ def _exists_exact(path: Path, root: Path) -> bool:
     return True
 
 
+def test_a_made_repository_has_the_ruleset_file_and_its_tool(made: Path) -> None:
+    seeded = made / ".github" / "rulesets" / "default-branch.json"
+    assert json.loads(seeded.read_text(encoding="utf-8"))["name"] == "default branch: required checks"
+    assert (made / "tools" / "required_checks.py").is_file()
+
+
 def test_the_seeded_documents_exist_with_today_in_their_paths(made: Path) -> None:
     expected = [
         "AGENTS.md",
@@ -91,8 +97,8 @@ def test_the_seeded_documents_exist_with_today_in_their_paths(made: Path) -> Non
         "Docs/standards/python.md",
         "Docs/standards/testing.md",
         ".github/pull_request_template.md",
-        ".agents/skills/local-review/SKILL.md",
-        ".agents/skills/local-review/references/rubric.md",
+        ".agents/skills/deliberate-review/SKILL.md",
+        ".agents/skills/deliberate-review/references/rubric.md",
         ".agents/skills/review-and-pr/SKILL.md",
     ]
     for rel in expected:
@@ -262,8 +268,8 @@ def test_the_template_the_skills_and_the_standards_are_managed_and_therefore_loc
     lock = json.loads((made / "framework.lock").read_text(encoding="utf-8"))["files"]
     for rel in (
         ".github/pull_request_template.md",
-        ".agents/skills/local-review/SKILL.md",
-        ".agents/skills/local-review/references/rubric.md",
+        ".agents/skills/deliberate-review/SKILL.md",
+        ".agents/skills/deliberate-review/references/rubric.md",
         ".agents/skills/review-and-pr/SKILL.md",
         "Docs/standards/definition-of-done.md",
         "Docs/standards/workflow.md",
@@ -271,6 +277,14 @@ def test_the_template_the_skills_and_the_standards_are_managed_and_therefore_loc
         "Docs/standards/testing.md",
     ):
         assert rel in lock, rel
+
+
+def test_a_made_repository_ignores_the_caches_its_tools_and_an_editor_write(made: Path) -> None:
+    """An editor running mypy in the background writes ``.mypy_cache/`` beside the source; a seed that does not
+    ignore it lets one ``git add -A`` commit thousands of files (#458)."""
+    ignored = (made / ".gitignore").read_text(encoding="utf-8").splitlines()
+    for cache in ("__pycache__/", ".pytest_cache/", ".ruff_cache/", ".mypy_cache/"):
+        assert cache in ignored, cache
 
 
 def test_a_made_repository_ignores_the_rendered_journal_index_and_can_render_it(made: Path, tmp_path: Path) -> None:
@@ -308,6 +322,20 @@ def test_the_standard_is_reached_from_the_map_through_a_managed_file_alone(made:
         "\n".join(line for line in readme.splitlines() if "standards/journal.md" not in line) + "\n", encoding="utf-8"
     )
     assert [str(f) for f in cd.run(cd.load_context(copy)) if "orphan" in str(f)] == []
+
+
+def test_a_made_repository_has_the_rollup_s_tool_its_test_and_its_skill_in_each_enabled_harness(made: Path) -> None:
+    enabled = fc.load_framework(made / "framework.toml").harnesses
+    mirrors = [h.mirror for h in sync_adapters.HARNESS_TABLE if h.key in enabled and h.mirror is not None]
+    assert mirrors, "no enabled harness has a mirror, so the made repository shows nothing about one"
+    wanted = ["tools/journal_rollup.py", "tests/test_journal_rollup.py", ".agents/skills/journal-rollup/SKILL.md"]
+    wanted += [f"{mirror}/journal-rollup/SKILL.md" for mirror in mirrors]
+    lock = json.loads((made / "framework.lock").read_text(encoding="utf-8"))["files"]
+    assert [rel for rel in wanted if not (made / rel).is_file() or rel not in lock] == []
+    for mirror in mirrors:
+        assert (made / mirror / "journal-rollup/SKILL.md").read_bytes() == (
+            made / ".agents/skills/journal-rollup/SKILL.md"
+        ).read_bytes()
 
 
 # ---- the process-map module: off by default and leaving nothing behind; on, everything, and its checks pass
@@ -408,3 +436,52 @@ def test_with_the_module_on_the_docs_check_is_clean_and_reaches_the_production_d
     assert "(../../../Docs/knowledge/production.md)" in skill
     readme = (made_with_process_map / "Docs/README.md").read_text(encoding="utf-8")
     assert "production.md" not in readme, "the map is seeded for every repository, the module only for some"
+
+
+# --------------------------------------------------------------------------- the journal's intent rules, as seeded
+INTENT_LINES = ("Building", "For and why", "Done means", "This session", "Outcome")
+
+
+def test_a_made_repository_starts_the_journal_rules_the_day_after_it_was_made(made: Path) -> None:
+    assert fc.load_framework(made / "framework.toml").journal_rules_from == "2026-10-11"
+    assert fc.load_framework(ROOT / "framework.toml").journal_rules_from is None  # the payload's own has no day
+
+
+def test_the_day_zero_file_shows_the_five_lines_and_is_not_itself_a_new_session_file(made: Path) -> None:
+    text = (made / f"Docs/journal/{TODAY}-session-01.md").read_text(encoding="utf-8")
+    intent = cd.session_intent(text)
+    assert tuple(name for name, _ in intent.lines) == cd.INTENT_NAMES == INTENT_LINES
+    assert all(value and len(value) <= cd.HEADER_LINE_MAX for _, value in intent.lines)
+    assert intent.all("Building")[0].startswith("Example Project.")
+    assert intent.slices == (("Make the repository from the template.", "Landed: the repository exists."),)
+    assert cd.session_summary(text) == "Day 0: the repository was made from the template."
+    assert "YYYY-MM-DD-<login>-HHMM.md" in text and "copy `Building`, `For and why` and `Done means`" in text
+    context = cd.load_context(made)
+    assert context.journal_rules_day == "2026-10-11" > TODAY  # the day-0 file is dated before the rules start
+    assert [str(f) for f in cd.run(context) if f.check.startswith("journal-i")] == []
+
+
+def test_the_first_session_after_day_zero_is_held_to_the_lines_and_the_old_form_is_refused(
+    made: Path, tmp_path: Path
+) -> None:
+    copy = tmp_path / "later"
+    shutil.copytree(made, copy, ignore=shutil.ignore_patterns(".venv", "logs"))
+    day_zero = (copy / f"Docs/journal/{TODAY}-session-01.md").read_text(encoding="utf-8")
+    header = day_zero[day_zero.index("**Building:**") : day_zero.index("### ")]
+    sound = f"# S\n\n**Status:** Living.\n**Summary:** S.\n{header}### E\n**By:** @ada · **Agent:** none\n\nP.\n"
+    month = copy / "Docs/journal/2026-10"
+    month.mkdir()
+    (month / "2026-10-11-ada-0900.md").write_text(sound, encoding="utf-8")  # the day-0 lines, copied: sound
+    (month / "2026-10-11-ada-1000.md").write_text("# S\n\n**Summary:** S.\n\n### E\n", encoding="utf-8")
+    (copy / "Docs/journal/2026-10-11-session-02.md").write_text("# S\n", encoding="utf-8")
+    found = [str(f) for f in cd.run(cd.load_context(copy)) if f.check in ("journal-intent", "journal-index")]
+    assert [f for f in found if "ada-0900" in f] == []
+    assert len([f for f in found if "ada-1000" in f]) == len(INTENT_LINES)
+    assert any("session-02.md: a session file dated 2026-10-11 or later is named" in f for f in found)
+
+
+def test_the_journals_readme_names_the_five_lines_and_says_when_the_older_form_ends(made: Path) -> None:
+    readme = (made / "Docs/journal/README.md").read_text(encoding="utf-8")
+    for name in INTENT_LINES:
+        assert f"**{name}:**" in readme, name
+    assert "journal_rules_from" in readme and "on or after" in readme

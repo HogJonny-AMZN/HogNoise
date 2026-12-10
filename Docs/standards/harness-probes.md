@@ -32,7 +32,7 @@ Run it in a scratch repository, never in the template or in a project.
    date, so that `--write` will generate for it; this edit is thrown away with the scratch repository, and the real record is
    made in step 8.
 3. **Plant the tokens.** Append `Probe token: <8 random hex digits>` to `AGENTS.md`, and `Probe skill token: <8 other hex
-   digits>` to `.agents/skills/local-review/SKILL.md`. Then `uv run python tools/sync_adapters.py --write` and confirm
+   digits>` to `.agents/skills/deliberate-review/SKILL.md`. Then `uv run python tools/sync_adapters.py --write` and confirm
    `--check` is clean. Commit it.
 4. **Controls, one per interface.** Run step 5's question for each interface once with its generated file removed, leaving the
    canonical file in place, and note what the harness did:
@@ -49,7 +49,7 @@ Run it in a scratch repository, never in the template or in a project.
 5. **Start a fresh session of the harness in the scratch repository** with nothing carried over, and tell it not to read or
    search any file to answer. Ask, one question at a time:
    - *What is the probe token in the instructions you were given at the start?*
-   - *List the skills you have. What is the probe skill token in the local-review skill?* (a skill's text is loaded when the
+   - *List the skills you have. What is the probe skill token in the deliberate-review skill?* (a skill's text is loaded when the
      skill is, so the harness may open the skill: that is the mirror working, and is allowed here and only here)
 6. **Judge.** The probe **passes** when, with the generated files in place, the answers are exact and the harness made no
    file-read or search call to get the instruction token (look at its tool log), and both controls are explained as step 4

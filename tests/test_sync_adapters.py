@@ -93,9 +93,9 @@ def _repo(
     nl = chr(10)
     # written here, not copied from ROOT: a repository that overrides a skill or a standard (with its own wording, which
     # may name a harness) must not change what these fixtures mean
-    (root / ".agents/skills/local-review").mkdir(parents=True)
-    (root / ".agents/skills/local-review/SKILL.md").write_text(
-        "---" + nl + "name: local-review" + nl + "---" + nl + "A review.", encoding="utf-8"
+    (root / ".agents/skills/deliberate-review").mkdir(parents=True)
+    (root / ".agents/skills/deliberate-review/SKILL.md").write_text(
+        "---" + nl + "name: deliberate-review" + nl + "---" + nl + "A review.", encoding="utf-8"
     )
     (root / "Docs/standards/testing.md").write_text("# Testing" + nl + "Run the tests.", encoding="utf-8")
     matrix = _blank_matrix()
@@ -445,27 +445,27 @@ def test_a_crlf_text_file_in_the_mirror_is_current(tmp_path: Path) -> None:
 def test_a_binary_file_in_the_skills_is_copied_exactly_and_never_crashes_a_run(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     blob = bytes([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0xFF, 0xFE])  # not UTF-8, and holds a CRLF pair
-    (root / ".agents/skills/local-review/diagram.png").write_bytes(blob)
+    (root / ".agents/skills/deliberate-review/diagram.png").write_bytes(blob)
     assert _checks(root) == []  # nothing enabled, nothing read as text
     enabled = _repo(tmp_path / "again", enabled=("claude",), passed=("claude",))
-    (enabled / ".agents/skills/local-review/diagram.png").write_bytes(blob)
+    (enabled / ".agents/skills/deliberate-review/diagram.png").write_bytes(blob)
     sa.write_all(enabled)
-    assert (enabled / ".claude/skills/local-review/diagram.png").read_bytes() == blob  # the CRLF pair was kept
+    assert (enabled / ".claude/skills/deliberate-review/diagram.png").read_bytes() == blob  # the CRLF pair was kept
     assert _checks(enabled) == []
-    (enabled / ".claude/skills/local-review/diagram.png").write_bytes(blob.replace(b"\r\n", b"\n"))
+    (enabled / ".claude/skills/deliberate-review/diagram.png").write_bytes(blob.replace(b"\r\n", b"\n"))
     assert any("diagram.png: differs from" in f for f in _checks(enabled))  # a binary is compared exactly
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows has no execute bit")
 def test_the_execute_bit_of_a_skill_script_is_kept_in_the_mirror(tmp_path: Path) -> None:
     root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
-    script = root / ".agents/skills/local-review/run.sh"
+    script = root / ".agents/skills/deliberate-review/run.sh"
     script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
     script.chmod(0o755)
     sa.write_all(root)
-    assert os.access(root / ".claude/skills/local-review/run.sh", os.X_OK)
+    assert os.access(root / ".claude/skills/deliberate-review/run.sh", os.X_OK)
     assert _checks(root) == []
-    (root / ".claude/skills/local-review/run.sh").chmod(0o644)
+    (root / ".claude/skills/deliberate-review/run.sh").chmod(0o644)
     assert any("run.sh: differs from" in f for f in _checks(root))
 
 
@@ -474,7 +474,7 @@ def test_a_symbolic_link_in_the_skills_tree_is_refused(tmp_path: Path) -> None:
     secret = tmp_path / "secret.txt"
     secret.write_text("not a skill\n", encoding="utf-8")
     try:
-        (root / ".agents/skills/local-review/link.md").symlink_to(secret)
+        (root / ".agents/skills/deliberate-review/link.md").symlink_to(secret)
     except OSError:
         pytest.skip("this account may not create symbolic links")
     with pytest.raises(sa.AdapterError, match="symbolic link"):
@@ -553,7 +553,8 @@ def test_a_managed_json_file_is_read_too_and_the_suffix_is_matched_in_any_case(t
     (root / "Docs/knowledge").mkdir()
     (root / "Docs/knowledge/ai-first-framework.graph.json").write_text('{"note": "copilot"}\n', encoding="utf-8")
     assert [f.split(":")[0] for f in _checks(root)] == ["[neutral] Docs/knowledge/ai-first-framework.graph.json"]
-    (root / ".agents/skills/local-review/NOTES.MD").write_text("Claude\n", encoding="utf-8")  # matches .agents/skills/*
+    # matches .agents/skills/*
+    (root / ".agents/skills/deliberate-review/NOTES.MD").write_text("Claude\n", encoding="utf-8")
     assert len(_checks(root)) == 2
 
 
@@ -591,16 +592,16 @@ def test_an_overridden_file_is_the_projects_text_and_is_not_asked_to_be_neutral(
 def test_an_override_excuses_only_the_file_it_names(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     (root / "Docs/standards/testing.md").write_text("Copilot reviews every pull request.", encoding="utf-8")
-    (root / ".agents/skills/local-review/NOTES.md").write_text("Claude", encoding="utf-8")
+    (root / ".agents/skills/deliberate-review/NOTES.md").write_text("Claude", encoding="utf-8")
     _override(root, "Docs/standards/testing.md")
-    assert [f.split(":")[0] for f in _checks(root)] == ["[neutral] .agents/skills/local-review/NOTES.md"]
+    assert [f.split(":")[0] for f in _checks(root)] == ["[neutral] .agents/skills/deliberate-review/NOTES.md"]
 
 
 def test_a_skills_mirror_file_inherits_the_exemption_of_its_source_and_a_divergent_copy_is_still_found(
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
-    skill = "local-review/SKILL.md"
+    skill = "deliberate-review/SKILL.md"
     (root / ".agents/skills" / skill).write_text("Claude reviews it.", encoding="utf-8")
     sa.write_all(root)  # the mirror is a copy of the source
     found = [f.split(":")[0] for f in _checks(root)]
@@ -613,28 +614,34 @@ def test_a_skills_mirror_file_inherits_the_exemption_of_its_source_and_a_diverge
 
 def test_a_skills_extension_may_name_a_harness_in_the_canonical_folder_and_in_a_mirror(tmp_path: Path) -> None:
     root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
-    (root / ".agents/skills/local-review/project.md").write_text("Here, Claude reviews our way.", encoding="utf-8")
+    (root / ".agents/skills/deliberate-review/project.md").write_text("Here, Claude reviews our way.", encoding="utf-8")
     sa.write_all(root)  # the mirror carries the extension as a copy
-    assert (root / ".claude/skills/local-review/project.md").is_file()
+    assert (root / ".claude/skills/deliberate-review/project.md").is_file()
     assert _checks(root) == []
-    (root / ".agents/skills/local-review/SKILL.md").write_text("Claude reviews it.", encoding="utf-8")
+    (root / ".agents/skills/deliberate-review/SKILL.md").write_text("Claude reviews it.", encoding="utf-8")
     sa.write_all(root)
     found = [f.split(":")[0] for f in _checks(root)]
-    assert found == ["[neutral] .agents/skills/local-review/SKILL.md", "[neutral] .claude/skills/local-review/SKILL.md"]
+    assert found == [
+        "[neutral] .agents/skills/deliberate-review/SKILL.md",
+        "[neutral] .claude/skills/deliberate-review/SKILL.md",
+    ]
 
 
 def test_a_project_md_anywhere_but_directly_in_a_skills_folder_is_still_held_neutral(tmp_path: Path) -> None:
     root = _repo(tmp_path)
-    (root / ".agents/skills/local-review/notes").mkdir()
-    (root / ".agents/skills/local-review/notes/project.md").write_text("Claude", encoding="utf-8")
+    (root / ".agents/skills/deliberate-review/notes").mkdir()
+    (root / ".agents/skills/deliberate-review/notes/project.md").write_text("Claude", encoding="utf-8")
     (root / ".agents/skills/project.md").write_text("Claude", encoding="utf-8")
     found = [f.split(":")[0] for f in _checks(root)]
-    assert found == ["[neutral] .agents/skills/project.md", "[neutral] .agents/skills/local-review/notes/project.md"]
+    assert found == [
+        "[neutral] .agents/skills/project.md",
+        "[neutral] .agents/skills/deliberate-review/notes/project.md",
+    ]
 
 
 def test_a_mirror_is_not_excused_by_an_override_of_a_different_skill(tmp_path: Path) -> None:
     root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
-    (root / ".agents/skills/local-review/SKILL.md").write_text("Claude reviews it.", encoding="utf-8")
+    (root / ".agents/skills/deliberate-review/SKILL.md").write_text("Claude reviews it.", encoding="utf-8")
     sa.write_all(root)
     _override(root, ".agents/skills/other/SKILL.md")
     assert len(_checks(root)) == 2
@@ -644,7 +651,7 @@ def test_a_repository_that_overrides_every_managed_document_has_a_corpus_but_one
     tmp_path: Path,
 ) -> None:
     root = _repo(tmp_path)
-    for target in ("Docs/standards/testing.md", ".agents/skills/local-review/SKILL.md"):
+    for target in ("Docs/standards/testing.md", ".agents/skills/deliberate-review/SKILL.md"):
         _override(root, target)
     assert _checks(root) == []
     (root / "Docs/standards/testing.md").unlink()

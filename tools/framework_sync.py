@@ -55,7 +55,9 @@ repository that is not ready (not the top level, a detached ``HEAD``, a modified
 where the update writes, a sync finding, the branch
 already there) before any network call; finds the newest tag (the lock current or ahead: nothing to do); fetches it and
 the locked one; plans with each release's own ``init`` in a child process (``UPDATE_DRIVER``); decides every path,
-edits ``framework.toml`` as text, reads the release's hand steps and checks the commit message with the repository's
+edits ``framework.toml`` as text (its version, the overrides to remove, and ``checks.journal_rules_from`` where the
+journal module is on and there is no such key: a ``note:`` says the day added, or that it must be added by hand),
+reads the release's hand steps and checks the commit message with the repository's
 own ``tools/check_commit_msg.py``, all before writing; then writes on the new branch, runs ``--check`` and commits with
 no hook run. A failure in the write or the commit rolls back to the start; a ``--check`` finding after the write keeps
 the branch uncommitted and prints how to drop it. It exits 0 updated or nothing to update, 1 refused with nothing
@@ -193,7 +195,8 @@ def _file(root: Path, top: Path, rel: str, locked: str, reason: str | None) -> t
     """The findings for one locked file, and the override's reason if one is what accepted it (else ``None``).
 
     ``top`` is the resolved repository root. An override accepts an edit, a deletion or a symlink, never a file that
-    cannot be read."""
+    cannot be read. A path this system cannot encode (``ValueError``: a lone surrogate on a POSIX system, an
+    embedded null character anywhere) is one of those."""
     path = root / rel
     remedy = "; fix it in the template (or list it under [[overrides]] with a reason)"
 
@@ -207,6 +210,8 @@ def _file(root: Path, top: Path, rel: str, locked: str, reason: str | None) -> t
         parent = path.parent.resolve()
     except (OSError, RuntimeError) as e:  # a symlink loop raises RuntimeError before Python 3.13
         return [Finding("unreadable", rel, f"its folder cannot be resolved, so it was not checked: {e}")], None
+    except ValueError as e:
+        return [Finding("unreadable", rel, f"its path cannot be read by this system, so it was not checked: {e}")], None
     if parent != top and top not in parent.parents:
         return differs("edited", "resolves outside the repository")
     try:
@@ -217,6 +222,8 @@ def _file(root: Path, top: Path, rel: str, locked: str, reason: str | None) -> t
         )
     except OSError as e:
         return [Finding("unreadable", rel, f"cannot be read, so it was not checked: {e}")], None
+    except ValueError as e:
+        return [Finding("unreadable", rel, f"its path cannot be read by this system, so it was not checked: {e}")], None
     if stat.S_ISLNK(info.st_mode):
         return differs("edited", "is a symlink, and init writes a regular file")
     if not stat.S_ISREG(info.st_mode):
@@ -225,6 +232,8 @@ def _file(root: Path, top: Path, rel: str, locked: str, reason: str | None) -> t
         current = ini.lock_hash(path.read_bytes())
     except OSError as e:
         return [Finding("unreadable", rel, f"cannot be read, so it was not checked: {e}")], None
+    except ValueError as e:
+        return [Finding("unreadable", rel, f"its path cannot be read by this system, so it was not checked: {e}")], None
     if current == locked:
         if reason is not None:
             detail = f"the file equals the lock, so the override can be removed (reason was: {reason})"
@@ -849,12 +858,14 @@ ASKED_CHARS = 8000
 UPDATE_BRANCH = "template-update/{tag}"
 
 
-def update_report(root: Path, *, which: Callable[[str], str | None] = shutil.which) -> tuple[int, list[str]]:
+def update_report(
+    root: Path, *, which: Callable[[str], str | None] = shutil.which, today: datetime.date | None = None
+) -> tuple[int, list[str]]:
     """The ``--update`` run as ``(exit code, lines)``: 0 updated or nothing to update, 1 refused with nothing written,
     2 could not tell or could not finish (the repository as it was found, or the step-7 branch kept). See the module
-    docstring."""
+    docstring. ``today`` is the UTC day of the run (the default), from which the journal rules' day is counted."""
     try:
-        return _update(root, which)
+        return _update(root, which, today or datetime.datetime.now(datetime.UTC).date())
     except Refused as e:
         _LOGGER.warning(f"refused: {e}")
         return 1, [f"update: refused: {e}", *(f"  {line}" for line in e.details)]
@@ -992,7 +1003,7 @@ def _start(git: str, root: Path) -> tuple[fc.FrameworkConfig, str, dict[str, str
     return config, locked_text, files, start, untracked
 
 
-def _update(root: Path, which: Callable[[str], str | None]) -> tuple[int, list[str]]:
+def _update(root: Path, which: Callable[[str], str | None], today: datetime.date) -> tuple[int, list[str]]:
     git = _find_git(which)
     config, locked_text, old_files, start, untracked = _start(git, root)
     assert config.upstream is not None  # _start refuses a configuration without one
@@ -1033,7 +1044,7 @@ def _update(root: Path, which: Callable[[str], str | None]) -> tuple[int, list[s
             older = set(_plan_release(payloads[old_tag], root, scratch, "paths", old_tag)["project_owned"])
         else:
             plan.notes.append(f"{old_tag} has no tag, so no project-owned seed is written")
-        _decide(plan, root, git, config, old_files, planned, older)
+        _decide(plan, root, git, config, old_files, planned, older, today)
         # every file the new lock names, changed by the release or not (#381), but for the ones an override
         # still accepts: the sync check passes a clone that lacks those
         accepted = {o.target for o in config.overrides} - {target for target, _ in plan.removed_overrides}
@@ -1099,6 +1110,7 @@ def _decide(
     old: dict[str, str],
     planned: dict,
     older: set[str] | None,
+    today: datetime.date,
 ) -> None:
     """Step 5's table: fill ``plan`` from the release's plan, or refuse. Writes nothing.
 
@@ -1161,6 +1173,9 @@ def _decide(
     plan.toml_text = _edit_framework_text(
         text, config, plan.old_tag[1:], plan.tag[1:], [target for target, _ in plan.removed_overrides]
     )
+    plan.toml_text, rules_note = _add_journal_rules(plan.toml_text, today)
+    if rules_note is not None:
+        plan.notes.append(rules_note)
     changed = sum(1 for p in plan.write if p in old)
     plan.counts = (changed, len(plan.write) - changed, len(plan.delete))
     guide = plan.payload / "Docs" / "standards" / "updating.md" if plan.payload else None
@@ -1363,6 +1378,39 @@ def _edit_framework_text(text: str, config: fc.FrameworkConfig, old: str, new: s
     if not same:
         raise Refused("framework.toml: cannot make this change by a plain edit; make it by hand and run again")
     return edited
+
+
+def _add_journal_rules(text: str, today: datetime.date) -> tuple[str, str | None]:
+    """``framework.toml``'s text (already edited for the update, so it parses) with ``checks.journal_rules_from``
+    set to the day after ``today`` (the UTC day of the run), and the note that says so.
+
+    Only where the journal module is on and the file has no such key: a day or ``off`` there is the repository's own
+    answer, and both come back as they were with no note. Where the line cannot be added by plain lines (an inline
+    ``checks`` table, no ``[checks]`` header on a line of its own, no day after ``today``), the text comes back as
+    it was with a note that says to add it by hand: the update is never refused for it.
+    """
+    config = fc.parse_framework_text(text)
+    if config.journal_rules_from is not None or config.modules.get("journal") != "on":
+        return text, None
+    by_hand = (
+        "framework.toml: journal_rules_from could not be added by a plain edit; add it by hand "
+        "(Docs/standards/updating.md)"
+    )
+    try:
+        day = fc.day_after(today.isoformat())
+        edited = fc.with_journal_rules_from(text, day)
+        same = edited is not None and fc.parse_framework_text(edited) == dataclasses.replace(
+            config, journal_rules_from=day
+        )
+    except (ValueError, fc.ConfigError):  # no day after the last one; a result that does not parse
+        return text, by_hand
+    if not same or edited is None:
+        return text, by_hand
+    note = (
+        f'framework.toml: journal_rules_from = "{day}" added: from that day a session file carries the intent lines '
+        "(Docs/standards/journal.md)"
+    )
+    return edited, note
 
 
 def _executable_in_tree(repo: Path, tag: str, git: str) -> set[str]:
@@ -1640,7 +1688,7 @@ def main(
         if args.upstream:
             code, lines = upstream_report(root, today=today, which=which)
         else:
-            code, lines = update_report(root, which=which)
+            code, lines = update_report(root, which=which, today=today)
         for line in lines:
             print(line)
         return code

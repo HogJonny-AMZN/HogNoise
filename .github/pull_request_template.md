@@ -46,7 +46,7 @@ too big: split it. One-way doors do not belong here; they stop work and get aske
 
 <!--
 Significant increments only (Docs/standards/definition-of-done.md, "When the deliberate review runs"). Paste the score
-table from the local-review skill, then each finding as fixed, or declined with the reason. The automated review runs on
+table from the deliberate-review skill, then each finding as fixed, or declined with the reason. The automated review runs on
 every push; this is the deliberate one.
 -->
 
@@ -60,7 +60,8 @@ session ends): name its number.
 
 ---
 
-- [ ] `make check` passes locally, **run unpiped** and its verdict read
+- [ ] `make check` passes locally, **run unpiped** and its verdict read: the commit it names is this pull request's
+      head and its tree was clean, or *Verified* says what changed since and why that cannot matter
 - [ ] CI green on every leg, read with the forge's checks command, not assumed
 - [ ] New terms: every word this coins (a module, type, enum value, level, kind, CLI verb, document type) has its glossary
       row, and each new design, spec or plan ends with a `## Terms introduced` section (or says None)

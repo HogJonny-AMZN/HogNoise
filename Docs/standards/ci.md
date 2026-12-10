@@ -109,6 +109,38 @@ the workflow by hand on a branch when a change is likely to be one (paths, line 
 - **The token reads the repository and nothing else** (`permissions: contents: read` at the top). A step that needs more
   says so in its own job, scoped to what it uses, and a secret is never echoed.
 
+## Required checks: the ruleset
+
+Nothing in a workflow stops a merge: a pull request with a red leg can be merged until the forge is told which
+checks a merge requires. That is a setting of the forge and not a file, so the repository keeps it as a file all the
+same, `.github/rulesets/default-branch.json`, and `tools/required_checks.py` stands between the file and the forge
+([tooling.md](tooling.md), *Required checks*).
+
+- **The file is the ruleset**, as the forge imports it: the default branch cannot be deleted or force-pushed, and
+  the required checks are listed by the names the forge reports them under. As seeded they are `ubuntu-latest` and
+  `commit messages`, the two every pull request of the seeded workflow reports. `windows-latest` is not among them:
+  as seeded, Windows does not run on a pull request (*When each system runs*), and a required check that never
+  reports blocks every merge. A repository that deletes the two `exclude` lines adds `windows-latest` to the file.
+  A pull request is not required to be up to date with the default branch: requiring it would rerun every open pull
+  request at each merge.
+- **Changing the file does not change the forge.** The live ruleset is what a person last applied.
+  `uv run python tools/required_checks.py` says where the two differ, and whether each required check has reported
+  on a real commit; a person runs `--apply`. **An agent never runs `--apply`, with `--yes` or without**: a forge's
+  settings are a person's act. `--apply` asks the person to type the repository's name before it sends anything.
+- **A leg added** is not required until its name is in the file and a person applies it, after the merge that adds
+  the leg: required first, it would block the pull request that brings it. **A leg renamed or removed** would block
+  its own pull request, since the live ruleset still requires a name that no longer reports: a person runs `--apply`
+  from that pull request's branch before merging it, and other open pull requests take the default branch in before
+  they can merge. `--check` names the case.
+- **Going around it.** The admin role may bypass the ruleset, on a pull request only: the forge shows the merge as
+  blocked and offers the bypass, which it records, so merging red is possible and never an accident. A direct push
+  to the default branch is narrowed and not ended: commits no check has passed are refused, and commits that
+  passed on another ref still go in. The ruleset does not require a pull request or a review; add those rules to the
+  file if the repository wants them.
+- **A plan without rulesets.** The forge does not offer rulesets on every plan for a private repository. The tool
+  reads no answer as "there is none": it prints what the forge said, and adds a sentence when the forge itself
+  speaks of a plan. It says what the forge answered, and not whether a plan enforces a ruleset it accepted.
+
 ## Dependency updates
 
 `.github/dependabot.yml` opens a weekly pull request for the dependencies (the `uv` ecosystem, which updates the lock file

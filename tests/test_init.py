@@ -6,6 +6,7 @@ Package: tests/test_init
 from __future__ import annotations
 
 import ast
+import dataclasses
 import datetime
 import hashlib
 import io
@@ -1608,6 +1609,7 @@ def test_a_new_repository_is_told_what_ran_and_the_git_steps_in_order(
         "git commit -s",
         "git remote add origin <the repository's URL>",
         "git push -u origin main",
+        "uv run python tools/required_checks.py --apply",
     ]
 
 
@@ -1679,6 +1681,39 @@ def test_a_packed_ref_is_a_history_and_a_header_alone_is_not(tmp_path: Path) -> 
     (git / "packed-refs").write_text(
         f"# pack-refs with: peeled\n{SHA} refs/heads/other\n^{SHA}\n{SHA} refs/heads/main\n", encoding="utf-8"
     )
+    assert ini.git_state(tmp_path) == ("commits", "main")
+
+
+@pytest.mark.parametrize("blank", [" ", "\t", "  \t ", "\x0c"])
+def test_a_line_of_only_whitespace_in_packed_refs_is_passed_over(tmp_path: Path, blank: str) -> None:
+    # Git writes no such line, but the file is text a person or another tool can leave one in, and reading it
+    # raised IndexError before the branch's own line was reached.
+    git = _git(tmp_path)
+    (git / "packed-refs").write_text(f"# pack-refs with: peeled\n{blank}\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("empty", "main")
+    (git / "packed-refs").write_text(f"{blank}\n{SHA} refs/heads/main\n{blank}\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("commits", "main")
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "refs/heads/main",  # no commit id before it
+        f"{SHA} refs/heads/main extra",  # a third field
+        f" # {SHA} refs/heads/main",  # a comment someone indented
+        f"^{SHA} refs/heads/main",  # a peeled line is about the tag above it
+        f"{SHA} refs/heads/mainline",  # another branch that starts the same
+    ],
+)
+def test_a_packed_refs_line_that_is_not_this_branchs_is_not_its_history(tmp_path: Path, line: str) -> None:
+    git = _git(tmp_path)
+    (git / "packed-refs").write_text(line + "\n", encoding="utf-8")
+    assert ini.git_state(tmp_path) == ("empty", "main")
+
+
+def test_packed_refs_with_windows_line_endings_is_read(tmp_path: Path) -> None:
+    git = _git(tmp_path)
+    (git / "packed-refs").write_bytes(f"# pack-refs with: peeled\r\n{SHA} refs/heads/main\r\n".encode())
     assert ini.git_state(tmp_path) == ("commits", "main")
 
 
@@ -1769,6 +1804,7 @@ def test_an_empty_repository_on_the_configured_branch_is_not_told_to_init_or_ren
         "git commit -s",
         "git remote add origin <the repository's URL>",
         "git push -u origin main",
+        "uv run python tools/required_checks.py --apply",
     ]
 
 
@@ -1785,6 +1821,16 @@ def test_an_empty_repository_on_another_branch_renames_it_before_the_push(
     assert not any(s.startswith("git init") for s in steps)
     assert steps[steps.index("git commit -s") + 1] == "git branch -M main"
     assert steps.index("git branch -M main") < steps.index("git push -u origin main")
+
+
+def test_the_last_step_has_a_person_require_the_checks_after_the_first_ci_run(
+    source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    target = tmp_path / "proj"
+    assert ini.main(["new", "--answers", str(answers), "--target", str(target)], source=source, runner=_Runner()) == 0
+    last = [ln for ln in _closing(capsys) if re.match(r"\s*[0-9]+\. ", ln)][-1]
+    assert "uv run python tools/required_checks.py --apply" in last
+    assert "a person, never an agent" in last and "once the first CI run has finished" in last
 
 
 def test_a_repository_with_commits_is_given_no_git_steps(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
@@ -1874,3 +1920,105 @@ def test_a_launchers_sh_is_planned_executable_even_from_a_checkout_without_modes
     plan = ini.plan_new(source, tmp_path / "proj", project, today="2026-11-04")
     assert "launchers/example-project.sh" in plan.executable
     assert "launchers/example-project.cmd" not in plan.executable
+
+
+# --------------------------------------------------------------------------- the day the journal's intent rules start
+def _new_on(source: Path, target: Path, answers: Path, today: str | None) -> int:
+    argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
+    return ini.main(argv, source=source, today=today)
+
+
+@pytest.mark.parametrize(
+    ("today", "day"), [("2026-10-16", "2026-10-17"), ("2026-12-31", "2027-01-01"), ("2028-02-28", "2028-02-29")]
+)
+def test_a_new_framework_toml_starts_the_journal_rules_the_day_after_the_run(
+    source: Path, answers: Path, tmp_path: Path, today: str, day: str
+) -> None:
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, today) == 0
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert f'[checks]\nhandoff_max_lines = 150\njournal_rules_from = "{day}"\n' in text
+    assert text.count("journal_rules_from") == 1
+    made = fc.load_framework(target / "framework.toml")
+    assert made == dataclasses.replace(fc.load_framework(source / "framework.toml"), journal_rules_from=day)
+    assert f"journal rules from {day}" in _last_record(target)  # the run's record says which day it seeded
+
+
+def test_without_a_day_given_the_journal_rules_start_the_day_after_the_utc_day(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    utc = datetime.datetime.now(datetime.UTC).date
+    before = utc()
+    assert _new_on(source, tmp_path / "made", answers, None) == 0
+    one = datetime.timedelta(days=1)
+    days = {(before + one).isoformat(), (utc() + one).isoformat()}  # two, should midnight pass during the run
+    assert fc.load_framework(tmp_path / "made" / "framework.toml").journal_rules_from in days
+
+
+def test_the_roster_and_the_journal_rules_day_are_both_seeded(source: Path, tmp_path: Path) -> None:
+    target = tmp_path / "made"
+    assert _new_on(source, target, _with_login(tmp_path), "2026-10-16") == 0
+    config = fc.load_framework(target / "framework.toml")
+    assert config.journal_rules_from == "2026-10-17" and [p.login for p in config.people] == ["ada"]
+
+
+def test_a_second_run_on_a_later_day_does_not_move_the_journal_rules_day(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    before = _snapshot(target)
+    assert _new_on(source, target, answers, "2026-11-20") == 0
+    assert _snapshot(target) == before
+
+
+def test_a_kept_framework_toml_gets_no_journal_rules_day(source: Path, answers: Path, tmp_path: Path) -> None:
+    target = tmp_path / "made"
+    target.mkdir()
+    (target / "framework.toml").write_text(_framework_text(), encoding="utf-8")
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    assert "journal_rules_from" not in (target / "framework.toml").read_text(encoding="utf-8")
+    assert "journal rules from" not in _last_record(target)
+    plan = ini.plan_new(source, target, fc.load_answers(answers), "2026-10-16")
+    assert b"journal_rules_from" not in plan.template["framework.toml"]  # what the template would write there
+
+
+def test_a_repository_rendered_a_new_framework_toml_gets_the_day_after_that_run_not_after_its_first(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    (target / "framework.toml").unlink()
+    assert _new_on(source, target, answers, "2026-11-20") == 0
+    assert fc.load_framework(target / "framework.toml").journal_rules_from == "2026-11-21"
+    assert json.loads((target / "framework.lock").read_text(encoding="utf-8"))["initialised"] == "2026-10-16"
+
+
+def test_every_caller_of_the_plan_gets_the_day_in_a_framework_toml_it_creates(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    """``adopt`` and the update's child call ``plan_new`` without ``seed_roster``: the day is seeded all the same."""
+    plan = ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
+    assert b'journal_rules_from = "2026-10-17"\n' in plan.contents["framework.toml"]
+    off = ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16", {"journal": "off"})
+    assert b'journal_rules_from = "2026-10-17"\n' in off.contents["framework.toml"]
+
+
+def test_the_last_day_there_is_has_no_day_after_it_and_is_refused(source: Path, answers: Path, tmp_path: Path) -> None:
+    with pytest.raises(fc.ConfigError) as caught:
+        ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "9999-12-31")
+    assert caught.value.field == "today"
+
+
+def test_a_payload_whose_checks_table_cannot_take_the_line_is_refused_not_seeded_without_it(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    text = (source / "framework.toml").read_text(encoding="utf-8")
+    inline = text.replace("[checks]\nhandoff_max_lines = 150\n", "").replace(
+        "[framework]\n", "checks = { handoff_max_lines = 150 }\n\n[framework]\n"
+    )
+    assert fc.parse_framework_text(inline) == fc.parse_framework_text(text)  # the same configuration, another spelling
+    (source / "framework.toml").write_text(inline, encoding="utf-8")
+    with pytest.raises(fc.ConfigError) as caught:
+        ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
+    assert caught.value.field == "checks.journal_rules_from"

@@ -429,3 +429,92 @@ def test_remove_tree_logs_a_failure_that_is_not_a_delete_and_never_raises(
     if handler == "onerror":
         monkeypatch.setattr(fs.sys, "version_info", (3, 11, 0))
     fs.remove_tree(tmp_path)
+
+
+# ---- a lock key this system cannot encode is a finding (#413)
+SURROGATE = "tools/" + chr(0xD800) + ".py"  # a lone surrogate: no POSIX system can turn it into a file name
+NULL = "tools/a" + chr(0) + "b.py"
+
+
+def _locked_also(root: Path, key: str) -> None:
+    """Add ``key`` to the lock of ``root``, beside the files that are really there."""
+    lock = json.loads((root / "framework.lock").read_text(encoding="utf-8"))
+    lock["files"][key] = ini.lock_hash(b"x")
+    (root / "framework.lock").write_text(json.dumps(lock), encoding="utf-8")
+
+
+def test_a_lock_key_the_system_cannot_encode_is_one_unreadable_finding_and_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On a POSIX system ``os.lstat`` raises ``UnicodeEncodeError`` (a ``ValueError``) for a lone surrogate. Windows
+    stores the name and answers "not found", so there the test substitutes the raise POSIX makes."""
+    root = _repo(tmp_path)
+    _locked_also(root, SURROGATE)
+    if sys.platform == "win32":
+        real = fs.os.lstat
+
+        def lstat(path: object, *args: object, **kwargs: object) -> object:
+            if chr(0xD800) in str(path):
+                raise UnicodeEncodeError("utf-8", str(path), 0, 1, "surrogates not allowed")
+            return real(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(fs.os, "lstat", lstat)
+    found = fs.check(root)
+    assert [(f.rule, f.path) for f in found] == [("unreadable", SURROGATE)]
+    assert "cannot be read by this system, so it was not checked" in found[0].detail
+    assert fs.main(["--check", "--root", str(root)]) == 1
+
+
+def test_a_null_character_in_a_lock_key_is_refused_where_the_lock_is_read(tmp_path: Path) -> None:
+    """The lock's reader refuses a control character in a key, so this one never reaches a file read."""
+    root = _repo(tmp_path)
+    _locked_also(root, NULL)
+    found = fs.check(root)
+    assert [(f.rule, f.path) for f in found] == [("lock", "framework.lock")]
+    assert fs.main(["--check", "--root", str(root)]) == 1
+
+
+def test_a_path_with_a_null_character_is_unreadable_if_one_reaches_the_file_read(tmp_path: Path) -> None:
+    """No substitute here: every system raises ``ValueError`` for an embedded null character."""
+    root = _repo(tmp_path)
+    found, accepted = fs._file(root, root.resolve(), NULL, ini.lock_hash(b"x"), "pinned")
+    assert [(f.rule, f.path) for f in found] == [("unreadable", NULL)]
+    assert accepted is None  # an override does not hide it
+
+
+@pytest.mark.parametrize("step", ["resolve", "lstat", "read_bytes"])
+def test_a_value_error_from_any_read_of_a_locked_file_is_unreadable_and_the_others_are_still_checked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    root = _repo(tmp_path)
+    (root / "AGENTS.md").write_text("changed\n", encoding="utf-8")
+    error = ValueError("embedded null character")
+    if step == "resolve":
+        real_resolve = Path.resolve
+
+        def resolve(self: Path, *args: object, **kwargs: object) -> Path:
+            if self.name == "tools":
+                raise error
+            return real_resolve(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Path, "resolve", resolve)
+    elif step == "lstat":
+        real_lstat = fs.os.lstat
+
+        def lstat(path: object, *args: object, **kwargs: object) -> object:
+            if str(path).endswith("one.py"):
+                raise error
+            return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(fs.os, "lstat", lstat)
+    else:
+        real_read = Path.read_bytes
+
+        def read_bytes(self: Path) -> bytes:
+            if self.name == "one.py":
+                raise error
+            return real_read(self)
+
+        monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    found = fs.check(root)
+    assert [(f.rule, f.path) for f in found] == [("edited", "AGENTS.md"), ("unreadable", "tools/one.py")]

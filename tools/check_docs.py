@@ -20,7 +20,8 @@ Checks, in the order they run:
 - **fences**: a fenced code block that never closes (without this, the links and status checks go silently vacuous
   for the rest of that file)
 - **status**: every document in a governed directory carries ``**Status:**`` in its first 12 lines and its first word
-  is one of ``STATUS_WORDS`` (a closed set; ``Draft`` and ``Done`` are findings); a ``Superseded`` one says by what
+  is one of ``STATUS_WORDS`` (a closed set; ``Draft`` and ``Done`` are findings); a ``Superseded`` one says by what;
+  a ``status_exempt`` entry that names no file is a finding, and one no check needs is a warning (below)
 - **single-status**: a governed document declares its status once, because the check reads only the first 12 lines
   and a second declaration further down would hide
 - **status-copy**: a status written beside a link to a governed document (after it, before it, or in a table cell) is
@@ -37,6 +38,11 @@ Checks, in the order they run:
   before the first commit, it is silent
 - **journal-author**: with a ``[[people]]`` roster, every new-form session file has a summary and every entry names
   its author, and every login named is on the roster; an entry is a ``###`` heading, so a ``##`` one is reported
+- **journal-intent**: with ``checks.journal_rules_from`` a day in ``framework.toml``, every new-form session
+  file dated that day or later has the five intent lines in its header (``Building``, ``For and why``,
+  ``Done means``, and a ``This session`` with its ``Outcome`` for each slice), filled and within the limit, and
+  no outcome is left ``open`` once a later slice, or a later day's file of the same login, has started; from
+  that day an old-form file is ``journal-index``'s finding
 - **adr-index**: every ``ADR-NNN-*.md`` or ``ADR-YYYY-MM-DD-<slug>.md`` is a row in the decisions index and every
   indexed one exists
 - **adr-duplicate**: two ADR files with one ADR id (a number, or a date and slug); a dated name with an unreal day, no
@@ -71,12 +77,15 @@ Checks, in the order they run:
   and the per-login handoff directories are not read (there a name is a session, a ticket or a login)
 - **nested-instructions**: no instruction file below the repository root (``instructions_allow`` for a deliberate one)
 
-Two names were retired in 0.13.0, when the board's unit became a ticket: ``row-ref`` is ``ticket-ref`` and
-``row-kept`` is ``ticket-kept``. For that release a lookup by an old name (``CHECKS[name]``, ``in``, ``get``,
-``check_named``) is still answered, with a warning that the name is retired (``RETIRED_CHECKS``); 0.14.0 removes them.
-
 Where the checks look and what they leave alone is the ``[docs]`` table of ``framework.toml`` (see
 ``framework_config.DocsConfig``); the status words are not configurable, on purpose.
+
+**The exemption list is read both ways.** ``status_exempt`` takes a document out of ``status`` and
+``single-status``. An entry whose file is not in the corpus is a ``status`` finding, as ``terms_grandfathered``'s
+is a ``terms`` one. An entry whose document no check would refuse is printed as a warning and does not fail the
+run: while it stays, the document can lose its status line again with no finding. ``--exempt-report`` prints what
+each entry holds back, grouped by reason, changes nothing and exits 0. The entry the framework's default supplies
+is in the report and is never a finding or a warning: the repository did not write it.
 
 **What counts as a link, and what does not.** Markdown is not regular, so this reads the shapes documents actually use
 and says which it skips. Read: inline links and images (the destination may hold balanced parentheses, a ``<...>``
@@ -106,7 +115,7 @@ import posixpath
 import re
 import subprocess
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 from functools import cached_property
@@ -119,8 +128,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_docs"
-__version__ = "0.6.0"
-__updated__ = "2026-12-05"
+__version__ = "0.7.0"
+__updated__ = "2026-12-08"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The closed set of document statuses. A reader must be able to tell a decision from a hypothesis and a live document
@@ -282,6 +291,8 @@ class Context:
     branch_changed: frozenset[str] | None = None
     branch_authors: frozenset[str] = frozenset()
     branch_staged: frozenset[str] = frozenset()  # the paths in the index: the commit being made
+    #: ``checks.journal_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
+    journal_rules_from: str | None = None
     _listings: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
     def text(self, rel: str) -> str:
@@ -293,6 +304,16 @@ class Context:
 
     def module_on(self, name: str) -> bool:
         return self.modules.get(name) == "on"
+
+    @property
+    def journal_rules_day(self) -> str | None:
+        """The day from which a session file is held to the new name form and the intent lines, as
+        ``YYYY-MM-DD`` (days in that form compare as text); ``None`` when the rules are silent: no key, ``off``,
+        or the journal module off."""
+        day = self.journal_rules_from
+        if day is None or day == fc.JOURNAL_RULES_OFF or not self.module_on("journal"):
+            return None
+        return day
 
     @cached_property
     def board_is_directory(self) -> bool:
@@ -378,12 +399,18 @@ def load_context(root: Path) -> Context:
     if config_path.exists():
         config = fc.load_framework(config_path)
         docs, limit, modules, people = config.docs, config.handoff_max_lines, config.modules, config.people
+        rules_from = config.journal_rules_from
+        if rules_from is None:
+            rules = "no journal rules day"
+        else:
+            rules = "journal rules off" if rules_from == fc.JOURNAL_RULES_OFF else f"journal rules from {rules_from}"
         _LOGGER.info(
-            f"read {config_path}: handoff limit {limit}, journal {modules['journal']}, {len(people)} on the roster"
+            f"read {config_path}: handoff limit {limit}, journal {modules['journal']}, {rules}, "
+            f"{len(people)} on the roster"
         )
     else:
         docs, limit, modules = fc.DocsConfig(), fc.DEFAULT_HANDOFF_MAX_LINES, {"core": "on", "journal": "on"}
-        people = ()
+        people, rules_from = (), None
         _LOGGER.info(f"no framework.toml under {root}: the framework's defaults apply (handoff limit {limit})")
     texts: dict[str, str] = {}
     unreadable: dict[str, str] = {}
@@ -402,7 +429,9 @@ def load_context(root: Path) -> Context:
             _LOGGER.warning(f"skipped {rel}: it could not be read ({type(e).__name__}); the corpus check reports it")
     excluded = ", ".join((*docs.exclude_parts, *ALWAYS_EXCLUDED, derived))
     _LOGGER.info(f"read {len(texts)} markdown file(s) under {root}, excluding {excluded}")
-    return Context(root, docs, limit, modules, tuple(texts), texts, unreadable, instructions, people)
+    return Context(
+        root, docs, limit, modules, tuple(texts), texts, unreadable, instructions, people, journal_rules_from=rules_from
+    )
 
 
 # -------------------------------------------------------------------------
@@ -857,7 +886,7 @@ def _document_status(ctx: Context, rel: str) -> tuple[str, str] | None:
     return next((s for s in map(_status_of, head) if s), None)
 
 
-def check_status(ctx: Context) -> list[Finding]:
+def _status_findings(ctx: Context) -> list[Finding]:
     """Governed documents declare ``**Status:** <word>`` in the first 12 lines; a Superseded one says by what."""
     findings: list[Finding] = []
     for rel in ctx.files:
@@ -873,6 +902,145 @@ def check_status(ctx: Context) -> list[Finding]:
         elif word == "Superseded" and not re.match(r"[\s.,:;()*_\u2013\u2014-]*by\**\s+\S", tail):
             findings.append(Finding("status", rel, "Superseded, but the line does not say by what"))
     return findings
+
+
+def check_status(ctx: Context) -> list[Finding]:
+    """``_status_findings``, and a ``status_exempt`` entry that names no file in the corpus.
+
+    The list is only ever asked "is this document on you?", so an entry outlives a document that was moved, renamed
+    or deleted and nothing says so. The same finding is given to an entry that never took anything out: a folder,
+    a file that is not markdown, one under an excluded folder, a spelling that differs in case. An entry in a
+    folder that could not be listed is not called missing (``_unreadable_at``): the ``corpus`` check reports the
+    folder. The entry the framework's default supplies is passed over: a repository that has no such file did
+    not write the entry and cannot remove it. An entry whose document needs no exemption is a warning and not a
+    finding (``exemption_warnings``).
+    """
+    defaults = fc.DocsConfig().status_exempt
+    return _status_findings(ctx) + [
+        Finding("status", path, f"is in status_exempt but {_MISSING_ENTRY}")
+        for path in ctx.docs.status_exempt
+        if not ctx.has(path) and not _unreadable_at(ctx, path) and path not in defaults
+    ]
+
+
+_MISSING_ENTRY = "names no markdown file the check reads (the spelling is exact); remove it from the list"
+
+
+def _unreadable_at(ctx: Context, path: str) -> bool:
+    """``path`` could not be read, or lies in a folder that could not be listed: either way nothing is known of
+    it, which is not the same as its not being there (testing.md, *Error paths*; project ledger P-45). The
+    walk records a root it could not list as ``.``, and every path lies in that."""
+    return "." in ctx.unreadable or path in ctx.unreadable or any(_in_dir(path, where) for where in ctx.unreadable)
+
+
+@dataclass(frozen=True)
+class Exemption:
+    """One ``status_exempt`` entry, read as the checks would read its document if the entry were not there."""
+
+    path: str
+    #: ``missing``: no such file in the corpus. ``unreadable``: the file, or a folder it is in, could not be read,
+    #: so nothing is known of it. ``unneeded``: no check would say anything new without the entry (the document
+    #: has its status line, or was never governed). ``needed``: the entry holds back the findings in ``reasons``.
+    state: str
+    #: Each as ``<check>: <detail>``: ``status`` and ``single-status`` of the document itself, then, as
+    #: ``status-copy: <where>: <detail>``, each copy of its status elsewhere that the entry keeps unread.
+    reasons: tuple[str, ...] = ()
+    default: bool = False  # the framework's default supplies the entry: reported, never asked to be removed
+
+
+def status_exemptions(ctx: Context, *, every_reason: bool = True) -> list[Exemption]:
+    """Each ``status_exempt`` entry in the list's order, with what it holds back.
+
+    The checks that ask ``_governed`` of a document are run once more over the same corpus with an empty list, and
+    their findings at an entry's path are that entry's reasons: the answer is the checks' own, so it cannot drift from
+    them. ``status-copy`` asks ``_governed`` of a link's target, so its finding is at the linking document, and it
+    is asked for one entry at a time with the others left in place, which is what removing that entry does: a
+    finding that appears then is the entry's reason too, or the report would call an entry unneeded whose removal
+    turns the run red somewhere else. (With the whole list emptied a table row that links two exempt documents
+    has two governed links and is not read, so each of the two would look idle.) Only the documents that name
+    the entry's file are read again for it. A file that exists and cannot be read
+    is in no check's list of files, so no check refuses it; that is "could not tell" and never ``unneeded``, and
+    the ``corpus`` check reports the file.
+
+    ``status-copy`` is the slow one of the three. With ``every_reason`` false it is run only for an entry
+    a repository wrote that would otherwise come out ``unneeded``, which is the one verdict it can change; each
+    entry's state is then right and a ``needed`` entry's reasons may lack its copies. The report asks for every
+    reason; the ordinary run, which prints only the warnings, does not.
+    """
+    entries = ctx.docs.status_exempt
+    if not entries:
+        return []
+    bare = replace(ctx, docs=replace(ctx.docs, status_exempt=()))
+    held: dict[str, list[str]] = {}
+    for name, check in _EXEMPTED:
+        for finding in sorted(check(bare), key=lambda f: (f.location, f.detail)):
+            held.setdefault(finding.location, []).append(f"{name}: {finding.detail}")
+    defaults = fc.DocsConfig().status_exempt
+    undecided = [
+        path
+        for path in entries
+        if path not in held and path not in defaults and ctx.has(path) and not _unreadable_at(ctx, path)
+    ]
+    for path in entries if every_reason else undecided:
+        if not ctx.has(path):
+            continue
+        name = path.rsplit("/", 1)[-1]
+        # as status-copy reads a target: decoded, so any spelling of the name in a link is found
+        sources = tuple(rel for rel in ctx.files if name in ctx.text(rel) or name in unquote(ctx.text(rel)))
+        alone = replace(ctx, docs=replace(ctx.docs, status_exempt=tuple(e for e in entries if e != path)))
+        seen = {(finding.location, finding.detail) for finding in check_status_copy(ctx, sources)}
+        for finding in sorted(check_status_copy(alone, sources), key=lambda f: (f.location, f.detail)):
+            if (finding.location, finding.detail) not in seen:
+                held.setdefault(path, []).append(f"status-copy: {finding.location}: {finding.detail}")
+    found: list[Exemption] = []
+    for path in entries:
+        if _unreadable_at(ctx, path):
+            state = "unreadable"
+        elif not ctx.has(path):
+            state = "missing"
+        else:
+            state = "needed" if path in held else "unneeded"
+        found.append(Exemption(path, state, tuple(held.get(path, ())) if state == "needed" else (), path in defaults))
+    return found
+
+
+def exemption_warnings(ctx: Context) -> list[str]:
+    """One line for each ``status_exempt`` entry that holds nothing back, the default's left out. A warning, not a
+    finding: the owner's choice (#408), so that taking a release does not turn a passing gate red over a list to
+    tidy."""
+    return [
+        f"status: warning: {entry.path}: its status_exempt entry holds no finding back, and while it stays the "
+        "document can lose its status line with none; remove it from the list"
+        for entry in status_exemptions(ctx, every_reason=False)
+        if entry.state == "unneeded" and not entry.default
+    ]
+
+
+_REPORT_HEADINGS = {
+    "missing": "names no markdown file the check reads: remove the entry",
+    "unneeded": "holds no finding back: remove the entry",
+    "unreadable": "cannot be read, so it was not checked",
+}
+#: The default's entry where nothing needs it: the repository did not write it, so it is not told to remove it.
+_REPORT_DEFAULT = "the framework's default, with nothing to hold back here: nothing to do"
+
+
+def exempt_report(ctx: Context) -> list[str]:
+    """The lines ``--exempt-report`` prints: every ``status_exempt`` entry under what it holds back, the largest
+    group first, so sixty documents that share one status word are seen as one decision. An entry with two reasons
+    is listed under both."""
+    entries = status_exemptions(ctx)
+    lines = [f"status_exempt: {len(entries)} {'entry' if len(entries) == 1 else 'entries'}"]
+    groups: dict[str, list[str]] = {}
+    for entry in entries:
+        idle = entry.default and entry.state in ("missing", "unneeded")
+        shown = entry.path + ("  (the framework's default)" if entry.default and not idle else "")
+        for reason in entry.reasons or (_REPORT_DEFAULT if idle else _REPORT_HEADINGS[entry.state],):
+            groups.setdefault(reason, []).append(shown)
+    for reason, paths in sorted(groups.items(), key=lambda group: (-len(group[1]), group[0])):
+        lines.append(f"  {reason} ({len(paths)})")
+        lines.extend(f"    {shown}" for shown in paths)
+    return lines
 
 
 def check_single_status(ctx: Context) -> list[Finding]:
@@ -901,6 +1069,15 @@ def check_single_status(ctx: Context) -> list[Finding]:
     return findings
 
 
+#: The checks a ``status_exempt`` entry takes its own document out of (``status_exemptions``).
+_EXEMPTED: tuple[tuple[str, Callable[[Context], list[Finding]]], ...] = (
+    ("status", _status_findings),
+    ("single-status", check_single_status),
+)
+#: The word ``status-copy`` puts before the document a copied status stands beside: ``status_exemptions`` finds an
+#: entry's document in the finding by it, and a test holds the two together.
+_COPY_BESIDE = "beside"
+
 _STATUS_ALT = "|".join(STATUS_WORDS)
 # An inline link: its text (one level of nested brackets), destination and title. The opening bracket is required, and
 # escaped brackets are masked before the match (as ``link_targets`` reads them). Possessive throughout, so that a long
@@ -918,7 +1095,7 @@ def _names_a_second_status(rest: str) -> bool:
     return any(word in STATUS_WORDS for word in _WORD_RE.findall(rest))
 
 
-def check_status_copy(ctx: Context) -> list[Finding]:
+def check_status_copy(ctx: Context, only: Collection[str] | None = None) -> list[Finding]:
     """A status written beside a link to a governed document says what that document's own status line says.
 
     Three forms, nothing looser (a loose reading finds true text and teaches authors to ignore the check): after a link,
@@ -933,6 +1110,9 @@ def check_status_copy(ctx: Context) -> list[Finding]:
     reference-style link, a status on the next wrapped line, a status inside bold, and a status beside a link that
     starts a table row without its leading pipe. What it reads that is not a status: text after the word is ignored
     (the cost of that), so ``(Living with it)`` or ``(Proposed changes to X)`` beside a link is a copy to reword.
+
+    ``only`` narrows the linking documents read to those named (``status_exemptions`` asks about one target at a
+    time); the default reads every document.
     """
     findings: list[Finding] = []
     known = set(ctx.files)
@@ -955,11 +1135,13 @@ def check_status_copy(ctx: Context) -> list[Finding]:
         if said != target[1]:
             findings.append(
                 Finding(
-                    "status-copy", f"{rel}:{number}", f"says {said} beside {target[0]}, whose status is {target[1]}"
+                    "status-copy",
+                    f"{rel}:{number}",
+                    f"says {said} {_COPY_BESIDE} {target[0]}, whose status is {target[1]}",
                 )
             )
 
-    for rel in ctx.files:
+    for rel in ctx.files if only is None else only:
         if _in_dir(rel, ctx.docs.journal_dir) or _in_dir(rel, ctx.docs.handoff_people_dir):
             continue
         for number, raw in prose_lines(ctx.text(rel))[0]:
@@ -1123,7 +1305,8 @@ def check_journal_index(ctx: Context) -> list[Finding]:
     """Every old-form session file (``YYYY-MM-DD-session-NN.md``) is a row in the journal index and every indexed
     session exists; a row may also name a new-form file (``YYYY-MM-DD-<login>-HHMM.md``), which needs none. A file in
     the journal directory that starts with a date but is in neither form, or names a day that does not exist, is a
-    finding, because no index row could require it."""
+    finding, because no index row could require it. With ``checks.journal_rules_from`` a day, an old-form file dated
+    that day or later is a finding too: from then a session file is in the new form."""
     if not ctx.module_on("journal"):
         return []
     directory = ctx.docs.journal_dir
@@ -1206,6 +1389,19 @@ def check_journal_index(ctx: Context) -> list[Finding]:
                 findings.append(
                     Finding(
                         "journal-index", posixpath.join(directory, name, inner), "nothing nests below a month folder"
+                    )
+                )
+    start = ctx.journal_rules_day
+    if start is not None:
+        for rel in _session_files(ctx):
+            name = posixpath.basename(rel)
+            if journal_file_form(name) == "old" and _real_day(name[:10]) is not None and name[:10] >= start:
+                findings.append(
+                    Finding(
+                        "journal-index",
+                        rel,
+                        f"a session file dated {start} or later is named YYYY-MM-DD-<login>-HHMM.md, in its month "
+                        "folder (checks.journal_rules_from in framework.toml)",
                     )
                 )
     return findings
@@ -1390,14 +1586,21 @@ _AT_LOGIN_RE = re.compile(rf"@({fc.LOGIN_PATTERN})")
 _QUOTE_TAG_RE = re.compile(
     rf"(?:(?:[-*+]|[0-9]+[.)])[ \t]+)?@({fc.LOGIN_PATTERN}):"
 )  # on a line with its indent removed
-SUMMARY_MAX = 200
+#: The longest value of a line in a session file's header: the summary's and each intent line's.
+HEADER_LINE_MAX = 200
+SUMMARY_MAX = HEADER_LINE_MAX
 _CLOSING_HASHES_RE = re.compile(r"(?:^|[ \t])#+$")  # a heading's optional closing sequence (CommonMark)
 
 
 def _entry_title(line: str) -> str | None:
-    """The title of a ``###`` entry heading (up to three spaces of indent, as CommonMark allows), else ``None``."""
+    """The title of a ``###`` entry heading (up to three spaces of indent, as CommonMark allows), else ``None``. A
+    ``###`` with nothing after it is a heading with the title ``""``, as CommonMark reads it."""
     bare = line.lstrip(" ")
-    if len(line) - len(bare) > 3 or not bare.startswith(("### ", "###\t")):
+    if len(line) - len(bare) > 3:
+        return None
+    if bare.rstrip(" \t") == "###":
+        return ""
+    if not bare.startswith(("### ", "###\t")):
         return None
     return bare[4:].strip().rstrip("#").strip() or bare[4:].strip()
 
@@ -1446,6 +1649,126 @@ def session_summary(text: str) -> str | None:
         if found is not None:
             return found
     return None
+
+
+#: The intent lines of a session file's header, in the order a file gives them: what is being built, for whom and why,
+#: what done means, and then a ``This session`` and its ``Outcome`` for each slice.
+INTENT_NAMES = ("Building", "For and why", "Done means", "This session", "Outcome")
+_SLICE, _OUTCOME = "This session", "Outcome"
+_OPEN = "open"
+
+
+@dataclass(frozen=True)
+class Intent:
+    """The intent lines of one session file's header: ``(name, value)`` in the order written, values stripped. A value
+    may be empty or longer than ``HEADER_LINE_MAX``, and a name may be there twice or not at all: the caller judges."""
+
+    lines: tuple[tuple[str, str], ...]
+
+    def all(self, name: str) -> tuple[str, ...]:
+        """Every value given for ``name``, in order."""
+        return tuple(value for found, value in self.lines if found == name)
+
+    @property
+    def slices(self) -> tuple[tuple[str, str], ...]:
+        """``(slice, outcome)`` pairs in order. A ``This session`` line opens a pair; an ``Outcome`` line closes the
+        open pair that has no outcome yet, and is in no pair otherwise; a pair never closed has the outcome ``""``."""
+        pairs: list[tuple[str, str]] = []
+        closed = True
+        for name, value in self.lines:
+            if name == _SLICE:
+                pairs.append((value, ""))
+                closed = False
+            elif name == _OUTCOME and not closed:
+                pairs[-1] = (pairs[-1][0], value)
+                closed = True
+        return tuple(pairs)
+
+
+def session_intent(text: str) -> Intent:
+    """The intent lines in a session file's header (before its first ``###`` entry, outside code fences and
+    comments), read the way ``session_summary`` reads its line: a name is matched exactly, as ``**<name>:**`` at the
+    start of a line. ``journal-intent`` and the index renderer both read them here, so they cannot disagree."""
+    found: list[tuple[str, str]] = []
+    for _, line in prose_lines(text)[0]:
+        if _entry_title(line) is not None:
+            break
+        for name in INTENT_NAMES:
+            value = _after(f"**{name}:**", line)
+            if value is not None:
+                found.append((name, value))
+                break
+    return Intent(tuple(found))
+
+
+def is_open(outcome: str) -> bool:
+    """An ``Outcome`` that is the one word ``open``, in any case: with anything else in it, it says more."""
+    return outcome.strip().lower() == _OPEN
+
+
+def _journal_intent_findings(intent: Intent) -> tuple[list[str], bool]:
+    """What is wrong with one file's intent lines, as detail strings, and whether its last outcome is ``open`` with
+    its pairs in order (the caller then looks for a later file of the same login)."""
+    problems: list[str] = []
+    for name in INTENT_NAMES:
+        values = intent.all(name)
+        if not values:
+            problems.append(f"no **{name}:** line before the first entry")
+            continue
+        if any(not value for value in values):
+            problems.append(f"**{name}:** is empty")
+        if any(len(value) > HEADER_LINE_MAX for value in values):
+            problems.append(f"**{name}:** is longer than {HEADER_LINE_MAX} characters")
+        if len(values) > 1 and name not in (_SLICE, _OUTCOME):
+            problems.append(f"**{name}:** appears {len(values)} times: one answer each")
+    order = [name for name, _ in intent.lines if name in (_SLICE, _OUTCOME)]
+    if not order:
+        return problems, False
+    if order != [_SLICE, _OUTCOME] * (len(order) // 2):
+        said = ", ".join(order)
+        problems.append(f"**This session:** and **Outcome:** come in pairs, the slice first; found: {said}")
+        return problems, False
+    outcomes = [outcome for _, outcome in intent.slices]
+    for number, outcome in enumerate(outcomes[:-1], start=1):
+        if is_open(outcome):
+            problems.append(f"the **Outcome:** of slice {number} is open, and a later slice was started")
+    return problems, is_open(outcomes[-1])
+
+
+def check_journal_intent(ctx: Context) -> list[Finding]:
+    """With ``checks.journal_rules_from`` a day, every new session file (a new-form file in its month folder, dated
+    that day or later) says what the session meant to do: the five intent lines in its header, each once filled and
+    within ``HEADER_LINE_MAX``, the slices and their outcomes in pairs, and no outcome left ``open`` once a later
+    slice, or a later day's file of the same login, has started. Silent with no day, with ``off``, or with the
+    journal module off. It needs no roster."""
+    start = ctx.journal_rules_day
+    if start is None:
+        return []
+    days: dict[str, list[str]] = {}  # login, lower-case -> the days of its well-placed new-form files
+    dated: list[tuple[str, str, str]] = []
+    for rel in _session_files(ctx):
+        day_and_login = _session_day_and_login(rel)
+        if day_and_login is None or day_and_login[1] is None:
+            continue
+        day, login = day_and_login
+        days.setdefault(login.lower(), []).append(day)
+        dated.append((rel, day, login))
+    findings: list[Finding] = []
+    held = 0
+    for rel, day, login in dated:
+        if day < start:
+            continue
+        held += 1
+        problems, still_open = _journal_intent_findings(session_intent(ctx.text(rel)))
+        later = min((other for other in days[login.lower()] if other > day), default=None) if still_open else None
+        if later is not None:
+            problems.append(
+                f"**Outcome:** is still open, and @{login} has a session file dated {later}: "
+                "say whether it landed and what is left"
+            )
+        findings.extend(Finding("journal-intent", rel, problem) for problem in problems)
+    _LOGGER.debug(f"journal-intent: held {held} new session file(s) to the intent lines")
+    return findings
 
 
 #: Said after a file name's or an entry's login that is not on the roster: a newcomer's first commit can meet this
@@ -2054,34 +2377,99 @@ def header_lines(text: str) -> list[tuple[int, str]]:
     return out
 
 
-def entry_headers(text: str) -> list[list[tuple[int, str]]]:
-    """The header of each journal entry (a ``###`` section): its ``**By:**`` line and the lines directly after it, up to
-    the first blank line or heading. Blank lines between the heading and the ``By:`` line are allowed; an entry whose
-    first line is not a ``By:`` line has no header (``journal-author`` reports it)."""
-    headers: list[list[tuple[int, str]]] = []
-    current: list[tuple[int, str]] = []
+def _board_values(header: list[tuple[int, str]]) -> list[str]:
+    return [found for _, line in header if (found := _after(_BOARD_PREFIX, line)) is not None]
+
+
+@dataclass(frozen=True)
+class JournalEntry:
+    """One ``###`` entry of a session file, as read: where it is, its header, and who its ``**By:**`` line names."""
+
+    title: str
+    line: int  # the title's line number, from 1
+    header: tuple[str, ...]  # the By line and the lines directly after it; () where there is no By line
+    header_lines: tuple[int, ...]  # the line number of each line of ``header``
+    logins: tuple[str, ...]  # without the @; () unless ``by`` is "read"
+    by: str  # "read", "absent" (no By line) or "malformed"
+    board: tuple[str, ...]  # the value of each **Board:** line in the header, as written
+    last_line: int  # the last line before the next entry's title, or the file's last line
+
+
+def journal_entries(text: str) -> list[JournalEntry]:
+    """Every journal entry (a ``###`` section outside code fences and comments) of a session file, in order.
+
+    An entry's header is its ``**By:**`` line and the lines directly after it, up to the first blank line or heading.
+    Blank lines between the title and the ``By:`` line are allowed; an entry whose first line is not a ``By:`` line
+    has no header, and ``by`` says ``"absent"``. A ``By:`` line the authorship grammar refuses is ``"malformed"`` and
+    names nobody. ``entry_headers`` and the journal rollup both read entries here, so they cannot disagree."""
+    found: list[tuple[str, int, list[tuple[int, str]]]] = []
     state = "body"
     for number, line in prose_lines(text)[0]:
-        if _entry_title(line) is not None:
-            if current:
-                headers.append(current)
-            current, state = [], "seek"
+        title = _entry_title(line)
+        if title is not None:
+            found.append((title, number, []))
+            state = "seek"
             continue
         if state == "seek":
             if not line.strip():
                 continue
             state = "body"
             if _after(_BY_PREFIX, line) is not None:
-                current, state = [(number, line)], "open"
+                found[-1][2].append((number, line))
+                state = "open"
             continue
         if state == "open":
             if not line.strip() or _ANY_HEADING_RE.match(line):
                 state = "body"
                 continue
-            current.append((number, line))
-    if current:
-        headers.append(current)
-    return headers
+            found[-1][2].append((number, line))
+    total = len(split_lines(text))
+    entries: list[JournalEntry] = []
+    for index, (title, number, header) in enumerate(found):
+        read = _by_line(header[0][1]) if header else None
+        entries.append(
+            JournalEntry(
+                title=title,
+                line=number,
+                header=tuple(line for _, line in header),
+                header_lines=tuple(n for n, _ in header),
+                logins=tuple(_AT_LOGIN_RE.findall(read[0])) if read else (),
+                by="read" if read else "malformed" if header else "absent",
+                board=tuple(_board_values(header)),
+                last_line=found[index + 1][1] - 1 if index + 1 < len(found) else total,
+            )
+        )
+    return entries
+
+
+def entry_headers(text: str) -> list[list[tuple[int, str]]]:
+    """The header of each journal entry (a ``###`` section): its ``**By:**`` line and the lines directly after it, up to
+    the first blank line or heading. Blank lines between the heading and the ``By:`` line are allowed; an entry whose
+    first line is not a ``By:`` line has no header (``journal-author`` reports it)."""
+    return [list(zip(e.header_lines, e.header, strict=True)) for e in journal_entries(text) if e.header]
+
+
+def none_reason(value: str) -> str | None:
+    """The reason of a ``none (reason)`` value, stripped, or ``None`` when the value is not that answer: bare
+    ``none``, empty parentheses, or anything else."""
+    bare = value.strip()
+    if not _NONE_REASON_RE.fullmatch(bare):
+        return None
+    return bare[bare.index("(") + 1 : -1].strip()
+
+
+def ticket_id_shape(destination: str) -> str | None:
+    """The ticket id a link's destination names by its shape alone, or ``None``.
+
+    The last segment as written, with a ``#`` or ``?`` part taken off, must be a ticket file's name. A URL is not one,
+    and neither is a destination with a ``%`` in it: nothing is unquoted, no path is resolved and no file is read, so
+    the answer is a name and never a place. ``_ticket_id_of`` is the resolver for a finding, which wants the ticket
+    to exist."""
+    path = destination.strip().split("#")[0].split("?")[0].strip()
+    if not path or "%" in path or _URL_RE.match(path):
+        return None
+    name = path.rsplit("/", 1)[-1]
+    return name[: -len(".md")] if ticket_file_name(name) is not None else None
 
 
 def board_refs(value: str) -> tuple[list[tuple[str, str]], list[str]]:
@@ -2092,10 +2480,6 @@ def board_refs(value: str) -> tuple[list[tuple[str, str]], list[str]]:
         return ([], []) if _NONE_REASON_RE.fullmatch(bare) else ([], [_NAME_A_TICKET])
     links = [(m.group(1), m.group(2) if m.group(2) is not None else m.group(3)) for m in _BOARD_LINK_RE.finditer(bare)]
     return (links, []) if links else ([], [_NAME_A_TICKET])
-
-
-def _board_values(header: list[tuple[int, str]]) -> list[str]:
-    return [found for _, line in header if (found := _after(_BOARD_PREFIX, line)) is not None]
 
 
 def _ticket_ref_headers(ctx: Context, rel: str, adrs: frozenset[str]) -> tuple[bool, list[list[tuple[int, str]]]]:
@@ -3062,90 +3446,44 @@ def check_nested_instructions(ctx: Context) -> list[Finding]:
 
 Check = Callable[[Context], list[Finding]]
 
-#: The finding names retired in 0.13.0, when the board's unit became a ticket (#401), each with the name that replaced
-#: it. For that one release a lookup by the old name is still answered, with a warning that it is retired; the old
-#: names are never run or listed, and 0.14.0 removes this table.
-RETIRED_CHECKS: Mapping[str, str] = {"row-ref": "ticket-ref", "row-kept": "ticket-kept"}
-
-
-def _current_name(name: str) -> str:
-    """``name``, or the name that replaced it when it is retired (``RETIRED_CHECKS``), with a warning saying so."""
-    new = RETIRED_CHECKS.get(name)
-    if new is None:
-        return name
-    _LOGGER.warning(
-        f"the finding name {name!r} is retired: it is {new!r} now; the old name is answered until 0.14.0, so rename "
-        "it where this repository names it (a test, a ledger's Mechanised by line, a document)"
-    )
-    return new
-
-
-class _Checks(dict[str, Check]):
-    """The checks by name, in the order they run; a lookup by a retired name answers with the check that replaced it.
-
-    Iterating gives the current names only, so ``run`` never runs a check twice and the definition of done is compared
-    with the names in force; ``in``, ``[]`` and ``get`` accept a retired name for one release, and warn.
-    """
-
-    def __missing__(self, name: str) -> Check:
-        current = _current_name(name)
-        if current == name:
-            raise KeyError(name)
-        return super().__getitem__(current)
-
-    def __contains__(self, name: object) -> bool:
-        return isinstance(name, str) and super().__contains__(_current_name(name))
-
-    def get(self, name: str, default: Check | None = None) -> Check | None:  # type: ignore[override]
-        return super().get(_current_name(name), default)
-
-    def current(self, name: str) -> tuple[str, Check]:
-        """``name``'s current name and its check; ``KeyError`` for a name that is neither current nor retired."""
-        current = _current_name(name)
-        if not super().__contains__(current):
-            raise KeyError(name)
-        return current, super().__getitem__(current)
-
 
 def check_named(name: str) -> tuple[str, Check]:
-    """The check a name means, and its current name: a retired name (``RETIRED_CHECKS``) is answered with the check
-    that replaced it and a warning. An unknown name raises ``KeyError``."""
-    return CHECKS.current(name)
+    """``name`` and its check. An unknown name raises ``KeyError``."""
+    return name, CHECKS[name]
 
 
 #: Check name -> function, in the order they run. A function emits findings under exactly its own name.
-CHECKS: _Checks = _Checks(
-    {
-        "corpus": check_corpus,
-        "control-char": check_control_chars,
-        "links": check_links,
-        "fences": check_fences,
-        "status": check_status,
-        "single-status": check_single_status,
-        "status-copy": check_status_copy,
-        "journal-index": check_journal_index,
-        "journal-day": check_journal_day,
-        "journal-branch": check_journal_branch,
-        "journal-author": check_journal_author,
-        "adr-index": check_adr_index,
-        "adr-duplicate": check_adr_duplicate,
-        "adr-refs": check_adr_refs,
-        "board": check_board,
-        "landed-rows": check_landed_rows,
-        "board-state": check_board_state,
-        "waits-on": check_waits_on,
-        "ticket-ref": check_ticket_ref,
-        "landed-docs": check_landed_docs,
-        "ticket-kept": check_ticket_kept,
-        "handoff": check_handoff,
-        "glossary-row": check_glossary_row,
-        "terms": check_terms,
-        "vocabulary": check_vocabulary,
-        "orphan": check_orphan,
-        "extension-base": check_extension_base,
-        "nested-instructions": check_nested_instructions,
-    }
-)
+CHECKS: dict[str, Check] = {
+    "corpus": check_corpus,
+    "control-char": check_control_chars,
+    "links": check_links,
+    "fences": check_fences,
+    "status": check_status,
+    "single-status": check_single_status,
+    "status-copy": check_status_copy,
+    "journal-index": check_journal_index,
+    "journal-day": check_journal_day,
+    "journal-branch": check_journal_branch,
+    "journal-author": check_journal_author,
+    "journal-intent": check_journal_intent,
+    "adr-index": check_adr_index,
+    "adr-duplicate": check_adr_duplicate,
+    "adr-refs": check_adr_refs,
+    "board": check_board,
+    "landed-rows": check_landed_rows,
+    "board-state": check_board_state,
+    "waits-on": check_waits_on,
+    "ticket-ref": check_ticket_ref,
+    "landed-docs": check_landed_docs,
+    "ticket-kept": check_ticket_kept,
+    "handoff": check_handoff,
+    "glossary-row": check_glossary_row,
+    "terms": check_terms,
+    "vocabulary": check_vocabulary,
+    "orphan": check_orphan,
+    "extension-base": check_extension_base,
+    "nested-instructions": check_nested_instructions,
+}
 
 
 def run(ctx: Context, checks: Mapping[str, Check] = CHECKS) -> list[Finding]:
@@ -3165,9 +3503,10 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             reconfigure(errors="backslashreplace")
     args = list(sys.argv[1:] if argv is None else argv)
     verbose = "-v" in args
-    args = [a for a in args if a != "-v"]
+    report = "--exempt-report" in args
+    args = [a for a in args if a not in ("-v", "--exempt-report")]
     if len(args) > 1 or any(a.startswith("-") for a in args):
-        print("usage: check_docs.py [-v] [root]", file=sys.stderr)
+        print("usage: check_docs.py [-v] [--exempt-report] [root]", file=sys.stderr)
         return 2
     log_setup.configure(verbose)
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
@@ -3179,6 +3518,10 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     except fc.ConfigError as e:
         print(f"docs check: cannot run: {e}", file=sys.stderr)
         return 2
+    if report:  # it reads the list and says what it found: no finding, no verdict, nothing written
+        for line in exempt_report(ctx):
+            print(line)
+        return 0
     try:
         base = read_base(root, ctx.docs.board_dir, os.environ if env is None else env, run_git if git is None else git)
     except BaseError as e:
@@ -3204,6 +3547,8 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     findings = run(ctx)
     for finding in findings:
         print(finding)
+    for warning in exemption_warnings(ctx):
+        print(warning)
     if findings:
         print(f"docs check: {len(ctx.files)} files, {len(findings)} finding(s)")
         return 1

@@ -101,7 +101,8 @@ the same trust as step 3's render, which runs the release's code too.
   nothing.
 - **What it does.** It lists the tags with `git ls-remote`, fetches the newest and the locked one, and plans with each
   release's own `init` in a child process (the same trust `--upstream` extends). It decides every path as step 4 does,
-  edits `framework.toml` as text (the version, and any override the release made stale or no longer names), keeping its
+  edits `framework.toml` as text (the version, any override the release made stale or no longer names, and, where the
+  `journal` module is on and the file has no `journal_rules_from`, that line with the day after the update), keeping its
   comments, and checks the commit message with the repository's own `tools/check_commit_msg.py`, all before it writes.
   Then it writes on the new branch, runs `--check`, and commits with no hook run, so `make check` on the branch is
   the commit's first check. A failure in the write or the commit
@@ -372,7 +373,9 @@ findings log (above) through it.
    fix each finding: `undeclared` is a dependency to add to the importing member's manifest; `app-import` and `app-to-app`
    are code to move into a package; `unreached` is a member folder to add to the members list; `cycle` is modules that
    import each other in a ring, which the code may never have been checked for. A late import counts, one under
-   `if __name__ == "__main__":` included: move what both sides need into a module of its own.
+   `if __name__ == "__main__":` included: move what both sides need into a module of its own. From 0.14.0 an import
+   under `if TYPE_CHECKING:` closes no ring, and a ring to keep for now is listed in `[[layers.accepted_rings]]` with
+   its reason (*Layers* in [python.md](python.md)).
 6. **The rest of the repository.** Each module's `Package:` line and `_MODULE_NAME` become its import path; a test
    file's `Package:` line becomes its path from the root without `.py` ([python.md](python.md)). A launcher in
    `launchers/` for each entry point, a `.cmd` and a `.sh` that pass on their arguments ([layout.md](layout.md),
@@ -950,7 +953,9 @@ rewrote the file.
   another folder finds no project, unless that shell already has the repository's environment on its path. Give each
   launcher of your own the same form; `layout.md`, *Launchers*, has the pair for a desktop app.
 - The glossary ([PR #361](https://github.com/HogJonny-AMZN/ai-first-template/pull/361), [#357](https://github.com/HogJonny-AMZN/ai-first-template/issues/357)): `Docs/glossary.md` gains the row **Gist**. Copy it from the release's
-  `payload/Docs/glossary.md`.
+  `payload/Docs/glossary.md`. The release also reworded the row **Status copy** (its citation of the framework
+  ledger's entry 32 gained the entry's title), and this list left that out until 0.14.1: copy that row too, or a
+  later release's change to it does not match yours line for line.
 - The docs map ([PR #361](https://github.com/HogJonny-AMZN/ai-first-template/pull/361), [#357](https://github.com/HogJonny-AMZN/ai-first-template/issues/357)): `Docs/README.md` gains the row "Asking for something you have not thought
   through yet", which points at `workflow.md`, *How to ask*. Copy it from the release's `payload/Docs/README.md`.
 
@@ -1041,12 +1046,15 @@ rewrote the file.
   gains **Ticket** and **Jira issue**; **Board**, **Waits on**, **Decider**, **Board page**, **Unsized** and **Status
   copy** say ticket; and *Retired terms* gains the four rows above. Replace the old rows, never keep them beside the
   retired ones, and copy the rest from the release's `payload/Docs/glossary.md`. The retired rows are what turn the
-  check on: a repository that does not copy them is not told where its documents still say row.
+  check on: a repository that does not copy them is not told where its documents still say row. A glossary of
+  your own that defines **Board row** itself renames that row **Ticket**, and no longer says a ticket is what
+  the word is not.
 - The board's README: `Docs/plan/board/README.md` says ticket wherever it meant the board's unit (its title is "The
   board's tickets", and *Moving a row* is *Moving a ticket*). Copy it from the release where the repository kept the
   seed's text.
 - The docs map: the *Board* row of `Docs/README.md` reads "rendered by `make board` from the ticket files under
-  `plan/board/` (the tickets' README says the lines)", its link unchanged.
+  `plan/board/` (the tickets' README says the lines)", its link unchanged. This row and the board's README
+  describe a board in directory form: a repository whose board is a page kept by hand passes over both.
 - The handoff's day-0 checklist and the board's two example tickets (`Docs/handoffs/CURRENT.md`,
   `Docs/plan/board/<day>-first-gate.md` and `<day>-first-idea.md`) say ticket, and the Icebox example names
   `ticket-kept`. A repository past day 0 has rewritten or dropped them, and passes over them.
@@ -1078,13 +1086,19 @@ rewrote the file.
    standards) say the new word: ticket id, ticket file, landed ticket, ticket. A record that stands as written (an ADR,
    an accepted design, spec or plan, a landed ticket, the project ledger, whose entries are append-only) is not
    rewritten: give it a header translation, one line in its first 12 lines naming each term with its replacement, such
-   as "Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written." Keep that sentence on one line: the check reads a line, and a pair split across two is not a translation. The journal is not read, and a
-   `Superseded` or `Abandoned` document is not either. A line that names the `landed-rows` finding is a finding too,
+   as "Where this says board row, board rows, row id, row ids, row file, row files, landed row or landed rows, read ticket, tickets, ticket id, ticket ids, ticket file, ticket files, landed ticket or landed tickets: the board's unit was renamed in 0.13.0, and this record stands as written." Keep that sentence on one line: the check reads a line, and a pair split across two is not a translation.
+   In a ticket file the header lines follow the title with nothing between, so the translation goes after the
+   blank line that ends the header; where that is past line 12 the check does not read it there, so name the
+   replacement on each line the check names instead, as in "the board row (a ticket)". A quotation of what a person said is
+   not reworded either: keep it as it was said and name the replacement beside it, on the same line. A document
+   whose status an open pull request is changing is sorted by the status that pull request gives it. The
+   journal is not read, and a `Superseded` or `Abandoned` document is not either. A line that names the `landed-rows` finding is a finding too,
    since a hyphen reads as a space: say what it holds on the same line ("`landed-rows`, for landed tickets"), as the
    definition of done does. Bare "row" is never a finding, so read for the rest by hand: in the living documents,
    `git grep -niwE "row (file|id)s?|landed rows?|board rows?|icebox rows?|gate rows?|(now|next|blocked) rows?|a rows? forward|rows? this needs"`
    lists the phrases that most often mean the board's unit. Where a line means the board's unit, say ticket, and leave
-   a table's row a row.
+   a table's row a row. The command names no path, so it also lists this guide and every line that holds a header
+   translation: pass over those, or end the command with `-- ` and the folders your living documents are in.
 4. **`terms` findings.** A design, spec or plan whose *Terms introduced* lists **Row id** or **Row file** names a term
    the glossary no longer has. Amend the line with a dated note rather than rewriting it:
    "**Ticket id** (named *row id* until YYYY-MM-DD)".
@@ -1112,7 +1126,10 @@ rewrote the file.
    - **Ask for every test somewhere (recommended).** On the `check` job:
      `env:` with `FRAMEWORK_TESTS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'all' || '' }}`.
      Without it no run of your repository runs the two skipped files again. A repository with no schedule and no
-     run by hand runs `FRAMEWORK_TESTS=all make check` on a machine before it takes a release.
+     run by hand runs `FRAMEWORK_TESTS=all make check` on a machine before it takes a release. The release's
+     comment above the line, "The runs with both systems in them ask for every test", is true of a workflow that
+     also takes the nightly below: where you take this line alone, write what is true of yours, such as "A run
+     by hand asks for every test".
    - **Records only**: the step with `id: changes` before *Sync dependencies*, and
      `if: steps.changes.outputs.records_only != 'true'` on *Tests*.
    - **Windows nightly, Linux on a push**: `schedule:` with its `cron` line and `workflow_dispatch:` under `on:`;
@@ -1126,3 +1143,380 @@ rewrote the file.
      branch does not cancel the nightly run that shares its ref.
    - The comment beside `fetch-depth: 0` names `ticket-kept`.
 10. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.13.0 locked`.
+
+## 0.14.0: launchers are checked, a ring can be kept with its reason, and an exemption says what it holds back
+
+0.14.0 is a minor: a repository's gate can turn red on the day it takes it, in three places, and each is put right
+by hand. The boundary check reads `launchers/`, which nothing read before
+([#358](https://github.com/HogJonny-AMZN/ai-first-template/issues/358)); a `status_exempt` entry that names no file is a finding
+([#408](https://github.com/HogJonny-AMZN/ai-first-template/issues/408)); and the finding names retired in 0.13.0 (`row-ref`, `row-kept`) are gone, so a lookup by one
+raises `KeyError`. Against that, the `cycle` rule gains the answer it lacked: an import under `if TYPE_CHECKING:`
+closes no ring, and a ring a repository keeps for now is listed with its reason
+([#332](https://github.com/HogJonny-AMZN/ai-first-template/issues/332)). It gains no stage. It adds framework ledger entries 57 and 58. A repository on 0.13.0 or older
+takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**What else it holds.** Each arrives with the update unless it says otherwise; the steps below give the hand work.
+
+- **`launchers/` is checked** ([#358](https://github.com/HogJonny-AMZN/ai-first-template/issues/358)). Three findings of the boundary check, in [layout.md](layout.md),
+  *Launchers*: `launcher-command` (a `uv run` line names a command no workspace member installs, or the command
+  cannot be told from the line), `launcher-pair` (a `.cmd` with no `.sh` of the same name, or the reverse) and
+  `launcher-mode` (git records a `.sh` as not executable). A file in the folder with no `uv run` line is the
+  repository's own script: it is not read and needs no twin, but a `.sh` among them is still held to its mode.
+- **An import that never runs closes no ring** ([#332](https://github.com/HogJonny-AMZN/ai-first-template/issues/332)). An import in the body of `if TYPE_CHECKING:` is
+  left out of `cycle`, and of nothing else. A late import, and one under `if __name__ == "__main__":`, still count.
+- **A ring can be kept, with its reason**: `[[layers.accepted_rings]]` in `framework.toml`, each entry a table
+  with `modules` and `reason` ([python.md](python.md), *Layers*). The list only shrinks: an entry whose ring is
+  gone or changed is itself a `cycle` finding. The glossary's word is **Accepted ring**.
+- **The text of a `cycle` finding changed** where the modules that depend on each other are more than the one
+  ring the finding shows: it ends with every module's name,
+  `(one ring of 4 modules that depend on each other: a, b, c, d)`, which is what an entry lists. A finding
+  whose arrows already name every module is as it was.
+- **`status_exempt` is read both ways** ([#407](https://github.com/HogJonny-AMZN/ai-first-template/issues/407), [#408](https://github.com/HogJonny-AMZN/ai-first-template/issues/408)). An entry that names no markdown file
+  the check reads is a `status` finding. An entry that holds no finding back is a warning and does not fail the
+  run. `uv run python tools/check_docs.py --exempt-report` prints every entry under what it holds back; it changes
+  nothing and exits 0. The rule is in the definition of done, *`status_exempt` is read both ways*.
+- **The retired finding names are removed**, as 0.13.0's section said: `check_docs.CHECKS["row-ref"]` and
+  `check_named("row-kept")` raise `KeyError`, `in` is false and `get` gives `None`.
+- **The gate's verdict names the tree it was measured on** ([#419](https://github.com/HogJonny-AMZN/ai-first-template/issues/419)): the last line of `make check` reads
+  `All 11 stages passed at 1a2b3c4 (clean)`, or `(dirty: 2 paths)`. A script of your own that matched the old
+  last line to its end no longer matches. `tooling.md` says what the line means, and the pull request template's
+  first checkbox asks that the commit it names is the pull request's head. The template is a managed file and
+  arrives with the update; a repository that overrides it adds the words to its own.
+- **"Could not tell" is never the ordinary empty value**: a rule in `python.md` (*Errors and logging*) and a case
+  in `testing.md`'s *Error paths* checklist. Nothing checks it.
+- **The sync check reports a path the system cannot encode** as a finding, where it stopped with a traceback
+  ([#413](https://github.com/HogJonny-AMZN/ai-first-template/issues/413)).
+- **The `review-and-pr` skill** reads the checks once more when a watch of them exits non-zero
+  ([#410](https://github.com/HogJonny-AMZN/ai-first-template/issues/410)), and ledger entry 57 extends entry 51 from documents to everything a removal leaves behind
+  ([#420](https://github.com/HogJonny-AMZN/ai-first-template/issues/420)).
+
+**Seeds it fixed.** One, and it is project-owned, so the update leaves it alone: port it by hand as *Seeds it
+fixed* above says, from the release's copy under `payload/` at the tag `v0.14.0`.
+
+- The glossary: a new row, **Accepted ring**; **Boundary test** says it reads `launchers/`; and **Launcher** gives
+  the form `uv run --project <folder> <entry-point> "$@"`. Copy the three rows from the release's
+  `payload/Docs/glossary.md`: `python.md` and `layout.md`, which arrive with the update, use the new word. A
+  repository whose launchers have no `uv run` line keeps a **Launcher** row that says what its own are.
+
+1. **Take 0.14.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **`launcher-mode`, on a repository first committed from Windows.** Windows keeps no executable bit, so git
+   recorded each `.sh` as `100644`, and the finding names each one with its command. Record the bit once and
+   commit it: `git add --chmod=+x launchers/*.sh` (git expands the `*` itself where the shell does not).
+   `git ls-files --stage launchers` then shows `100755` beside each. The check asks git, not the disk, and only
+   about files git tracks in a root that has a `.git`.
+3. **`launcher-command` and `launcher-pair`.** For each finding: remove a launcher whose command is gone (a
+   launcher left behind when its app was removed is what the check was written for); name a command that a
+   member's `[project.scripts]` or `[project.gui-scripts]` has; add the missing `.cmd` or `.sh`; or move a script
+   that runs something else through `uv run` (`uv run pytest`, `uv run python -m ...`) out of `launchers/`, to
+   `scripts/`. A line the check cannot read (an option of `uv` it does not know, a quote left open in a `.sh`)
+   says "cannot tell": write the line in the standard form.
+4. **`status` findings that name `status_exempt`.** Each names an entry of `[docs] status_exempt` in
+   `framework.toml` that matches no markdown file the check reads: the file was moved, renamed or removed, or
+   the entry was never spelled as the path is. Remove the entry, or correct its spelling.
+5. **`status` warnings.** Run `uv run python tools/check_docs.py --exempt-report` and read each entry under
+   "holds no finding back: remove the entry". Remove those: while one stays, its document can lose its status
+   line with no finding. Nothing fails if you leave them.
+6. **The old finding names, if step 5 of 0.13.0 was not done.** `git grep -n -e row-ref -e row-kept` outside the
+   journal and the records that stand as written. A test or a script that looks a check up by an old name now
+   fails with `KeyError`: use `ticket-ref` and `ticket-kept`.
+7. **A repository that pinned its rings.** If you kept a test of your own that holds the `cycle` findings by
+   their text, or marked `tests/test_boundaries.py` as expected to fail (on the test, or from a hook in
+   `tests/conftest.py`: search for the test's name, `git grep -n test_boundaries -- tests/`, not only for the
+   decorator), the text has changed and the test fails.
+   Run `uv run python tools/boundaries.py` and write each ring you keep as an entry: the names in the
+   parentheses the finding ends with, or, where it ends with none, each name of its arrows once (the first is
+   repeated at the end). Give each entry its reason, and remove your own test and the mark. A ring whose only closing import was under `if TYPE_CHECKING:` is gone or smaller, or the
+   check now shows a different ring among the same modules: list what the
+   check prints now, not what it printed before.
+
+   ```toml
+   [[layers.accepted_rings]]
+   modules = ["your_package.registry", "your_package.operation"]
+   reason = "each registers the other; taking them apart is ticket <id>"
+   ```
+
+8. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.14.0 locked`.
+
+## 0.14.1: a blank line in `packed-refs`, a fork's ledger entries, and small work without a ticket
+
+0.14.1 is a patch: it changes managed files and two seeds, and asks nothing of a repository. `tools/init.py` no
+longer stops with `IndexError` on a repository whose branch is recorded in git's `packed-refs` and not in a file of
+its own, where a line of only whitespace comes before the branch's line; such a line is passed over, as an empty
+one was ([PR #436](https://github.com/HogJonny-AMZN/ai-first-template/pull/436), [#433](https://github.com/HogJonny-AMZN/ai-first-template/issues/433)). `tests/test_ledger.py` reads a prefix before a project ledger
+entry's number and numbers each prefix from 1 by itself, so a fork that keeps the ledger it forked can number its
+own entries `ABC-1`, `ABC-2`, and a take no longer moves them; a ledger with only `P-` entries is read as it was
+([PR #438](https://github.com/HogJonny-AMZN/ai-first-template/pull/438), [#342](https://github.com/HogJonny-AMZN/ai-first-template/issues/342)). **Your gate may name something it did not before**, in one
+place: after a fenced example in your project ledger that holds the line `## How to add an entry`. The old test
+stopped reading headings at that line, so after the fence it missed a heading out of shape, and it read nothing of
+an entry under a prefix other than `P-`: not its number, and not its **Trigger**, **Do** and **Because**. The new
+one reads to the section itself, and names each. Put the heading right (`### <PREFIX>-<n> · <title>`, keeping the
+entry's own prefix), number each prefix from 1 in order, and give the entry its three parts. The seeded ledger has
+no such fence. `workflow.md` gains a
+standing rule, **A nit or a small patch skips the board**: a nit (a typo, a wording, a link, a comment) or a small patch (one fault's fix with its test, or a
+document's repair, in one pull request that asks nothing by hand of a repository taking it) gets no ticket, and its
+pull request says `**Board:** none (a nit)` or `**Board:** none (a small patch)`; nothing checks it, and the
+`ticket-ref` check accepted `none (reason)` before ([PR #437](https://github.com/HogJonny-AMZN/ai-first-template/pull/437)). This guide's 0.13.0 section is repaired
+in six places that three repositories' updates found short ([PR #436](https://github.com/HogJonny-AMZN/ai-first-template/pull/436), [#434](https://github.com/HogJonny-AMZN/ai-first-template/issues/434)); they are
+listed below for a repository that has already taken 0.13.0. It gains no stage, and adds no finding name or
+framework ledger entry. A repository on 0.14.0 or older takes the earlier releases' hand steps too, by *Several
+releases at once*.
+
+**What the 0.13.0 section now says**, for a repository that followed it before 0.14.1. Nothing here is new work
+where the gate passes; each is the answer to a question the section left open.
+
+- Step 3, a ticket file: the header lines follow the title with nothing between, so the translation sentence goes
+  after the blank line that ends the header. Where that is past line 12 the check does not read it there: name the
+  replacement on each line the check names, as in "the board row (a ticket)".
+- Step 3, a quotation of what a person said is not reworded: keep it and name the replacement beside it, on the
+  same line.
+- Step 3, a document whose status an open pull request is changing is sorted by the status that pull request
+  gives it.
+- Step 3, the `git grep` names no path, so it lists this guide and every line that holds a header translation
+  too: pass over those, or end the command with `-- ` and the folders your living documents are in.
+- Step 9, the comment above the `FRAMEWORK_TESTS=all` line is true of a workflow that also takes the nightly:
+  where you take the line alone, write what is true of yours.
+- 0.12.1, *Seeds it fixed*: the glossary row **Status copy** was reworded by that release and the list left it
+  out. Copy that row too.
+
+**Seeds it fixed.** Two, and they are project-owned, so the update leaves them alone: port each by hand as
+*Seeds it fixed* above says, from the release's copy under `payload/` at the tag `v0.14.1`, or pass over one
+that does not apply to you.
+
+- `Docs/standards/failure-modes-project.md`, *How to add an entry*: a last paragraph, for a fork of the
+  repository. It numbers its own entries under a prefix of its own, in a section of its own above *Entries*
+  ([#342](https://github.com/HogJonny-AMZN/ai-first-template/issues/342)). Pass over it where the repository will never be forked.
+- The mock project's build backend ([PR #440](https://github.com/HogJonny-AMZN/ai-first-template/pull/440)): `apps/your-project-name/pyproject.toml` and
+  `packages/python/your-project-name-core/pyproject.toml` require `uv_build>=0.13.12,<0.14`.
+
+1. **Take 0.14.1.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **A fork that already has entries of its own under `P-`**, if it wants them to stop moving: move them to a
+   section of their own above *Entries*, renumber them once under a prefix of capitals (`ABC-1`, `ABC-2`, ...),
+   and follow each reference to them (`git grep -n "P-<old number>"`). Nothing asks this: a ledger left as it is
+   passes as before.
+3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.14.1 locked`.
+
+## 0.15.0: a merge waits for its checks, and a session file says what it meant to do
+
+0.15.0 is a minor: it asks two things of a repository by hand, and neither turns a gate red on the day. A
+repository gets a ruleset file and a tool that has the forge require its CI legs before a merge, which nothing did
+before ([#371](https://github.com/HogJonny-AMZN/ai-first-template/issues/371)); a person applies it. And a session file opens with five
+**intent lines**, held by a new finding, `journal-intent`, from a day the repository states
+([#379](https://github.com/HogJonny-AMZN/ai-first-template/issues/379)); from the same day the old journal name is a
+`journal-index` finding ([#374](https://github.com/HogJonny-AMZN/ai-first-template/issues/374)). Until the repository states
+that day, both journal rules are silent. It gains no stage and one finding name, and adds no framework ledger
+entry. A repository on 0.14.1 or older takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**Your gate may name something it did not before**, in one place: a session file with a line that is `###` and
+nothing after it. That line is a heading with an empty title, and it was not read as an entry heading; now it is,
+so `journal-author` asks it for its `**By:**` line, and a `**Summary:**` below it is no longer the header's. Give
+the heading its title.
+
+**What else it holds.** Each arrives with the update unless it says otherwise; the steps below give the hand work.
+
+- **The ruleset, as a file** ([#371](https://github.com/HogJonny-AMZN/ai-first-template/issues/371)):
+  `.github/rulesets/default-branch.json`, in the form the forge imports. As seeded it stops the default branch
+  being deleted or force-pushed, and requires two checks, `ubuntu-latest` and `commit messages`. The admin role may
+  bypass it on a pull request, which the forge records. [ci.md](ci.md), *Required checks: the ruleset*, says what
+  it does and does not stop.
+- **`tools/required_checks.py`** stands between the file and the forge ([tooling.md](tooling.md), *Required
+  checks*). With no option it compares the two and changes nothing; `--apply` creates or updates the ruleset and
+  reads it back; `--print` prints the file. It speaks to github.com through `gh`, and it is no stage of the gate.
+  **A person runs `--apply`, never an agent**, with `--yes` or without. "Could not ask the forge" is exit 2,
+  never "absent".
+- **Changing the file does not change the forge.** The live ruleset is what a person last applied. A leg added
+  is applied after the merge that adds it; a leg renamed or removed is applied from its own pull request's branch
+  before that merges. `ci.md` gives both orders.
+- **The intent lines** ([#379](https://github.com/HogJonny-AMZN/ai-first-template/issues/379)): `**Building:**`,
+  `**For and why:**`, `**Done means:**`, and a `**This session:**` with its `**Outcome:**` for each slice, each
+  one line in a session file's header. [journal.md](journal.md) shows them in *A session file* and gives the rules
+  in *The intent rules*. The glossary's words are **Intent lines**, **Slice** and **New session file**.
+- **`checks.journal_rules_from`**, a new key under `[checks]` in `framework.toml`: a quoted day, or `"off"`. With
+  no key, with `"off"`, or with the `journal` module off, the docs check prints what it printed before. With a
+  day, a session file dated that day or later is a **new session file**, and two findings hold it.
+- **`journal-intent`**, the new finding: one of the five lines is missing, empty, or longer than 200 characters;
+  `Building`, `For and why` or `Done means` is there twice; the slices and outcomes are not in pairs; or an
+  `Outcome` is still `open` after a later slice started, or after the same login opened a file on a later day.
+- **`journal-index` refuses the old name** from the same day: a `YYYY-MM-DD-session-NN.md` file dated that day or
+  later. Older files are never read by either rule.
+- **The rendered index** (`tools/render_journal_index.py`) has two more columns, `This session` and `Outcome`,
+  and a row for each slice of a session.
+- **`init new` and `init adopt` write the key** into a `framework.toml` they create, as the day after the run.
+  **An update adds it** where the `journal` module is on and the file has no key, as the day after the update, and
+  says so in a `note:` line; where it cannot add the line by a plain edit it says that instead. The update that
+  brings 0.15.0 is run by your 0.14.1 tool, which does not add it: step 2 is that line, by hand.
+- **The definition of done's growth ladder** has a rung "Day 0, after the first push": required checks on the
+  default branch. *A second contributor* keeps required reviews.
+
+**What the 0.13.0 and 0.14.0 sections now say**, for a repository that followed them before 0.15.0. A repository's
+update from 0.12.1 found each short; nothing here is new work where the gate passes.
+
+- 0.13.0, *Seeds it fixed*, the glossary: a glossary of your own that defines **Board row** itself renames that
+  row **Ticket**, and no longer says a ticket is what the word is not.
+- 0.13.0, *Seeds it fixed*, the board's README and the docs map's *Board* row: both describe a board in
+  directory form. A repository whose board is a page kept by hand passes over both.
+- 0.14.0, *Seeds it fixed*, the glossary's **Launcher** row: a repository whose launchers have no `uv run` line
+  keeps a row that says what its own launchers are.
+- 0.14.0, step 7: the mark may be set away from the test, in `tests/conftest.py`; and a ring whose closing import
+  was under `if TYPE_CHECKING:` may be gone, smaller, or followed by a different ring among the same modules.
+
+**Seeds it fixed.** Each is project-owned, so the update leaves it alone: port it by hand as *Seeds it fixed*
+above says, from the release's copy under `payload/` at the tag `v0.15.0`, or pass over one that does not apply.
+The one new seed is the exception: the update writes `.github/rulesets/default-branch.json` where the repository
+has no file of that name, and names it in its report.
+
+- The glossary, six new rows: **Forge**, **Ruleset**, **Required check**, **Intent lines**, **Slice** and **New
+  session file**; and **Journal index** says what the rendered page now shows. Copy each from the release's
+  `payload/Docs/glossary.md`: the standards that arrive with the update use each word.
+- `Docs/journal/README.md`, two sentences: a session file's header says what the session meant to do, and the old
+  name form is not used for a file dated on or after the day in `checks.journal_rules_from`.
+- The handoff's day-0 checklist (`Docs/handoffs/CURRENT.md`) gains a checkbox: a person has the forge require the
+  checks. A repository past day 0 passes over it; step 4 is the same act.
+- The day-0 session file shows the five intent lines. A repository past day 0 passes over it.
+
+1. **Take 0.15.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`. Do this before
+   step 2: the 0.14.1 tools refuse a `framework.toml` that already has the new key.
+2. **State the journal's day**, where the `journal` module is on. Under `[checks]` in `framework.toml`, add one
+   line, and commit it with the update:
+
+   ```toml
+   [checks]
+   handoff_max_lines = 150
+   journal_rules_from = "2026-12-10"   # a quoted day, or "off"
+   ```
+
+   Write a day on or after the day this pull request will merge, in UTC: tomorrow's, as `init new` would, or
+   later. From that day every new session file, on every branch, opens with the five lines (copy them from
+   `journal.md`, *A session file*) and has the new name form. Write `"off"` to keep the rules silent for good. A
+   repository that adds neither is given the day after its next update, in that update's `note:` line.
+3. **Read the ruleset file against your own workflow.** `uv run python tools/required_checks.py --print` shows
+   it. Each `context` must be a name your pull requests report: `gh pr checks <number>` on a recent pull request
+   lists them. Take out a name yours does not report (a required check that never reports blocks every merge),
+   and add `windows-latest`, or a leg of your own, where it runs on every pull request. Where the repository
+   already had a file of that name, the update left it alone.
+4. **A person applies it**, after the update's pull request has merged, from the default branch:
+   `uv run python tools/required_checks.py --apply`. It asks for the repository's `owner/name` before it sends
+   anything, and reads the ruleset back. Until then nothing has changed: a pull request with a red leg can still
+   be merged. On a plan whose private repositories have no rulesets, it prints what the forge said.
+   The tool reads the checks of one commit: the head of the open pull request of the branch you are on, or
+   else the default branch's head. With the seeded workflow that head reports both names (`commit messages`
+   as skipped). Where a required check of yours runs only on a pull request, the default branch's head never
+   reports it, and the tool stops, exit 1, naming the check: run it from the branch of an open pull request
+   whose checks have all reported, or pass `--force` where the name is right.
+5. **Check it.** `make check` passes, `--upstream` says `lock is current: 0.15.0 locked`, and, once step 4 is
+   done, `uv run python tools/required_checks.py` exits 0, run from the place step 4 was run from.
+
+## 0.15.1: the workflow's own four skills, and a builder check before a person reads a design or a spec
+
+0.15.1 is a patch: it adds managed files and fixes two seeds, and asks nothing of a repository. Four skills arrive
+with the update, each for a stage of [the workflow](workflow.md), in every enabled harness
+([PR #449](https://github.com/HogJonny-AMZN/ai-first-template/pull/449), [the spec](https://github.com/HogJonny-AMZN/ai-first-template/blob/v0.15.1/Docs/superpowers/specs/the-workflow-s-skills-are-the-template-s-own.md)):
+`think-it-through` (a request that is just the gist, up to a locked design), `write-a-plan` (an accepted spec, up to
+an accepted plan), `build-test-first` (a plan's tasks, or one change, each test seen to fail first) and
+`find-the-cause` (a failure, up to its cause). They are adapted from a skill pack under the MIT licence, and
+`.agents/skills/NOTICE.md` arrives with them: it holds the pack's copyright line and permission text, which the
+licence asks of every copy, so keep it where the skills are. Each skill links the standard that holds a rule in
+place of restating it, and where the two differ the standard stands. `workflow.md` gains one rule, **A design and
+a spec get a builder check before a person reads them**: a reviewer who has not seen the author's reasoning reads
+the document as the one who must build it, and with no such reviewer the check is said to be owed. Nothing checks
+it. The stages table names the skill at each stage that has one, and `AGENTS.md`'s *Skills and tools* lists the
+skills every repository has. One test of the framework's own, which times the journal's entry scan on two sizes
+of input, failed now and then on a machine running more processes than it has cores; it takes its measure up to
+three times, and its control still fails work that grows with the square. It gains no stage, and adds no finding
+name or framework ledger entry. A repository
+on 0.15.0 or older takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**Where a person already has such a pack installed for their harness**, there are now two voices at those four
+stages: the pack's, from the person's own settings, and the repository's. Nothing here removes or disables the
+pack. Where they differ, the repository's skill is the one written against its standards: the report for a gist
+ends in its recommendation, code written before its test is taken out and put back and not deleted, and a
+failure nobody can explain is written up and not wrapped in a retry.
+
+**A skill of your own with one of the four names** (`.agents/skills/think-it-through/` and so on) is in the
+update's way: it reports the file as existing and not in the lock. Rename yours before taking the update. To keep
+your text under the template's name, move it aside and commit that, take the update, and only then put it back as
+an override of the template's file: an override written before the update names a file the old lock does not
+have, which is an `override-unknown` finding, and the update starts by refusing a repository with a sync finding.
+
+**What the 0.14.0 section now says**, for a repository that followed it before 0.15.1
+([#448](https://github.com/HogJonny-AMZN/ai-first-template/issues/448); its other three points were answered in 0.15.0's repairs to the 0.13.0 and 0.14.0
+sections).
+
+- Step 7: a mark set from a hook in `tests/conftest.py` is found by searching for the test's name
+  (`git grep -n test_boundaries -- tests/`), not only for the decorator on the test.
+
+**Seeds it fixed.** Two, and they are project-owned, so the update leaves them alone: port each by hand as
+*Seeds it fixed* above says, from the release's copy under `payload/` at the tag `v0.15.1`.
+
+- The glossary: a new row, **Builder check**. `workflow.md`, which arrives with the update, uses the word.
+- The docs map, `Docs/README.md`: a new row, "Asking where a skill's text came from, or under what licence",
+  linking `.agents/skills/NOTICE.md`.
+
+1. **Take 0.15.1.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **Port the two seeds**, or pass over one that does not apply.
+3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.1 locked`.
+
+## 0.15.2: the journal rolls up into a week's report, and the review skill has a name of its own
+
+0.15.2 is a patch: it adds managed files, renames one skill, and fixes three seeds. It asks something by hand only of
+a repository that wrote beside the review skill or overrides it. It gains no stage, and adds no finding name or
+framework ledger entry. A repository on 0.15.1 or older takes the earlier releases' hand steps too, by *Several
+releases at once*.
+
+**What it holds.** Each arrives with the update unless it says otherwise.
+
+- **The journal rollup** ([PR #457](https://github.com/HogJonny-AMZN/ai-first-template/pull/457), [the spec](https://github.com/HogJonny-AMZN/ai-first-template/blob/v0.15.2/Docs/superpowers/specs/the-journal-rolls-up-into-a-week-s-report.md)), in the `journal` module:
+  `tools/journal_rollup.py` gathers the **rollup facts** for a week of the journal (Saturday to Friday, in UTC days)
+  or a range of days, and the `journal-rollup` skill drafts a report from them for the person who asked to edit. It
+  has no `make` target and is no stage of the gate. [tooling.md](tooling.md) has its section.
+- **The transient folder**, `.temp/` at the root: tool output that is never a record, a folder under it for each tool,
+  safe to delete whole. The rollup is its first user, and makes the folder ignore itself (a `.gitignore` of `*` in
+  it) where it has none. [tooling.md](tooling.md), *The transient folder*.
+- **The docs check reads a journal entry in one place**, for itself and the rollup. It prints what it printed
+  before.
+- **The review skill is `deliberate-review`**, no longer `local-review` ([PR #459](https://github.com/HogJonny-AMZN/ai-first-template/pull/459)): a person who keeps a
+  skill of their own named `local-review` saw one name with two bodies. The new name is the standards' word for the
+  step. The update removes the old folder's managed files, in `.agents/skills/` and in each mirror, and writes the
+  new folder; `AGENTS.md`, the pull request template, the definition of done and the skills that name it follow.
+- **A skill here wins over a plugin's skill or hook for the same step**, one sentence in `AGENTS.md`'s *Skills and
+  tools* ([PR #456](https://github.com/HogJonny-AMZN/ai-first-template/pull/456), [#455](https://github.com/HogJonny-AMZN/ai-first-template/issues/455)): where a plugin says to use its own skill first, the agent uses
+  the matching one here.
+
+**Where you wrote beside the review skill, or override it.** The update leaves what is yours in the old folder,
+which then names a skill that is no longer there:
+
+- **A `project.md`** of your own in `.agents/skills/local-review/` stays where it is. Move it beside the new skill
+  (`git mv .agents/skills/local-review/project.md .agents/skills/deliberate-review/project.md`), then `make
+  adapters`, which writes its mirror copies and removes the old ones.
+- **An override** of a file in `.agents/skills/local-review/`, or of its mirror copy, is taken out of
+  `framework.toml`, and the update's report lists it under *Overrides removed* as "no longer the template's: keep it
+  or delete it" and under *Left in place, no longer locked*; your file stays. Until you act, the docs check names a
+  broken link in the old `SKILL.md`, to the `references/rubric.md` the update removed. Carry your change into the
+  same file under `.agents/skills/deliberate-review/`, delete the old folder (`git rm -r
+  .agents/skills/local-review`), and run `make adapters`, which writes the new mirror copies and removes the old;
+  stage what it removed (`git add -u`), since an unstaged deletion is still in the index.
+  Then give the new file an override with your reason, and its mirror copy one too wherever you had one for the old:
+  the sync check names each copy that differs from the lock. Write the new overrides after the update, not before:
+  before it, they name files the old lock does not have.
+
+**Seeds it fixed.** Three, and they are project-owned, so the update leaves them alone: port each by hand as *Seeds
+it fixed* above says, from the release's copy under `payload/` at the tag `v0.15.2`.
+
+- `.gitignore`: a `.temp/` line, with the comment above it, and a `.mypy_cache/` line beside `.ruff_cache/`: an
+  editor running mypy in the background writes that cache beside the source, and one `git add -A` committed a cache
+  of 3,864 files ([#458](https://github.com/HogJonny-AMZN/ai-first-template/issues/458)).
+- The glossary: three new rows, **Journal rollup**, **Rollup facts** and **Transient folder**. `tooling.md` and the
+  skill, which arrive with the update, use them.
+- The docs map, `Docs/README.md`: a new row, "Writing up what a week's work came to", linking the skill.
+
+1. **Take 0.15.2.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **Where you wrote beside the review skill, or override it**, follow the paragraph above.
+3. **Port the three seeds**, or pass over one that does not apply.
+4. **Check it.** `make check` passes, `--upstream` says `lock is current: 0.15.2 locked`, and
+   `git ls-files | grep /skills/local-review/` lists nothing: not in `.agents/skills/`, and not in a mirror. It
+   reads the index, so stage the deletions first (`git add -u`), or it lists the mirror copies `make adapters`
+   removed from the disk.

@@ -33,7 +33,7 @@ reply that the checks and the reviews were not read, and read them from what the
    and `gh pr ready` after it. A later commit is staged and committed as step 5 says and pushed; the pull request
    already exists, so its description is brought up to date with `gh pr edit <n> --body-file <file>` rather than
    created again, and its checks are read (step 7) before `gh pr ready`.
-4. **The deliberate review** for a significant increment: run the `local-review` skill and paste its table into the pull
+4. **The deliberate review** for a significant increment: run the `deliberate-review` skill and paste its table into the pull
    request's *Review* section.
 5. **Stage named paths**, not `git add -A`, and read `git status` first: a generated file or an unrelated reformat does not
    belong in the commit. **Commit with a person's identity, never an agent's**: `git commit -s` when `project.json` has `signoff` true, no
@@ -52,6 +52,8 @@ reply that the checks and the reviews were not read, and read them from what the
    the body comes from a command run on the commit it names**, pasted, not recalled; read them again after each fix
    commit (the framework ledger's entry 46, *A fact in a pull request description written from memory*).
 7. **Read CI** on the pull request after pushing (`gh pr checks <n> --watch`): a claim of green comes after the run.
+   If the watch exits non-zero, read the checks once more without `--watch` before calling it a failure: the forge
+   erroring mid-watch exits the same way as a failed check.
 
 ## Assessing an automated review
 
@@ -65,6 +67,8 @@ gh api repos/<owner>/<repo>/pulls/<n>/reviews --jq '.[].body'      # review bodi
 gh api repos/<owner>/<repo>/issues/<n>/comments --jq '.[].body'    # issue-level comments
 gh pr checks <n> --watch
 ```
+
+A watch that exits non-zero is read once more without `--watch` before it is called a failure (*Read CI*, above).
 
 Read the review body for a "suppressed comments" section, if the reviewer has one, and assess those with the threads.
 

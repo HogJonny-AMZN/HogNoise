@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import posixpath
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -159,7 +160,8 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     files["Docs/sub/AGENTS.md"] = _doc()  # nested-instructions
     files["Docs/README.md"] += "[sub](sub/AGENTS.md)\n"
     files["Docs/journal/2026-10/2026-10-11-zed-0930.md"] = GOOD_SESSION  # journal-author (zed is not on the roster)
-    write_repo(tmp_path, files, framework=toml(extra=ROSTER))
+    rules = 'journal_rules_from = "2026-10-11"\n'  # journal-intent (that file has no intent lines)
+    write_repo(tmp_path, files, framework=toml(extra=rules + ROSTER))
     (tmp_path / "Docs" / "bad.md").write_bytes(b"\xff\xfe not utf-8")  # corpus
     ctx = cd.load_context(tmp_path)
     ctx = dataclasses.replace(ctx, branch_changed=frozenset({"src/thing.py"}))  # journal-branch
@@ -182,60 +184,25 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
         assert {f.check for f in found} == {name}, [str(f) for f in found]
 
 
-# --------------------------------------------------------------------------- the finding names retired in 0.13.0 (#401)
-@pytest.mark.parametrize(("old", "new"), [("row-ref", "ticket-ref"), ("row-kept", "ticket-kept")])
-def test_a_retired_finding_name_is_still_answered_for_one_release_and_says_it_is_retired(
-    old: str, new: str, caplog: pytest.LogCaptureFixture
-) -> None:
-    with caplog.at_level("WARNING", logger="tools.check_docs"):
-        assert old in cd.CHECKS
-        assert cd.CHECKS[old] is cd.CHECKS[new]
-        assert cd.CHECKS.get(old) is cd.CHECKS[new]
-        assert cd.check_named(old) == (new, cd.CHECKS[new])
-    retired = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert len(retired) == 4 and all(f"{old!r} is retired" in m and repr(new) in m for m in retired), retired
-
-
-def test_a_retired_finding_name_is_never_run_or_listed_as_a_check(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    # Iterating, keys and items give the current names only, and each retired name points at a current one: so a
-    # loop over CHECKS (run, the definition of done's comparison) never meets an old name.
-    assert set(cd.RETIRED_CHECKS).isdisjoint(list(cd.CHECKS)) and set(cd.RETIRED_CHECKS.values()) <= set(cd.CHECKS)
-    assert set(cd.RETIRED_CHECKS).isdisjoint(cd.CHECKS.keys()) and len(cd.CHECKS.items()) == len(list(cd.CHECKS))
+# --------------------------------------------------------------------------- finding names
+def test_run_runs_each_check_once_in_the_order_of_the_table(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level("INFO", logger="tools.check_docs"):
         found = cd.run(cd.load_context(write_repo(tmp_path, base_files())))
     ran = [m.split(":")[0].removeprefix("check ") for m in caplog.messages if m.startswith("check ")]
-    assert found == [] and ran == list(cd.CHECKS)  # run logs each check it runs: each current name once, no old one
+    assert found == [] and ran == list(cd.CHECKS)
 
 
-def _retired_names_overdue(version: str, retired: Mapping[str, str]) -> bool:
-    """The names 0.13.0 retired are answered for that release only: still in the table at 0.14.0 or later is overdue."""
-    major, minor = (int(part) for part in version.split(".")[:2])
-    return bool(retired) and (major, minor) >= (0, 14)
-
-
-def test_the_retired_finding_names_are_removed_by_0_14_0() -> None:
-    version = fc.load_framework(ROOT / "framework.toml").template_version
-    assert not _retired_names_overdue(version, cd.RETIRED_CHECKS), (
-        f"template {version} still answers {sorted(cd.RETIRED_CHECKS)}: remove RETIRED_CHECKS, as 0.13.0 promised"
-    )
-
-
-@pytest.mark.parametrize(
-    ("version", "retired", "overdue"),
-    [
-        ("0.13.0", {"row-ref": "ticket-ref"}, False),
-        ("0.13.9", {"row-ref": "ticket-ref"}, False),
-        ("0.14.0", {"row-ref": "ticket-ref"}, True),
-        ("0.14.0", {}, False),
-        ("1.0.0", {"row-ref": "ticket-ref"}, True),
-    ],
-)
-def test_the_removal_promise_is_overdue_exactly_from_0_14_0_while_a_name_remains(
-    version: str, retired: dict[str, str], overdue: bool
-) -> None:
-    assert _retired_names_overdue(version, retired) is overdue
+@pytest.mark.parametrize("old", ["row-ref", "row-kept"])
+def test_the_names_retired_in_0_13_0_are_no_longer_answered(old: str, caplog: pytest.LogCaptureFixture) -> None:
+    # 0.13.0 answered them for one release, with a warning; 0.14.0 looks a name up by one spelling again.
+    assert type(cd.CHECKS) is dict and not hasattr(cd, "RETIRED_CHECKS")
+    with caplog.at_level("WARNING", logger="tools.check_docs"):
+        assert old not in cd.CHECKS and cd.CHECKS.get(old) is None
+        with pytest.raises(KeyError):
+            cd.CHECKS[old]
+        with pytest.raises(KeyError):
+            cd.check_named(old)
+    assert caplog.records == []
 
 
 def test_a_current_finding_name_is_answered_without_a_warning_and_an_unknown_one_is_refused(
@@ -2684,6 +2651,20 @@ def test_a_tab_after_the_hashes_makes_an_entry_heading_too() -> None:
     assert _author_problems("**Summary:** s\n###\tOne\n**By:** @ada · **Agent:** x\n") == []
 
 
+@pytest.mark.parametrize("heading", ["###", "   ###", "###  ", "###\t"])
+def test_a_level_three_heading_with_no_title_is_an_entry_heading_too(heading: str) -> None:
+    below = f"**Building:** above\n{heading}\n**Done means:** below\n"
+    assert cd.session_intent(below).lines == (("Building", "above"),)
+    assert cd.session_summary(f"{heading}\n**Summary:** too late\n") is None
+    assert any("has no **By:**" in p for p in _author_problems(f"**Summary:** s\n{heading}\nNo by line.\n"))
+    assert cd.entry_headers(f"{heading}\n**By:** @ada · **Agent:** x\n") == [[(2, "**By:** @ada · **Agent:** x")]]
+
+
+@pytest.mark.parametrize("line", ["####", "###x", "###-", "    ###"])
+def test_more_hashes_a_word_against_them_or_a_code_indent_is_not_an_entry_heading(line: str) -> None:
+    assert cd.session_intent(f"{line}\n**Building:** b\n").lines == (("Building", "b"),)
+
+
 def test_every_login_in_a_long_said_by_line_is_read() -> None:
     session = "**Summary:** s\n### One\n**By:** @ada · **Agent:** x\n**Said by:** @ada," + " " * 1500 + "@zed\n"
     assert any("'@zed' is not on the roster" in p for p in _author_problems(session))
@@ -2707,6 +2688,35 @@ def _best_times(run_small: Callable[[], object], run_large: Callable[[], object]
     return best[0], best[1]
 
 
+#: How many times the growth measure is taken before work is said to grow faster than its input.
+GROWTH_ATTEMPTS = 3
+
+
+def _within_growth_limit(small: float, large: float) -> bool:
+    """Whether ``large`` seconds, for four times the input of ``small``, is under the limit: eight times, and
+    0.05s that a very short run is allowed for the clock. Linear work reads four and quadratic sixteen."""
+    return large < 8 * small + 0.05
+
+
+def _grows_in_proportion(
+    run_small: Callable[[], object], run_large: Callable[[], object], runs: int = 5
+) -> tuple[bool, str]:
+    """Whether ``run_large``, on four times the input, takes about four times as long and not sixteen; and what was
+    measured. The measure is taken up to ``GROWTH_ATTEMPTS`` times and one that fits is enough.
+
+    One measure is not enough on a busy machine. With more processes than cores, the long run's best sample is
+    held back more often than the short run's, and the ratio rises: on 2026-12-08, 48 processes on 24 cores
+    failed 8 of 144 single measures of a scan whose ratio alone is 4.2 (the worst read 30). The limit itself
+    has its own test below, on numbers, and a timed control."""
+    said = []
+    for _ in range(GROWTH_ATTEMPTS):
+        small, large = _best_times(run_small, run_large, runs)
+        said.append(f"{small:.3f}s and {large:.3f}s")
+        if _within_growth_limit(small, large):
+            return True, said[-1]
+    return False, "; ".join(said)
+
+
 def _sessions(entries: int) -> str:
     return "**Summary:** s\n" + "### A\n**By:** @ada · **Agent:** x\n\nProse.\n" * entries
 
@@ -2714,19 +2724,34 @@ def _sessions(entries: int) -> str:
 def test_the_entry_scan_grows_in_proportion_to_the_number_of_entries() -> None:
     small_text, large_text = _sessions(4000), _sessions(16000)
     assert _author_problems(small_text) == [] and _author_problems(large_text) == []
-    small, large = _best_times(lambda: _author_problems(small_text), lambda: _author_problems(large_text))
     # four times the entries: about four times the time; quadratic growth would be sixteen
-    assert large < 8 * small + 0.05, f"{small:.3f}s for 4,000 entries, {large:.3f}s for 16,000"
+    fits, said = _grows_in_proportion(lambda: _author_problems(small_text), lambda: _author_problems(large_text))
+    assert fits, f"for 4,000 and 16,000 entries, each attempt: {said}"
 
 
-def test_the_growth_measure_tells_quadratic_from_linear() -> None:
-    """The negative control: the same measure and limit fail a scan whose work grows with the square of its input."""
+def test_the_growth_limit_passes_four_times_and_fails_sixteen() -> None:
+    """The limit on numbers, so that no clock is in it: four times the input taking four times as long is within
+    it, and sixteen times as long is not, for a short run and for a long one."""
+    for small in (0.1, 1.0, 10.0):
+        assert _within_growth_limit(small, 4.2 * small), small
+        assert not _within_growth_limit(small, 16 * small), small
+    assert _within_growth_limit(0.001, 0.05)  # a run too short to time: the 0.05s allowance is what passes it
+
+
+def test_the_growth_measure_fails_work_that_grows_with_the_square() -> None:
+    """The timed control: the measure, with its attempts, fails a scan whose work grows with the square of its
+    input.
+
+    The large input is eight times the small and not four, so the work is sixty-four times and not sixteen. A
+    control passes when no attempt fits, so each further attempt is a further chance for one slow small sample
+    to make it fail: at 800 and 3,200 the limit's 0.05s left it 1.6 times to spare, and it failed once in the
+    gate on 2026-12-08. At 400 and 3,200 the small run has to read seven times its time for that."""
 
     def quadratic(n: int) -> int:
         return sum(1 for _ in range(n) for _ in range(n))
 
-    small, large = _best_times(lambda: quadratic(1000), lambda: quadratic(4000), runs=3)  # large well over the 0.05s
-    assert not large < 8 * small + 0.05, f"{small:.3f}s for 1,000, {large:.3f}s for 4,000: the limit would pass it"
+    fits, said = _grows_in_proportion(lambda: quadratic(400), lambda: quadratic(3200), runs=3)
+    assert not fits, f"for 400 and 3,200: {said}: the limit would pass it"
 
 
 # --------------------------------------------------------------------------- ADR ids and adr-duplicate (dated ADRs)
@@ -5105,3 +5130,778 @@ def test_records_are_not_judged_when_terms_dirs_is_wide_enough_to_hold_them(tmp_
     root = write_repo(tmp_path, files, framework=toml(extra='[docs]\nterms_dirs = ["Docs"]\n'))
     found = cd.check_landed_docs(cd.load_context(root))
     assert [f.location for f in found] == ["Docs/notes.md:3"]
+
+
+# --------------------------------------------------------------------------- status_exempt, read the other way round
+DEFAULT_EXEMPT = fc.DocsConfig().status_exempt[0]
+
+
+def exempting(*paths: str) -> str:
+    """A ``framework.toml`` whose ``status_exempt`` is the framework's default entry and ``paths``."""
+    listed = ", ".join(f'"{p}"' for p in (DEFAULT_EXEMPT, *paths))
+    return toml(extra=f"[docs]\nstatus_exempt = [{listed}]\n")
+
+
+def linked(files: dict[str, str], **docs: str) -> dict[str, str]:
+    """``files`` with each ``Docs/<name>.md`` added and linked from the docs map, so only its status is in question."""
+    for name, body in docs.items():
+        files[f"Docs/{name}.md"] = body
+        files["Docs/README.md"] += f"[{name}]({name}.md)\n"
+    return files
+
+
+def test_the_base_corpus_needs_its_default_exemption(tmp_path: Path) -> None:
+    # The control for every test below: the default entry's document has no status line, so the entry is needed.
+    ctx = cd.load_context(write_repo(tmp_path, base_files(), framework=exempting()))
+    assert [(e.path, e.state, e.default) for e in cd.status_exemptions(ctx)] == [(DEFAULT_EXEMPT, "needed", True)]
+    assert cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+
+
+def test_a_status_exempt_entry_that_names_no_file_is_a_finding(tmp_path: Path) -> None:
+    found = checks_of(tmp_path, base_files(), framework=exempting("Docs/gone.md"))
+    assert [(f.check, f.location) for f in found] == [("status", "Docs/gone.md")]
+    assert found[0].detail == (
+        "is in status_exempt but names no markdown file the check reads (the spelling is exact); remove it from the "
+        "list"
+    )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "docs/standards/one.md",  # the file is there under another spelling: it was never exempt by this one
+        "Docs/standards",  # a folder
+        "Docs/notes.txt",  # not markdown
+    ],
+)
+def test_an_entry_that_never_took_anything_out_is_the_same_finding(tmp_path: Path, entry: str) -> None:
+    files = {**base_files(), "Docs/notes.txt": "plain\n"}
+    found = checks_of(tmp_path, files, framework=exempting(entry))
+    assert [(f.check, f.location) for f in found] == [("status", entry)]
+
+
+def test_an_unreadable_exempt_file_is_not_called_missing(tmp_path: Path) -> None:
+    root = write_repo(tmp_path, linked(base_files(), old="x"), framework=exempting("Docs/old.md"))
+    (root / "Docs/old.md").write_bytes(b"\xff\xfe")
+    ctx = cd.load_context(root)
+    assert [f for f in cd.run(ctx) if f.check == "status"] == []  # the corpus check reports it
+    assert cd.exemption_warnings(ctx) == []  # and what cannot be read is not called unneeded either
+    assert [e.state for e in cd.status_exemptions(ctx) if e.path == "Docs/old.md"] == ["unreadable"]
+    assert "  cannot be read, so it was not checked (1)" in cd.exempt_report(ctx)
+
+
+def test_an_entry_in_a_folder_that_cannot_be_listed_is_not_called_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = linked(base_files())
+    files["Docs/locked/old.md"] = "# Old\n\nNo status.\n"
+    files["Docs/README.md"] += "[old](locked/old.md)\n"
+    root = write_repo(tmp_path, files, framework=exempting("Docs/locked/old.md"))
+    control = cd.load_context(root)
+    assert [e.state for e in cd.status_exemptions(control) if e.path == "Docs/locked/old.md"] == ["needed"]
+    real = os.scandir
+
+    def refusing(where="."):
+        if str(where).replace("\\", "/").endswith("Docs/locked"):
+            raise PermissionError(13, "Permission denied", str(where))
+        return real(where)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+    ctx = cd.load_context(root)
+    assert "Docs/locked" in ctx.unreadable and not ctx.has("Docs/locked/old.md")  # the folder, not the file
+    assert [e.state for e in cd.status_exemptions(ctx) if e.path == "Docs/locked/old.md"] == ["unreadable"]
+    assert [f for f in cd.check_status(ctx) if f.location == "Docs/locked/old.md"] == []
+    assert cd.exemption_warnings(ctx) == []
+
+
+def test_an_entry_that_keeps_a_wrong_copy_of_the_status_unread_is_needed_and_says_where(tmp_path: Path) -> None:
+    # The document has its line, so `status` asks nothing of it; but the entry also stops `status-copy` reading what
+    # other documents say its status is, and removing the entry would turn the run red there.
+    one = "Docs/standards/one.md"
+    wrong = base_files()
+    wrong["Docs/README.md"] += "[one](standards/one.md) (Proposed)\n"
+    ctx = cd.load_context(write_repo(tmp_path / "wrong", wrong, framework=exempting(one)))
+    assert cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+    (entry,) = [e for e in cd.status_exemptions(ctx) if e.path == one]
+    assert entry.state == "needed" and len(entry.reasons) == 1, entry
+    assert (
+        entry.reasons[0].startswith("status-copy: Docs/README.md:") and f"{cd._COPY_BESIDE} {one}, " in entry.reasons[0]
+    )
+    bare = findings_of(write_repo(tmp_path / "bare", wrong, framework=exempting()))
+    assert [f"{f.check}: {f.location}: {f.detail}" for f in bare] == list(entry.reasons)  # the report said exactly this
+    # the ordinary run reads the copies only for an entry it would otherwise warn of, and reaches the same verdict
+    quick = {e.path: e.state for e in cd.status_exemptions(ctx, every_reason=False)}
+    assert quick == {e.path: e.state for e in cd.status_exemptions(ctx)}
+    # the control: a copy that agrees holds nothing back, and a wrong copy of another document is not this entry's
+    right = base_files()
+    right["Docs/README.md"] += "[one](standards/one.md) (Accepted)\n"
+    agreed = cd.load_context(write_repo(tmp_path / "right", right, framework=exempting(one)))
+    assert [e.state for e in cd.status_exemptions(agreed) if e.path == one] == ["unneeded"]
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        ("# Old\n\nNo status here.\n", "status: no `**Status:**` line"),
+        ("# Old\n\n**Status:** Approved.\n", "status: status 'Approved' is not one of"),
+        ("# Old\n\n**Status:** Superseded.\n", "status: Superseded, but the line does not say by what"),
+        ("# Old\n\n**Status:** Living.\n" + "\n" * 14 + "**Status:** Accepted.\n", "single-status: declares"),
+    ],
+)
+def test_an_entry_a_check_still_needs_is_neither_a_finding_nor_a_warning(
+    tmp_path: Path, body: str, reason: str
+) -> None:
+    root = write_repo(tmp_path, linked(base_files(), old=body), framework=exempting("Docs/old.md"))
+    ctx = cd.load_context(root)
+    assert cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+    (entry,) = [e for e in cd.status_exemptions(ctx) if e.path == "Docs/old.md"]
+    assert entry.state == "needed" and len(entry.reasons) == 1 and entry.reasons[0].startswith(reason), entry
+    # the same document without its entry is refused for that reason: the entry is what holds it back
+    bare = write_repo(tmp_path / "bare", linked(base_files(), old=body), framework=exempting())
+    assert [f"{f.check}: {f.detail}".startswith(reason) for f in findings_of(bare)] == [True]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "Docs/standards/one.md",  # governed, and it has its status line: the entry holds nothing back
+        "README.md",  # outside every governed directory: it was never asked for a status
+        f"Docs/journal/{TODAY}-session-01.md",  # a session file: exempt by what it is
+    ],
+)
+def test_an_entry_that_holds_nothing_back_is_a_warning_and_the_run_still_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], entry: str
+) -> None:
+    root = write_repo(tmp_path, base_files(), framework=exempting(entry))
+    ctx = cd.load_context(root)
+    assert cd.run(ctx) == []
+    assert [e.state for e in cd.status_exemptions(ctx) if e.path == entry] == ["unneeded"]
+    assert cd.main([str(root)]) == 0
+    out = capsys.readouterr().out
+    assert f"status: warning: {entry}: " in out and "status_exempt" in out and "no drift" in out
+    assert out.count("warning") == 1  # the default entry, which a check needs, is not warned about
+
+
+def test_a_document_that_loses_its_line_again_after_its_entry_is_removed_is_refused(tmp_path: Path) -> None:
+    # What the warning is for (#408): while the entry stays, the document can lose its status with no finding.
+    lost = {"Docs/standards/one.md": "# One\n\nNo status any more.\n"}
+    kept = write_repo(tmp_path / "kept", {**base_files(), **lost}, framework=exempting("Docs/standards/one.md"))
+    assert findings_of(kept) == []
+    removed = write_repo(tmp_path / "removed", {**base_files(), **lost}, framework=exempting())
+    assert [(f.check, f.location) for f in findings_of(removed)] == [("status", "Docs/standards/one.md")]
+
+
+def test_the_default_entry_is_never_reported_as_missing_or_unneeded(tmp_path: Path) -> None:
+    # A repository did not write the default, so it is not told to remove it: with no decisions index at all...
+    ctx = cd.load_context(write_repo(tmp_path / "a", base_files()))
+    gone = dataclasses.replace(
+        ctx,
+        files=tuple(f for f in ctx.files if f != DEFAULT_EXEMPT),
+        texts={k: v for k, v in ctx.texts.items() if k != DEFAULT_EXEMPT},
+    )
+    assert [e.state for e in cd.status_exemptions(gone)] == ["missing"]
+    assert cd.check_status(gone) == [] and cd.exemption_warnings(gone) == []
+    assert cd.exempt_report(gone) == [
+        "status_exempt: 1 entry",
+        "  the framework's default, with nothing to hold back here: nothing to do (1)",
+        f"    {DEFAULT_EXEMPT}",
+    ]
+    # ...and with an index that carries a status line of its own.
+    files = base_files()
+    files[DEFAULT_EXEMPT] = files[DEFAULT_EXEMPT].replace("# Decisions\n", "# Decisions\n\n**Status:** Living.\n")
+    has = cd.load_context(write_repo(tmp_path / "b", files))
+    assert [e.state for e in cd.status_exemptions(has)] == ["unneeded"]
+    assert cd.run(has) == [] and cd.exemption_warnings(has) == []
+    assert cd.exempt_report(has) == [
+        "status_exempt: 1 entry",
+        "  the framework's default, with nothing to hold back here: nothing to do (1)",
+        f"    {DEFAULT_EXEMPT}",
+    ]  # not "remove"
+
+
+def test_the_ordinary_run_does_not_read_the_copies_when_no_entry_depends_on_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Measured: two extra passes of status-copy over every document cost a second on a repository of some hundred.
+    # An entry is asked for with two passes over the documents that name its file, and only when it has to be.
+    calls: list[int] = []
+    real = cd.check_status_copy
+    monkeypatch.setattr(cd, "check_status_copy", lambda ctx, only=None: calls.append(1) or real(ctx, only))
+    needed = cd.load_context(
+        write_repo(tmp_path / "a", linked(base_files(), old="# O\n"), framework=exempting("Docs/old.md"))
+    )
+    assert cd.exemption_warnings(needed) == [] and calls == []
+    idle = cd.load_context(write_repo(tmp_path / "b", base_files(), framework=exempting("Docs/standards/one.md")))
+    assert len(cd.exemption_warnings(idle)) == 1 and len(calls) == 2
+    del calls[:]
+    assert cd.exempt_report(needed) and len(calls) == 4  # the report gives every reason: two entries, two each
+
+
+def test_an_empty_exemption_list_has_nothing_to_report(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    files = base_files()
+    files[DEFAULT_EXEMPT] = files[DEFAULT_EXEMPT].replace("# Decisions\n", "# Decisions\n\n**Status:** Living.\n")
+    root = write_repo(tmp_path, files, framework=toml(extra="[docs]\nstatus_exempt = []\n"))
+    ctx = cd.load_context(root)
+    assert cd.status_exemptions(ctx) == [] and cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+    assert cd.main(["--exempt-report", str(root)]) == 0
+    assert capsys.readouterr().out.splitlines() == ["status_exempt: 0 entries"]
+
+
+def test_the_exempt_report_says_what_each_entry_holds_back_grouped_by_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = linked(
+        base_files(),
+        a="# A\n\n**Status:** Approved.\n",
+        b="# B\n\n**Status:** Approved by the owner.\n",
+        c="# C\n\n**Status:** Draft.\n",
+        d="# D\n\nNothing.\n",
+    )
+    entries = ("Docs/a.md", "Docs/b.md", "Docs/c.md", "Docs/d.md", "Docs/gone.md", "Docs/standards/one.md")
+    root = write_repo(tmp_path, files, framework=exempting(*entries))
+    before = (root / "framework.toml").read_bytes()
+    assert cd.main([str(root)]) == 1  # the entry that names no file is a finding of the ordinary run
+    ordinary = capsys.readouterr().out
+    assert "[status] Docs/gone.md: " in ordinary and "status: warning: Docs/standards/one.md: " in ordinary
+    assert cd.main(["--exempt-report", str(root)]) == 0  # the report changes no verdict and has none of its own
+    out = capsys.readouterr().out.splitlines()
+    assert (root / "framework.toml").read_bytes() == before
+    words = "|".join(cd.STATUS_WORDS)
+    window = cd.STATUS_WINDOW
+    assert out == [
+        "status_exempt: 7 entries",
+        f"  status: no `**Status:**` line in the first {window} lines (2)",
+        f"    {DEFAULT_EXEMPT}  (the framework's default)",
+        "    Docs/d.md",
+        f"  status: status 'Approved' is not one of {words} (2)",
+        "    Docs/a.md",
+        "    Docs/b.md",
+        "  holds no finding back: remove the entry (1)",
+        "    Docs/standards/one.md",
+        "  names no markdown file the check reads: remove the entry (1)",
+        "    Docs/gone.md",
+        f"  status: status 'Draft' is not one of {words} (1)",
+        "    Docs/c.md",
+    ]
+
+
+def test_the_exempt_report_cannot_run_on_a_bad_configuration_and_takes_the_flag_in_any_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_repo(tmp_path, base_files(), framework=exempting())
+    assert cd.main([str(root), "--exempt-report"]) == 0
+    assert cd.main(["-v", "--exempt-report", str(root)]) == 0
+    assert capsys.readouterr().out.count("status_exempt: 1 entry\n") == 2
+    assert cd.main(["--exempt-report", "--no-such-flag", str(root)]) == 2
+    assert "--exempt-report" in capsys.readouterr().err  # the usage line names the flag
+    (root / "framework.toml").write_text("this is not toml = = =", encoding="utf-8")
+    assert cd.main(["--exempt-report", str(root)]) == 2
+    assert "cannot run" in capsys.readouterr().err
+
+
+def test_an_entry_is_not_called_missing_when_the_root_itself_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The walk records the root as ".", which is no prefix of any path: every entry would be "missing", with the
+    # advice to remove entries nobody could look at.
+    old = "Docs/standards/old.md"
+    files = linked(base_files())
+    files[old] = "# Old\n\nNo status.\n"
+    files["Docs/README.md"] += "[old](standards/old.md)\n"
+    root = write_repo(tmp_path, files, framework=exempting(old))
+    real = os.scandir
+
+    def refusing(where="."):
+        if Path(where).resolve() == root.resolve():
+            raise PermissionError(13, "Permission denied", str(where))
+        return real(where)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+    ctx = cd.load_context(root)
+    assert "." in ctx.unreadable and not ctx.has(old)
+    assert [e.state for e in cd.status_exemptions(ctx) if e.path == old] == ["unreadable"]
+    assert not [f for f in cd.check_status(ctx) if "status_exempt" in f.detail]
+    assert cd.exemption_warnings(ctx) == []
+
+
+def test_two_entries_that_share_a_table_row_are_each_read_with_the_other_still_exempt(tmp_path: Path) -> None:
+    # status-copy reads a table cell beside the ONE governed link of its row. With the whole list emptied the row has
+    # two governed links and is not read, so both entries looked idle; but removing either alone leaves one governed
+    # link, and the run goes red. Each entry is asked for with the others in place, which is what removing it does.
+    one, two = "Docs/standards/one.md", "Docs/standards/two.md"
+    files = base_files()
+    files[two] = files[one].replace("One", "Two")
+    files["Docs/README.md"] += "[two](standards/two.md)\n\n| Documents | Status |\n| --- | --- |\n"
+    files["Docs/README.md"] += "| [one](standards/one.md) [two](standards/two.md) | Proposed |\n"
+    ctx = cd.load_context(write_repo(tmp_path / "both", files, framework=exempting(one, two)))
+    assert cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+    states = {e.path: e for e in cd.status_exemptions(ctx)}
+    assert states[one].state == states[two].state == "needed"
+    quick = {e.path: e.state for e in cd.status_exemptions(ctx, every_reason=False)}
+    assert quick[one] == quick[two] == "needed"
+    for removed, kept in ((one, two), (two, one)):
+        alone = findings_of(write_repo(tmp_path / removed.rsplit("/", 1)[1], files, framework=exempting(kept)))
+        told = [f"{f.check}: {f.location}: {f.detail}" for f in alone]
+        assert told and told == list(states[removed].reasons), (removed, told)
+    # the control: with both removed the row has two governed links and is not read, as before
+    assert findings_of(write_repo(tmp_path / "neither", files, framework=exempting())) == []
+
+
+def test_a_copy_is_found_when_the_link_to_the_entry_is_percent_encoded(tmp_path: Path) -> None:
+    # Only documents that name the entry's file are read again for it; a link may spell that name encoded.
+    spaced = "Docs/standards/my one.md"
+    files = base_files()
+    files[spaced] = files["Docs/standards/one.md"]
+    files["Docs/README.md"] += "[mine](standards/my%20one.md) (Proposed)\n"
+    ctx = cd.load_context(write_repo(tmp_path, files, framework=exempting(spaced)))
+    assert [e.state for e in cd.status_exemptions(ctx, every_reason=False) if e.path == spaced] == ["needed"]
+
+
+def test_a_copy_is_found_when_the_link_encodes_a_character_nothing_requires_encoding(tmp_path: Path) -> None:
+    # status-copy decodes a link's target, so %6Fne.md is one.md to it; the filter must not look for the two
+    # spellings it would write itself, or the entry is called unneeded and removing it turns the run red.
+    one = "Docs/standards/one.md"
+    files = base_files()
+    # in a document that names the file no other way: the index's own link would have it read anyway
+    files["Docs/handoffs/CURRENT.md"] += "[again](../standards/%6Fne.md) (Proposed)\n"
+    assert "one.md" not in files["Docs/handoffs/CURRENT.md"]
+    ctx = cd.load_context(write_repo(tmp_path / "exempt", files, framework=exempting(one)))
+    assert cd.run(ctx) == [] and cd.exemption_warnings(ctx) == []
+    for every in (True, False):
+        assert [e.state for e in cd.status_exemptions(ctx, every_reason=every) if e.path == one] == ["needed"]
+    # the control: without the entry the copy is a finding, so "needed" is the checks' own answer
+    alone = findings_of(write_repo(tmp_path / "alone", files, framework=exempting()))
+    assert [f.check for f in alone] == ["status-copy"], alone
+
+
+# --------------------------------------------------------------------------- the intent lines (journal-intent)
+RULES_DAY = "2026-10-10"
+RULES = f'journal_rules_from = "{RULES_DAY}"\n'
+INTENT_FILE = "Docs/journal/2026-10/2026-10-11-ada-0930.md"
+SOUND = {
+    "Building": "A linter for texture sets.",
+    "For and why": "Artists, who find a bad set only at import.",
+    "Done means": "A set with a missing map is named before it is imported.",
+    "This session": "The check for a missing map.",
+    "Outcome": "open",
+}
+
+
+def header(*lines: tuple[str, str]) -> str:
+    """A session file whose header holds ``lines`` (name, value) in that order, then one entry."""
+    body = "".join(f"**{name}:** {value}".rstrip() + "\n" for name, value in lines)
+    top = "# Session\n\n**Status:** Living.\n**Summary:** S.\n"
+    return f"{top}{body}\n### An entry\n**By:** @ada · **Agent:** none\n\nP.\n"
+
+
+def sound(**changed: str | None) -> str:
+    """The sound header with some values changed; ``None`` leaves that line out. Keys use ``_`` for a space."""
+    values = {**SOUND, **{key.replace("_", " "): value for key, value in changed.items()}}
+    return header(*[(name, value) for name, value in values.items() if value is not None])
+
+
+def intent_findings(tmp: Path, files: dict[str, str], *, extra: str = RULES, journal: str = "on") -> list[str]:
+    write_repo(tmp, {**base_files(), **files}, framework=toml(journal=journal, extra=extra))
+    return [f"{f.location}: {f.detail}" for f in findings_of(tmp) if f.check == "journal-intent"]
+
+
+def in_order(*details: str) -> list[str]:
+    """The findings of ``INTENT_FILE`` with these details, in the order the runner reports them (sorted)."""
+    return sorted(f"{INTENT_FILE}: {detail}" for detail in details)
+
+
+def test_the_reader_gives_the_lines_in_the_order_written_and_stops_at_the_first_entry() -> None:
+    text = header(("Building", "B"), ("This session", " one "), ("Outcome", "open"), ("Done means", ""))
+    text += "**Building:** below the first entry\n"
+    intent = cd.session_intent(text)
+    assert intent.lines == (("Building", "B"), ("This session", "one"), ("Outcome", "open"), ("Done means", ""))
+    assert intent.all("Building") == ("B",) and intent.all("For and why") == ()
+    assert intent.slices == (("one", "open"),)
+
+
+def test_the_reader_passes_over_a_fence_and_a_comment() -> None:
+    hidden = "```markdown\n**Building:** in a fence\n```\n<!-- **Building:** in a comment -->\n"
+    text = "# S\n\n" + hidden + "**Building:** real\n\n### E\n"
+    assert cd.session_intent(text).lines == (("Building", "real"),)
+
+
+def test_the_reader_matches_a_name_exactly() -> None:
+    text = "# S\n**building:** a\n**Building**: b\n** Building:** c\n**Buildings:** d\nBuilding: e\n  **Building:** f\n"
+    assert cd.session_intent(text).lines == (("Building", "f"),)
+
+
+@pytest.mark.parametrize(
+    ("order", "slices"),
+    [
+        ("", ()),
+        ("TO", (("t1", "o1"),)),
+        ("TOTO", (("t1", "o1"), ("t2", "o2"))),
+        ("TOO", (("t1", "o1"),)),  # the second outcome closes nothing
+        ("OT", (("t1", ""),)),  # an outcome before any slice is in no pair
+        ("TT", (("t1", ""), ("t2", ""))),
+        ("T", (("t1", ""),)),
+        ("O", ()),
+    ],
+)
+def test_the_slices_of_a_header(order: str, slices: tuple[tuple[str, str], ...]) -> None:
+    counts = {"T": 0, "O": 0}
+    lines = []
+    for letter in order:
+        counts[letter] += 1
+        lines.append(("This session", f"t{counts[letter]}") if letter == "T" else ("Outcome", f"o{counts[letter]}"))
+    assert cd.session_intent(header(*lines)).slices == slices
+
+
+def test_the_limit_of_a_header_line_is_the_summarys() -> None:
+    assert cd.HEADER_LINE_MAX == cd.SUMMARY_MAX == 200
+
+
+def test_a_sound_new_session_file_has_no_finding(tmp_path: Path) -> None:
+    assert intent_findings(tmp_path, {INTENT_FILE: sound()}) == []
+
+
+@pytest.mark.parametrize("extra", ["", 'journal_rules_from = "off"\n'])
+def test_with_no_day_or_off_nothing_is_found_and_no_other_check_changes(extra: str, tmp_path: Path) -> None:
+    files = {**base_files(), INTENT_FILE: header(("Outcome", "open")), "Docs/journal/2026-10-12-session-01.md": "# S\n"}
+    files["Docs/journal/README.md"] += "| 2026-10-12 | [S](2026-10-12-session-01.md) | s |\n"
+    with_key = findings_of(write_repo(tmp_path / "a", files, framework=toml(extra=extra)))
+    without = findings_of(write_repo(tmp_path / "b", files, framework=toml()))
+    assert [str(f) for f in with_key] == [str(f) for f in without]
+    assert not [f for f in with_key if f.check == "journal-intent"]
+    # the control: the same files with a day are refused, so the silence above is the key's
+    assert intent_findings(tmp_path / "c", files)
+
+
+def test_with_the_journal_module_off_nothing_is_found(tmp_path: Path) -> None:
+    assert intent_findings(tmp_path, {INTENT_FILE: header()}, journal="off") == []
+
+
+@pytest.mark.parametrize("name", list(SOUND))
+def test_each_line_missing_is_a_finding(name: str, tmp_path: Path) -> None:
+    found = intent_findings(tmp_path, {INTENT_FILE: sound(**{name.replace(" ", "_"): None})})
+    assert f"{INTENT_FILE}: no **{name}:** line before the first entry" in found
+    assert len(found) == (2 if name in ("This session", "Outcome") else 1), found  # the pair is broken too
+
+
+@pytest.mark.parametrize("name", list(SOUND))
+def test_each_line_empty_is_a_finding(name: str, tmp_path: Path) -> None:
+    found = intent_findings(tmp_path, {INTENT_FILE: sound(**{name.replace(" ", "_"): ""})})
+    assert found == [f"{INTENT_FILE}: **{name}:** is empty"]
+
+
+@pytest.mark.parametrize("name", list(SOUND))
+def test_each_line_is_held_to_the_limit(name: str, tmp_path: Path) -> None:
+    key = name.replace(" ", "_")
+    at = intent_findings(tmp_path / "at", {INTENT_FILE: sound(**{key: "x" * cd.HEADER_LINE_MAX})})
+    over = intent_findings(tmp_path / "over", {INTENT_FILE: sound(**{key: "x" * (cd.HEADER_LINE_MAX + 1)})})
+    assert at == []
+    assert over == [f"{INTENT_FILE}: **{name}:** is longer than {cd.HEADER_LINE_MAX} characters"]
+
+
+@pytest.mark.parametrize("name", ["Building", "For and why", "Done means"])
+def test_a_line_that_has_one_answer_appears_once(name: str, tmp_path: Path) -> None:
+    lines = [*SOUND.items(), (name, "another"), (name, "")]
+    found = intent_findings(tmp_path, {INTENT_FILE: header(*lines)})
+    assert found == in_order(f"**{name}:** is empty", f"**{name}:** appears 3 times: one answer each")
+
+
+def test_a_fault_is_reported_once_for_a_name_however_many_lines_have_it(tmp_path: Path) -> None:
+    lines = [("Building", ""), ("Building", ""), *list(SOUND.items())[1:]]
+    found = intent_findings(tmp_path, {INTENT_FILE: header(*lines)})
+    assert found == in_order("**Building:** is empty", "**Building:** appears 2 times: one answer each")
+
+
+PAIRS = "**This session:** and **Outcome:** come in pairs, the slice first; found: "
+
+
+@pytest.mark.parametrize(
+    ("order", "said"),
+    [
+        ("OT", "Outcome, This session"),
+        ("TTO", "This session, This session, Outcome"),
+        ("TOT", "This session, Outcome, This session"),
+        ("TOO", "This session, Outcome, Outcome"),
+    ],
+)
+def test_the_pairs_out_of_order_are_one_finding(order: str, said: str, tmp_path: Path) -> None:
+    pairs = [("This session", "a slice") if letter == "T" else ("Outcome", "open") for letter in order]
+    found = intent_findings(tmp_path, {INTENT_FILE: header(*list(SOUND.items())[:3], *pairs)})
+    assert found == [f"{INTENT_FILE}: {PAIRS}{said}"]  # and no finding for the open outcomes: the pairs cannot be told
+
+
+def test_a_file_with_neither_line_is_told_so_twice_and_not_about_pairs(tmp_path: Path) -> None:
+    found = intent_findings(tmp_path, {INTENT_FILE: sound(This_session=None, Outcome=None)})
+    assert found == in_order(
+        "no **This session:** line before the first entry", "no **Outcome:** line before the first entry"
+    )
+
+
+def two_slices(first: str, second: str) -> str:
+    slices = [("This session", "one"), ("Outcome", first), ("This session", "two"), ("Outcome", second)]
+    return header(*list(SOUND.items())[:3], *slices)
+
+
+@pytest.mark.parametrize("word", ["open", "Open", "OPEN", " open "])
+def test_an_earlier_outcome_still_open_is_a_finding(word: str, tmp_path: Path) -> None:
+    found = intent_findings(tmp_path, {INTENT_FILE: two_slices(word, "landed")})
+    assert found == [f"{INTENT_FILE}: the **Outcome:** of slice 1 is open, and a later slice was started"]
+
+
+@pytest.mark.parametrize("words", ["open.", "*open*", "open: waiting on review", "reopened", "landed"])
+def test_an_outcome_with_anything_else_in_it_is_not_open(words: str, tmp_path: Path) -> None:
+    later = {"Docs/journal/2026-10/2026-10-12-ada-0900.md": sound(Outcome="landed")}
+    assert intent_findings(tmp_path, {INTENT_FILE: two_slices(words, words), **later}) == []
+
+
+STILL = (
+    "**Outcome:** is still open, and @{login} has a session file dated {day}: say whether it landed and what is left"
+)
+
+
+def test_a_last_outcome_open_is_a_finding_once_the_same_login_has_a_later_day(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: sound(),
+        "Docs/journal/2026-10/2026-10-13-ada-0900.md": sound(Outcome="landed"),
+        "Docs/journal/2026-10/2026-10-12-ADA-0900.md": sound(Outcome="landed"),  # the same login, in another case
+    }
+    assert intent_findings(tmp_path, files) == [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+
+
+def test_a_last_outcome_open_is_no_finding_without_a_later_day_of_that_login(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: sound(),
+        "Docs/journal/2026-10/2026-10-11-ada-1500.md": sound(),  # the same day, later: two sessions may be open
+        "Docs/journal/2026-10/2026-10-12-bob-0900.md": sound(),  # another login
+        "Docs/journal/2026-10/2026-10-10-ada-0900.md": sound(Outcome="landed"),  # an earlier day
+        "Docs/journal/2026-10-12-ada-0900.md": sound(),  # misplaced: journal-index's, and not a later file here
+    }
+    assert intent_findings(tmp_path, files) == []
+
+
+def test_a_file_dated_before_the_day_is_not_read_but_counts_as_a_later_one(tmp_path: Path) -> None:
+    before = "Docs/journal/2026-10/2026-10-09-ada-0900.md"
+    assert intent_findings(tmp_path / "a", {before: header()}) == []
+    # a file dated before the rules' day is never a *later* file than one the rules read, so the other direction:
+    rules = 'journal_rules_from = "2026-10-11"\n'
+    files = {INTENT_FILE: sound(), "Docs/journal/2026-10/2026-10-12-ada-0900.md": header()}
+    found = intent_findings(tmp_path / "b", files, extra=rules)
+    assert f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}" in found
+
+
+def test_a_file_dated_on_the_day_is_read(tmp_path: Path) -> None:
+    on = "Docs/journal/2026-10/2026-10-10-ada-0900.md"
+    assert intent_findings(tmp_path, {on: sound(Building=None)}) == [
+        f"{on}: no **Building:** line before the first entry"
+    ]
+
+
+def test_what_the_reader_passes_over_is_not_a_line(tmp_path: Path) -> None:
+    hidden = "```markdown\n**Building:** fenced\n```\n<!-- **For and why:** commented -->\n"
+    text = sound(Building=None, For_and_why=None, Done_means=None).replace(
+        "**Summary:** S.\n", "**Summary:** S.\n" + hidden
+    )
+    text += "**Done means:** below the first entry\n"
+    found = intent_findings(tmp_path, {INTENT_FILE: text})
+    assert found == in_order(*[f"no **{name}:** line before the first entry" for name in list(SOUND)[:3]])
+
+
+def test_an_old_form_file_dated_on_or_after_the_day_is_journal_indexs_and_not_intents(tmp_path: Path) -> None:
+    files = base_files()
+    for day in ("2026-10-09", "2026-10-10", "2026-10-12"):
+        files[f"Docs/journal/{day}-session-01.md"] = "# S\n"
+        files["Docs/journal/README.md"] += f"| {day} | [S]({day}-session-01.md) | s |\n"
+    del files[f"Docs/journal/{TODAY}-session-01.md"]
+    files["Docs/journal/README.md"] = files["Docs/journal/README.md"].replace(
+        f"| {TODAY} | [Session 01]({TODAY}-session-01.md) | start |\n", ""
+    )
+    files["Docs/handoffs/CURRENT.md"] = files["Docs/handoffs/CURRENT.md"].replace(TODAY, "2026-10-09")
+    found = findings_of(write_repo(tmp_path / "on", files, framework=toml(extra=RULES)))
+    said = (
+        f"a session file dated {RULES_DAY} or later is named YYYY-MM-DD-<login>-HHMM.md, in its month folder "
+        "(checks.journal_rules_from in framework.toml)"
+    )
+    assert [str(f) for f in found] == [
+        f"[journal-index] Docs/journal/2026-10-10-session-01.md: {said}",
+        f"[journal-index] Docs/journal/2026-10-12-session-01.md: {said}",
+    ]
+    assert findings_of(write_repo(tmp_path / "off", files, framework=toml())) == []
+
+
+def test_an_old_form_file_with_a_day_that_is_not_real_gets_the_existing_finding_alone(tmp_path: Path) -> None:
+    files = base_files()
+    files["Docs/journal/2026-99-99-session-01.md"] = "# x\n"
+    files["Docs/journal/README.md"] += "[x](2026-99-99-session-01.md)\n"
+    # the day is after the seed's own old-form file, and before 2026-99-99 as text: only a real day is compared
+    rules = 'journal_rules_from = "2026-10-12"\n'
+    found = [f.detail for f in findings_of(write_repo(tmp_path, files, framework=toml(extra=rules)))]
+    assert found == ["2026-99-99 is not a real day"]
+
+
+def test_journal_intent_is_a_check_the_runner_knows() -> None:
+    assert "journal-intent" in cd.CHECKS
+
+
+def test_a_later_file_that_cannot_be_decoded_is_the_corpus_finding_and_not_a_later_file(tmp_path: Path) -> None:
+    later = "Docs/journal/2026-10/2026-10-12-ada-0900.md"
+    files = {INTENT_FILE: sound(), later: sound(Outcome="landed")}
+    assert intent_findings(tmp_path / "read", files) == in_order(STILL.format(login="ada", day="2026-10-12"))
+    root = write_repo(tmp_path / "unread", {**base_files(), **files}, framework=toml(extra=RULES))
+    (root / later).write_bytes(b"\xff\xfe not utf-8")
+    found = findings_of(root)
+    assert [f.location for f in found if f.check == "corpus"] == [later]  # the run is red for it, never silent
+    assert [str(f) for f in found if f.check == "journal-intent"] == []  # and it is not counted as a later file
+
+
+def test_a_file_that_cannot_be_decoded_is_the_corpus_finding_and_is_not_judged(tmp_path: Path) -> None:
+    assert len(intent_findings(tmp_path / "read", {INTENT_FILE: header()})) == len(cd.INTENT_NAMES)
+    root = write_repo(tmp_path / "unread", {**base_files(), INTENT_FILE: header()}, framework=toml(extra=RULES))
+    (root / INTENT_FILE).write_bytes(b"\xff\xfe not utf-8")
+    found = findings_of(root)
+    assert [f.location for f in found if f.check == "corpus"] == [INTENT_FILE]
+    assert [str(f) for f in found if f.check == "journal-intent"] == []
+
+
+@pytest.mark.parametrize("word", ["OPEN", "Open", " open "])
+def test_a_last_outcome_open_in_any_case_is_a_finding_once_there_is_a_later_day(word: str, tmp_path: Path) -> None:
+    files = {INTENT_FILE: sound(Outcome=word), "Docs/journal/2026-10/2026-10-12-ada-0900.md": sound(Outcome="landed")}
+    assert intent_findings(tmp_path, files) == in_order(STILL.format(login="ada", day="2026-10-12"))
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        (RULES, f"journal rules from {RULES_DAY}"),
+        ('journal_rules_from = "off"\n', "journal rules off"),
+        ("", "no journal rules day"),
+    ],
+)
+def test_the_log_says_which_day_the_journal_rules_run_from(
+    extra: str, said: str, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = write_repo(tmp_path, {**base_files(), INTENT_FILE: header()}, framework=toml(extra=extra))
+    with caplog.at_level("DEBUG", logger="tools.check_docs"):
+        cd.run(cd.load_context(root))
+    read = [m for m in caplog.messages if m.startswith("read ") and "framework.toml" in m]
+    assert len(read) == 1 and said in read[0]
+    held = [m for m in caplog.messages if m.startswith("journal-intent: held")]
+    assert held == (["journal-intent: held 1 new session file(s) to the intent lines"] if extra == RULES else [])
+
+
+# -------------------------------------------------------------------------
+# the readers the journal rollup uses: one entry at a time, a ``none`` and its reason, a ticket id by its shape
+ENTRIES_TEXT = (
+    "# Session\n"
+    "**Summary:** s\n"
+    "\n"
+    "### One\n"
+    "\n"
+    "**By:** @ada · **Agent:** x\n"
+    "**Board:** none (a nit)\n"
+    "**Board:** [`t`](../../plan/board/2026-01-01-t.md)\n"
+    "\n"
+    "Body one.\n"
+    "```text\n"
+    "### not an entry\n"
+    "```\n"
+    "### Two\n"
+    "No by line.\n"
+    "**Board:** none (in a body)\n"
+    "###   Three  \n"
+    "**By:** ada\n"
+    "**Said by:** @bob\n"
+    "\n"
+    "tail\n"
+)
+
+
+def test_entry_headers_gives_what_it_gave_before_the_entry_reader() -> None:
+    # captured from entry_headers as it was before journal_entries, over this text
+    assert cd.entry_headers(ENTRIES_TEXT) == [
+        [
+            (6, "**By:** @ada · **Agent:** x"),
+            (7, "**Board:** none (a nit)"),
+            (8, "**Board:** [`t`](../../plan/board/2026-01-01-t.md)"),
+        ],
+        [(18, "**By:** ada"), (19, "**Said by:** @bob")],
+    ]
+
+
+def test_journal_entries_gives_each_entry_its_title_lines_and_header() -> None:
+    one, two, three = cd.journal_entries(ENTRIES_TEXT)
+    assert (one.title, one.line, one.last_line) == ("One", 4, 13)
+    assert (two.title, two.line, two.last_line) == ("Two", 14, 16)
+    assert (three.title, three.line, three.last_line) == ("Three", 17, 21)
+    assert one.header == (
+        "**By:** @ada · **Agent:** x",
+        "**Board:** none (a nit)",
+        "**Board:** [`t`](../../plan/board/2026-01-01-t.md)",
+    )
+    assert one.header_lines == (6, 7, 8)
+    assert (two.header, two.header_lines) == ((), ())
+    assert three.header_lines == (18, 19)
+
+
+def test_journal_entries_says_whether_the_by_line_was_read() -> None:
+    one, two, three = cd.journal_entries(ENTRIES_TEXT)
+    assert (one.by, one.logins) == ("read", ("ada",))
+    assert (two.by, two.logins) == ("absent", ())
+    assert (three.by, three.logins) == ("malformed", ())
+    (both,) = cd.journal_entries("### Pair\n**By:** @ada, @bob-2 · **Agent:** x\n")
+    assert (both.by, both.logins) == ("read", ("ada", "bob-2"))
+
+
+def test_journal_entries_gives_every_board_line_of_the_header_and_none_of_the_body() -> None:
+    one, two, three = cd.journal_entries(ENTRIES_TEXT)
+    assert one.board == ("none (a nit)", "[`t`](../../plan/board/2026-01-01-t.md)")
+    assert two.board == ()
+    assert three.board == ()
+
+
+def test_journal_entries_of_a_file_with_no_entry_is_empty_and_a_last_entry_ends_at_the_last_line() -> None:
+    assert cd.journal_entries("# Session\n**Summary:** s\n") == []
+    assert cd.journal_entries("") == []
+    (only,) = cd.journal_entries("### A\n\n\n")
+    assert (only.line, only.last_line) == (1, 3)
+
+
+@pytest.mark.parametrize(
+    ("value", "reason"),
+    [
+        ("none (a nit)", "a nit"),
+        ("  None (  a small patch ) ", "a small patch"),
+        ("none ()", None),
+        ("none (   )", None),
+        ("none", None),
+        ("none, really", None),
+        ("[`t`](2026-01-01-t.md)", None),
+        ("", None),
+    ],
+)
+def test_none_reason_is_the_text_in_the_parentheses(value: str, reason: str | None) -> None:
+    assert cd.none_reason(value) == reason
+
+
+@pytest.mark.parametrize(
+    ("destination", "ticket"),
+    [
+        ("2026-01-01-a-ticket.md", "2026-01-01-a-ticket"),
+        ("../../plan/board/2026-01-01-a-ticket.md", "2026-01-01-a-ticket"),
+        ("board/2026-01-01-a-ticket.md#the-part", "2026-01-01-a-ticket"),
+        ("2026-01-01-a-ticket.md?plain=1", "2026-01-01-a-ticket"),
+        ("https://example.com/board/2026-01-01-a-ticket.md", None),
+        ("//example.com/2026-01-01-a-ticket.md", None),
+        ("board/2026-01-01-a%2Dticket.md", None),
+        ("%2E%2E/2026-01-01-a-ticket.md", None),
+        ("BOARD.md", None),
+        ("../../x.md", None),
+        ("board\\2026-01-01-a-ticket.md", None),
+        ("2026-01-01-a-ticket.md/", None),
+        ("", None),
+    ],
+)
+def test_ticket_id_shape_reads_a_name_and_never_a_path(destination: str, ticket: str | None) -> None:
+    assert cd.ticket_id_shape(destination) == ticket
+
+
+def test_is_open_is_the_one_word_in_any_case() -> None:
+    assert cd.is_open(" Open ") and not cd.is_open("open, with a note") and not cd.is_open("")

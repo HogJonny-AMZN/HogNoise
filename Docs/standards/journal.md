@@ -31,7 +31,9 @@ Makefile is the project's own file, so a repository that predates the target add
   test is whether someone reading it later could reconstruct *why*, not just *what*.
 - **Beliefs that changed** are the most valuable content: what was believed, what contradicted it, what is true now.
 - End an entry with a trailing arrow (`→`) linking the durable artifact it produced, when there is one.
-- A session that crosses midnight closes its file with `**Continued in:**` and opens the next day's with `**Preceded by:**`. The
+- A session that crosses midnight closes its file with `**Continued in:**` and opens the next day's with `**Preceded by:**`,
+  and writes `continued`, or its own words, in the first file's last `Outcome:` (under [the intent rules](#the-intent-rules),
+  left `open` it is a finding once the next day's file exists). The
   next day's file is named for the time it opens, in UTC, since the session's start falls on the day before. The
   split is never retroactive: entries are not moved between files. Two sessions on one day carry `**Ran in parallel with:**`.
 - The journal is history: nothing in it is rewritten to match what is true now. A later file corrects an earlier one.
@@ -54,10 +56,11 @@ Two name forms are session files, and every check that finds them recognises bot
 | Form | Name | Author | Index |
 | --- | --- | --- | --- |
 | New | `YYYY-MM/YYYY-MM-DD-<login>-HHMM.md`: in the **month folder** of its day, the author's GitHub login (1 to 39 letters, digits or single hyphens), and the session's start in **UTC** (a session continued from the day before: the time this file opens) | Named in each entry, checked against the roster | None: the directory listing is the index |
-| Old | `YYYY-MM-DD-session-NN.md`, at the top of the journal directory | The owner | A row in the table in the journal README |
+| Old | `YYYY-MM-DD-session-NN.md`, at the top of the journal directory. Refused for a file dated on or after the day in `checks.journal_rules_from`, when `framework.toml` has one ([The intent rules](#the-intent-rules)) | The owner | A row in the table in the journal README |
 
 Use the new form for a new file, under its month folder (`Docs/journal/2026-11/` for a file dated in November 2026; make the
-folder when the month starts). The old form stays valid at the top and is never renamed or moved, so no link moves. The two
+folder when the month starts); with a day in `checks.journal_rules_from`, `journal-index` refuses an old-form file dated
+that day or later. The old form stays valid at the top for every file dated before it, and is never renamed or moved, so no link moves. The two
 cannot be confused: the old ends `-session-` and two digits, the new a hyphen and four. A `journal-index` finding: a file that
 starts with a date and is neither form, a time that is not a time (`2460`), a day that is not a day, a new-form file outside its
 month folder (at the top, or under another month), an old-form file inside one, anything else inside one, a month folder that
@@ -71,6 +74,11 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 
 **Status:** Living (append-only within the session).
 **Summary:** One line, at most 200 characters: what this session decided or found.
+**Building:** What the thing is.
+**For and why:** Who it serves, and the problem they have.
+**Done means:** The end state someone could observe.
+**This session:** The slice this session means to move.
+**Outcome:** open
 **Preceded by:** a link to the previous file.   <- optional; **Ran in parallel with:** likewise
 
 ### A heading
@@ -82,6 +90,17 @@ Prose. A quote is tagged at the start of its line: @login: "what was said".
 ```
 
 - **`Summary:`** is a header line, before the first `###`. It is the link text on the rendered page.
+- The five **intent lines** are header lines too, each one line of at most 200 characters, written when the session
+  starts and before its first entry ([The intent rules](#the-intent-rules) says from when they are checked):
+  - **`Building:`** what the thing is, in the words a newcomer would understand.
+  - **`For and why:`** who it serves, and the problem they have.
+  - **`Done means:`** the end state someone could observe. Copy these three from the session before, and change
+    one when the answer has changed: that change is itself worth an entry.
+  - **`This session:`** the slice this session means to move.
+  - **`Outcome:`** how that slice ended. Write the bare word `open` when the session starts, and replace it when
+    the slice ends: what landed, and what is left.
+- A session that moves on to **another slice** adds a second `This session:` and `Outcome:` pair below the first,
+  after writing the first one's outcome. The rendered page has a row for each slice.
 - An **entry** is a `###` section. Its first non-blank line is the `By:` line; `·` (U+00B7) separates `By` from `Agent`. `Agent:`
   is free text and may be `none`; it is never read beyond being present. **An agent is a tool, not a person**: it never appears in
   `By:` or `Said by:`.
@@ -90,6 +109,49 @@ Prose. A quote is tagged at the start of its line: @login: "what was said".
   the board page lists the entry under the ticket.
 - A pairing session lists both people in `By:`. Several people may write in one file only by editing an entry they author.
 - `@login:` at the start of a line tags a quote; write a doc tag such as `@param:` inside code or not at the start of a line.
+
+## The intent rules
+
+A session file that says only what was done cannot be held against what the session meant to do. So a new session
+file opens with five **intent lines** in its header, and two findings hold it to them.
+
+**The key.** `framework.toml` says from which day, in its `[checks]` table:
+
+```toml
+[checks]
+handoff_max_lines = 150
+journal_rules_from = "2026-12-10"   # a quoted day, or "off"
+```
+
+- **A day** (quoted, `YYYY-MM-DD`): the rules are on from that day, when the `journal` module is on.
+- **`"off"`**: the rules are silent, and an update leaves the line alone.
+- **No key**: the rules are silent too. `init new` and `init adopt` write the key into a `framework.toml` they
+  create, as the day after the run. An update adds it, as the day after the update, to a repository whose
+  `journal` module is on and whose file has no key, and says so in a `note:` line; where it cannot add the line by
+  a plain edit (a `checks` table written inline) it says that instead, and the line is added by hand. The
+  update that first brings this rule is run by the repository's older tool, which does not add it: that
+  release's hand steps in [updating.md](updating.md) say to add the line, and the next update adds it where it
+  is still missing.
+
+A **new session file** is a session file in its place whose name's date is that day or later. Files dated before it
+are never read by these rules, so the day is a start and nothing earlier is rewritten.
+
+**The two findings**, both from the docs check and both silent without a day:
+
+- **`journal-index`**: an old-form file (`YYYY-MM-DD-session-NN.md`) dated that day or later. From the day, a
+  session file is in the new form.
+- **`journal-intent`**, at each new-form file dated that day or later, when:
+  - one of the five lines is not in the header, has nothing after its name, or is longer than 200 characters (the
+    summary's limit);
+  - `Building`, `For and why` or `Done means` is there more than once;
+  - the `This session` and `Outcome` lines do not come in pairs, the slice first;
+  - the `Outcome` of a slice that is not the last is `open`: a later slice was started, so say how that one ended;
+  - the last `Outcome` is `open`, and the same login has a session file dated on a later day: go back and say
+    whether it landed and what is left. A later file on the same day does not count, since two sessions may be
+    open at once.
+
+`open` is the bare word, in any case; `open: waiting on review` is an outcome with something in it. A line inside a
+code fence or an HTML comment, or below the first `###` entry, is not a header line. Neither finding needs a roster.
 
 ## The roster
 

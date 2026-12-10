@@ -10,7 +10,8 @@ Package: tools/render_journal_index
 
 The page lists the journal's new-form session files (``YYYY-MM-DD-<login>-HHMM.md``, each in its month folder
 ``YYYY-MM/``; one left at the top is listed too, and the docs check says where it belongs) as a table, newest first by
-date, time and login, with each file's ``**Summary:**`` line as the link text, and points at the table in the journal's
+date, time and login, with each file's ``**Summary:**`` line as the link text and a row for each slice the session
+worked on (its ``**This session:**`` line and that slice's ``**Outcome:**``), and points at the table in the journal's
 ``README.md`` for the older ``YYYY-MM-DD-session-NN.md`` files. It is **derived and not committed** (it is git-ignored,
 and the docs check skips exactly that path), so a pull request that adds a session never edits a row and the page cannot
 drift from the files.
@@ -22,7 +23,8 @@ tree, a shallow clone whose history is cut, git not installed, a configuration o
 instead of guessing. Only a ``--root`` that is not a directory is exit 2, as any bad argument is.
 
 Exit codes: 0 done; 1 a new-form file has no usable ``**Summary:**`` (the page is still written, and the row says
-``(no summary)``); 2 something could not be read or written (a file, the journal directory, the configuration, the
+``(no summary)``; a missing intent line is the docs check's finding, ``journal-intent``, and never this tool's);
+2 something could not be read or written (a file, the journal directory, the configuration, the
 page; ``--authors`` reports those as a skip and exits 0). ``--root PATH`` points it at another repository (the
 default is the one this file is in); ``-v`` logs what it read, decided and wrote to standard error.
 """
@@ -71,6 +73,8 @@ class Session:
     login: str
     summary: str | None  # ``None``: the file has no usable summary
     rel: str  # the path from the journal directory: ``YYYY-MM/<name>`` in a month folder, ``<name>`` at the top
+    #: ``(slice, outcome)`` in the order written, each made plain; a cell that is empty or over the limit is ``""``.
+    slices: tuple[tuple[str, str], ...] = ()
 
     @property
     def sort_key(self) -> tuple[str, str, str]:
@@ -103,6 +107,11 @@ def _usable(summary: str | None) -> str | None:
     return _plain(summary) if summary and len(summary) <= cd.SUMMARY_MAX else None
 
 
+def _cell(value: str) -> str:
+    """A slice or an outcome as the page shows it: made plain, and empty when it is over the limit."""
+    return _plain(value) if len(value) <= cd.HEADER_LINE_MAX else ""
+
+
 def _entries(directory: Path) -> list[str]:
     """The names in ``directory``, sorted; a directory that cannot be listed stops the run."""
     try:
@@ -114,8 +123,8 @@ def _entries(directory: Path) -> list[str]:
 def read_sessions(directory: Path, *, summaries: bool = True) -> list[Session]:
     """The new-form session files in each month folder (``YYYY-MM/``) of ``directory`` and at its top, newest first.
 
-    With ``summaries=False`` the files are not opened: the author report needs only their names, and one unreadable file
-    must not stop a report that is never a gate.
+    With ``summaries=False`` the files are not opened, so a session has no summary and no slices: the author report
+    needs only their names, and one unreadable file must not stop a report that is never a gate.
     """
     places: list[tuple[str, str]] = [("", name) for name in _entries(directory)]
     for folder in [n for _, n in places if cd.MONTH_DIR_RE.fullmatch(n) and (directory / n).is_dir()]:
@@ -125,15 +134,17 @@ def read_sessions(directory: Path, *, summaries: bool = True) -> list[Session]:
         if cd.journal_file_form(name) != "new":
             continue
         summary = None
+        slices: tuple[tuple[str, str], ...] = ()
         if summaries:
             try:
                 text = (directory / folder / name).read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as e:
                 raise JournalError(f"cannot read {directory / folder / name}: {type(e).__name__}: {e}") from e
             summary = _usable(cd.session_summary(text))
+            slices = tuple((_cell(piece), _cell(outcome)) for piece, outcome in cd.session_intent(text).slices)
         day, rest = name[:10], name[11:-3]
         login, _, hhmm = rest.rpartition("-")
-        sessions.append(Session(name, day, hhmm, login, summary, posixpath.join(folder, name)))
+        sessions.append(Session(name, day, hhmm, login, summary, posixpath.join(folder, name), slices))
     _LOGGER.info(f"read {len(places)} entries in {directory} and its month folders: {len(sessions)} session file(s)")
     return sorted(sessions, key=lambda s: s.sort_key, reverse=True)
 
@@ -160,13 +171,16 @@ def render(sessions: list[Session], older: str = "README.md") -> str:
         "",
         "Newest first. Each link's text is the session's own summary. The older sessions, named",
         f"`YYYY-MM-DD-session-NN.md`, are in the table in [{label}]({target}).",
+        "A session with more than one slice has a row for each.",
         "",
-        "| Date | UTC | Author | Session |",
-        "| --- | --- | --- | --- |",
+        "| Date | UTC | Author | Session | This session | Outcome |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
     for s in sessions:
         text = _escape(s.summary) if s.summary else NO_SUMMARY
-        lines.append(f"| {s.day} | {s.hhmm[:2]}:{s.hhmm[2:]} | @{s.login} | [{text}]({s.rel}) |")
+        first_four = f"| {s.day} | {s.hhmm[:2]}:{s.hhmm[2:]} | @{s.login} | [{text}]({s.rel})"
+        for piece, outcome in s.slices or (("", ""),):  # a session with no slice still has its one row
+            lines.append(f"{first_four} | {_escape(piece)} | {_escape(outcome)} |")
     lines += ["", f"Older sessions: see the table in [{label}]({target}).", ""]
     return "\n".join(lines)
 

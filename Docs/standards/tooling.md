@@ -11,7 +11,7 @@ the rule.
 
 | Layer | Holds | Rule |
 | --- | --- | --- |
-| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`) | Cross-platform by construction; tested |
+| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`), the required checks' ruleset (`required_checks.py`) | Cross-platform by construction; tested |
 | `Makefile` | Dispatch only | **Every recipe is a single `uv` invocation** |
 | `.githooks/*` | The git hooks | One `exec uv run python tools/...` line each |
 
@@ -56,6 +56,16 @@ finding that took a second is not left above minutes of test output; the summary
 it anyway. The summary names the stages that failed and gives, for each, the command that runs it alone. The exit code is 0 when every stage passed, 1
 when one failed and 2 when the arguments or the configuration are unusable (a run with no stage to run is unusable, never a
 pass).
+
+**The verdict names the tree it was measured on.** In a git checkout the last line carries the commit and whether the
+working tree was clean: `All 11 stages passed at 1a2b3c4 (clean)`, or `(dirty: 2 paths)` when a path is changed, staged
+or untracked. A verdict pasted into a pull request then carries its own evidence, and a reader compares the commit with
+the pull request's head. Every untracked file counts, whatever the machine's git settings hide. The tree is read
+before the first stage and after the last: when the two differ the line names both and a note says the result is of
+neither. The two readings compare contents as well as the count (the staged ids, and each changed file's size and
+time), so a second edit to a file that was already changed is seen though the words on the line are the same. `an unknown tree (...)` means git could not say, with why; it is never
+printed as clean. A folder that is not a checkout gets the line without a tree. In CI the commit is the one the
+workflow checked out, which for a pull request is the forge's merge of it and not its head.
 
 | Stage | Command | Module | Fast | A failure means |
 | --- | --- | --- | --- | --- |
@@ -138,6 +148,26 @@ cannot drift from its sources:
 | `tools/render_framework_graph.py` | `Docs/knowledge/ai-first-framework-graph.md`, from the graph's data (committed; the `graph` stage holds it current) | none | this file's check runner |
 | `tools/render_process_map.py` | `Docs/knowledge/process-map.html`, the process map's page from its data (committed; the `process-map` stage holds it current; the `process-map` module only) | none | the `process-map` skill |
 
+## The transient folder
+
+`.temp/` at the repository's root is the **transient folder**: where a tool puts output and working files that are
+never a record. Four things hold of it:
+
+- **Git ignores it.** The seeded `.gitignore` has the line, and a tool that writes there makes the folder ignore
+  itself too (a `.gitignore` of `*` inside it), so a repository whose own `.gitignore` lost the line still tracks
+  nothing from it.
+- **Each tool or purpose has a folder of its own** directly under it, named for the tool, and writes nowhere else
+  in it.
+- **Nothing in it is a record.** A document that matters is moved out and committed where its kind lives; the docs
+  check does not read the folder.
+- **It is safe to delete whole**, at any time: every tool that uses it makes what it needs again.
+
+`tools/journal_rollup.py` is its first user. It gathers the **rollup facts** for a week of the journal, or a range of
+days, into `.temp/journal-rollup/<folder>/facts.json`, and the `journal-rollup` skill drafts a report beside them.
+It writes no page, so it is not in the renderers' table above; before it writes it asks git whether the path is
+ignored, and refuses when it is tracked or not ignored. It has no `make` target: the command takes arguments, and
+the skill runs it.
+
 ## The git hooks
 
 Git cannot ship a hook with a repository: a hook runs only if the clone's `core.hooksPath` names the folder that holds it.
@@ -181,6 +211,21 @@ GitHub writes for a squash merge.
 `git commit -s` adds a line to the message. It is not a cryptographic signature, so a forge may mark each commit
 "Unverified". Signed commits are not asked for. A repository that wants them turns on its forge's rule, and each person
 sets up a key; nothing here changes.
+
+## Required checks
+
+`tools/required_checks.py` compares `.github/rulesets/default-branch.json` with the forge's ruleset of the same name
+and applies it ([ci.md](ci.md), *Required checks: the ruleset*). It speaks to github.com through `gh`, which must be
+installed and signed in; it is no stage of the gate, since a stage that asks a forge fails where there is no network.
+
+| Command | Does | Exit code |
+| --- | --- | --- |
+| `uv run python tools/required_checks.py` (`--check`) | Reads the file, finds the ruleset, compares them, and asks whether each required check has reported on the head of the branch's open pull request, or else of the default branch. Changes nothing | 0 in place; 1 absent or different, a required check has not reported on that commit, or there is no file; 2 could not tell |
+| `uv run python tools/required_checks.py --apply` | The same steps, then creates or updates the ruleset and reads it back. **A person, never an agent.** It asks for the repository's `owner/name` (`--yes` skips the question); `--force` goes past a required check not yet reported | 0 in place; 1 not confirmed, stopped for a required check not reported, no file, or the forge gives back something else; 2 could not tell or the forge refused |
+| `uv run python tools/required_checks.py --print` | Prints the file and where the forge's settings import it. Calls neither `git` nor `gh` | 0 printed; 1 no file; 2 the file cannot be used |
+
+"Could not ask the forge" is always 2, with the forge's own words, and never "absent": a 404 is also a repository
+the sign-in cannot see.
 
 ## Line endings
 

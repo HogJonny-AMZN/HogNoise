@@ -1,9 +1,9 @@
 ---
-name: local-review
+name: deliberate-review
 description: Review code with fresh eyes, in a context that has not seen the author's reasoning, against this repository's own standards and a ten-metric rubric with a 7/10 baseline. Use when asked to review my changes before a merge or pull request, to review one module in full, or to audit the project's design. Takes an optional mode (diff, module or project) and a target.
 ---
 
-# Local standards reviewer
+# The deliberate review
 
 **This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
 never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
@@ -24,7 +24,7 @@ output goes in the pull request's *Review* section.
 
 ## 1. Parse the invocation
 
-`local-review [mode] [target]`
+`deliberate-review [mode] [target]`
 
 - No arguments, or the first word is not a known mode: **`diff`**.
 - **`diff`**: the branch against the default branch, plus working changes. "Review my current work."

@@ -584,3 +584,20 @@ def test_git_committer_name_and_email_count_as_git_counts_them(
     out, err = capsys.readouterr()
     assert code == 0, err
     assert fc.load_framework(root / "framework.toml").people[-1] == ADA
+
+
+def test_a_checks_table_with_the_journal_rules_day_is_read_and_kept(tmp_path: Path, capsys) -> None:
+    """``checks.journal_rules_from`` is a second key of ``[checks]``: the join reads it and leaves it where it is."""
+    two_keys = CHECKS + 'journal_rules_from = "2026-12-10"\n'
+
+    def with_day(text: str) -> str:
+        assert text.count(CHECKS) == 1
+        return text.replace(CHECKS, two_keys)
+
+    for number, layout in enumerate((roster_then_checks, checks_then_roster)):
+        (tmp_path / str(number)).mkdir()
+        root = repo(tmp_path / str(number), with_day(layout(OWNER, MOON)))
+        code, _, err = join(root, capsys)
+        assert code == 0, err
+        assert (root / "framework.toml").read_bytes().decode("utf-8") == with_day(layout(OWNER, MOON, ADA))
+        assert fc.load_framework(root / "framework.toml").journal_rules_from == "2026-12-10"
