@@ -7,6 +7,7 @@ build/
 dist/
 .pytest_cache/
 .ruff_cache/
+.mypy_cache/
 .coverage
 .numba_cache/
 *.nbi
@@ -22,6 +23,10 @@ vectors/manifest.json.new
 
 # Agent worktrees (template 0.9.0)
 .worktrees/
+
+# the transient folder: tool output and working files that are never a record; each tool has a folder of its own
+# under it, and the whole folder is safe to delete (Docs/standards/tooling.md)
+.temp/
 
 # The rendered pages: make board and make journal write them; the row files and session files are the source
 # (Docs/standards/updating.md, a release that adds a renderer)

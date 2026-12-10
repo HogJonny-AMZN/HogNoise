@@ -13,6 +13,7 @@
         "strict_required_status_checks_policy": false,
         "required_status_checks": [
           {"context": "ubuntu-latest"},
+          {"context": "windows-latest"},
           {"context": "commit messages"}
         ]
       }

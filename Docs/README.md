@@ -30,6 +30,8 @@
 | [plan/board/README.md](plan/board/README.md) | how a ticket is written |
 | [standards/layout.md](standards/layout.md) | adding an app or a library, or asking where code lives: the workspace members (the library is `packages/python/hog-noise/`) |
 | [standards/workflow.md](standards/workflow.md), *How to ask* | asking for something you have not thought through yet: say it is just the gist, and the answer is the options, their pros and cons and a recommendation, not a build |
+| [../.agents/skills/NOTICE.md](../.agents/skills/NOTICE.md) | asking where a skill's text came from, or under what licence: the skills adapted from another pack, its copyright line and its permission text |
+| the `journal-rollup` skill, [../.agents/skills/journal-rollup/SKILL.md](../.agents/skills/journal-rollup/SKILL.md) | writing up what a week's work came to: a draft report of a week of the journal, or of a range of days, for a person to edit |
 | [standards/compatibility-matrix.md](standards/compatibility-matrix.md) | which coding harnesses the framework supports, and how well |
 | [standards/compatibility-matrix-project.md](standards/compatibility-matrix-project.md) | the DCC hosts HogNoise imports into, on their own Python and numpy: the floors, the CI points, what is supported |
 | [standards/harness-probes.md](standards/harness-probes.md) | the conformance probe each enabled harness must pass |
