@@ -102,6 +102,9 @@ bug that only the error path shows.** Each item below is a case a test names; wr
 - **Every nonzero exit** of a subprocess is an error, whatever it printed; an exit zero with no answer is its own outcome.
 - **A lookup that fails** (a timeout, a server error, access denied) is never "nothing was found"; only a confirmed absence is.
 - **An unreadable thing is not a missing one**: a file it cannot open, a directory it cannot list, a path through a cycle.
+- **A read that fails once and then works**: the failure is not kept as "there are none". A helper that answers with
+  its empty value for both passes every test whose read always fails; fail the first read only, and require the
+  caller to have done the work it would have skipped ([python.md](python.md), *Errors and logging*).
 - **A malformed or partial result is an error**, not a smaller result: a truncated stream, a record that is not an object, an
   inventory that is not a list.
 - **A timeout holds with child processes**: the limit applies to the process group, not the first process.

@@ -323,7 +323,7 @@ flowchart LR
   n_boundary_test[["Boundary test"]]
   n_ci_pipeline[["CI pipeline"]]
   n_pr_template["PR template"]
-  n_local_review(["Local review"])
+  n_deliberate_review(["Deliberate review"])
   n_one_way_door ==>|gates| n_amendment_after_acceptance
   n_decision_log -->|links-to| n_adr
   n_decision_log -->|links-to| n_spec
@@ -343,7 +343,7 @@ flowchart LR
   n_owner_merges ==>|gates| n_increment
   n_owner_merges -->|enforces| n_decisions_table
   n_definition_of_done -->|defines| n_significant_increment
-  n_significant_increment ==>|gates| n_local_review
+  n_significant_increment ==>|gates| n_deliberate_review
   n_status_vocabulary -.->|constrains| n_adr
   n_journal -->|links-to| n_decision_log
   n_research_note ==>|feeds| n_adr
@@ -359,7 +359,7 @@ flowchart LR
   classDef check fill:#e3f6e3,stroke:#3a7d3a
   class n_boundary_test,n_ci_pipeline check
   classDef ritual fill:#fde8f0,stroke:#a5476b
-  class n_local_review ritual
+  class n_deliberate_review ritual
 ```
 
 | Concept | Kind | Seen in | What it is |
@@ -428,7 +428,7 @@ flowchart LR
   n_git_hooks[["Git hooks"]]
   n_branch_ownership_tool[["Branch-ownership tool"]]
   n_pr_template["PR template"]
-  n_local_review(["Local review"])
+  n_deliberate_review(["Deliberate review"])
   n_automated_review(["Automated review assessment"])
   n_entry_file -->|links-to| n_standard
   n_entry_file -->|links-to| n_glossary
@@ -485,7 +485,7 @@ flowchart LR
   n_git_hooks ==>|mechanises| n_identity_rule
   n_branch_ownership_tool ==>|mechanises| n_process_ownership
   n_pr_template -->|enforces| n_terms_introduced
-  n_local_review -->|enforces| n_standard
+  n_deliberate_review -->|enforces| n_standard
   n_automated_review ==>|feeds| n_failure_ledger
   classDef artifact fill:#e8f0fe,stroke:#4a6fa5
   class n_entry_file,n_docs_map,n_handoff,n_pre_spec_design,n_spec,n_plan,n_adr,n_standard,n_definition_of_done,n_failure_ledger,n_glossary,n_journal,n_verification_evidence,n_research_note,n_pr_template artifact
@@ -496,7 +496,7 @@ flowchart LR
   classDef check fill:#e3f6e3,stroke:#3a7d3a
   class n_sync_check,n_docs_check,n_hygiene_check,n_boundary_test,n_ci_pipeline,n_git_hooks,n_branch_ownership_tool check
   classDef ritual fill:#fde8f0,stroke:#a5476b
-  class n_adoption,n_local_review,n_automated_review ritual
+  class n_adoption,n_deliberate_review,n_automated_review ritual
 ```
 
 | Concept | Kind | Seen in | What it is |
@@ -587,7 +587,7 @@ flowchart LR
   n_executable_docs("Executable documentation")
   n_ci_pipeline[["CI pipeline"]]
   n_skill["Skill"]
-  n_local_review(["Local review"])
+  n_deliberate_review(["Deliberate review"])
   n_spike ==>|feeds| n_research_note
   n_supersede_not_rewrite -.->|constrains| n_review_record
   n_prove_the_instrument -.->|constrains| n_verification_evidence
@@ -600,7 +600,7 @@ flowchart LR
   n_knowledge_file ==>|feeds| n_skill
   n_executable_docs -.->|constrains| n_generated_doc
   n_ci_pipeline ==>|mechanises| n_generated_doc
-  n_local_review ==>|feeds| n_review_record
+  n_deliberate_review ==>|feeds| n_review_record
   classDef artifact fill:#e8f0fe,stroke:#4a6fa5
   class n_plan,n_adr,n_verification_evidence,n_research_note,n_review_record,n_knowledge_file,n_skill artifact
   classDef concept fill:#f3f3f3,stroke:#888
@@ -610,7 +610,7 @@ flowchart LR
   classDef check fill:#e3f6e3,stroke:#3a7d3a
   class n_ci_pipeline check
   classDef ritual fill:#fde8f0,stroke:#a5476b
-  class n_local_review ritual
+  class n_deliberate_review ritual
 ```
 
 | Concept | Kind | Seen in | What it is |
@@ -663,9 +663,9 @@ flowchart LR
   n_smoke_gate[["Smoke gate"]]
   n_pr_template["PR template"]
   n_skill["Skill"]
-  n_local_review(["Local review"])
+  n_deliberate_review(["Deliberate review"])
   n_automated_review(["Automated review assessment"])
-  n_significant_increment ==>|gates| n_local_review
+  n_significant_increment ==>|gates| n_deliberate_review
   n_definition_of_done -->|links-to| n_docs_check
   n_definition_of_done -->|links-to| n_ci_pipeline
   n_failure_ledger ==>|feeds| n_docs_check
@@ -700,12 +700,12 @@ flowchart LR
   n_branch_ownership_tool ==>|mechanises| n_process_ownership
   n_pr_template -->|records| n_decisions_table
   n_pr_template -->|enforces| n_terms_introduced
-  n_pr_template -->|links-to| n_local_review
-  n_skill -->|defines| n_local_review
+  n_pr_template -->|links-to| n_deliberate_review
+  n_skill -->|defines| n_deliberate_review
   n_skill -->|defines| n_automated_review
-  n_local_review -->|enforces| n_standard
-  n_local_review ==>|feeds| n_review_record
-  n_local_review ==>|feeds| n_pr_template
+  n_deliberate_review -->|enforces| n_standard
+  n_deliberate_review ==>|feeds| n_review_record
+  n_deliberate_review ==>|feeds| n_pr_template
   n_automated_review ==>|feeds| n_failure_ledger
   n_automated_review ==>|feeds| n_pr_template
   classDef artifact fill:#e8f0fe,stroke:#4a6fa5
@@ -717,7 +717,7 @@ flowchart LR
   classDef check fill:#e3f6e3,stroke:#3a7d3a
   class n_sync_check,n_docs_check,n_hygiene_check,n_boundary_test,n_ci_pipeline,n_ci_parity_oracle,n_git_hooks,n_branch_ownership_tool,n_smoke_gate check
   classDef ritual fill:#fde8f0,stroke:#a5476b
-  class n_adoption,n_local_review,n_automated_review ritual
+  class n_adoption,n_deliberate_review,n_automated_review ritual
 ```
 
 | Concept | Kind | Seen in | What it is |
@@ -737,5 +737,5 @@ flowchart LR
 | **Smoke gate** (`smoke-gate`) | check | L | Every application is launched and driven; any exception or blank frame fails. |
 | **PR template** (`pr-template`) | artifact | HS | The close-out record: board line, what changed, verified, decisions, wrong along the way, review, not covered, checklist. |
 | **Skill** (`skill`) | artifact | HS | A plain-markdown procedure done twice, which an agent invokes. |
-| **Local review** (`local-review`) | ritual | HS | A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar. |
+| **Deliberate review** (`deliberate-review`) | ritual | HS | A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar. |
 | **Automated review assessment** (`automated-review`) | ritual | HLS | Every automated review finding is verified against source, fixed or refuted with evidence, and answered on its thread. |

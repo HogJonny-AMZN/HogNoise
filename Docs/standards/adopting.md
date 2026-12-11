@@ -68,6 +68,13 @@ as one issue.
    - *keep the repository's*: it contradicts or relaxes a rule of the template's; leave the override and make its
      reason name that rule. A reason that says only "reconcile" is a to-do, not a reason;
    - *improve the template*: the repository's version is better; propose it to the template and take it back when it lands.
+7. **The ruleset file.** The apply seeds `.github/rulesets/default-branch.json` where the repository has none
+   (`seed-absent` in the report): the checks a merge requires, by the names the seeded workflow reports them
+   under. An adopted repository's workflow is its own, so check its leg names against your own workflow first
+   (`uv run python tools/required_checks.py` names a required check that the commit it reads has not reported),
+   correct the
+   file, and then a person, never an agent, runs `uv run python tools/required_checks.py --apply`
+   ([ci.md](ci.md), *Required checks: the ruleset*).
 
 ## What the files mean afterwards
 

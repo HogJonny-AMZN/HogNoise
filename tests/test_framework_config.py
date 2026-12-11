@@ -11,6 +11,7 @@ import errno
 import json
 import os
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -1665,3 +1666,271 @@ def test_a_member_that_resolves_outside_the_repository_is_a_config_error(tmp_pat
     with pytest.raises(fc.ConfigError) as caught:
         fc.workspace_members(repo)
     assert "outside" in str(caught.value)
+
+
+# --------------------------------------------------------------------------- [[layers.accepted_rings]] (#332)
+def _ring(*modules: object, reason: object = "the registry and its operations register each other") -> dict:
+    return {"modules": list(modules), "reason": reason}
+
+
+def test_accepted_rings_round_trip_as_written_each_with_its_reason(framework_data: dict) -> None:
+    rings = [_ring("core.b", "core.a"), _ring("app", "app.x.y", "app.z", reason='says "why", in quotes')]
+    framework_data["layers"] = {"order": ["core", "app"], "accepted_rings": rings}
+    config = fc.parse_framework(framework_data)
+    assert config.layers is not None
+    assert config.layers.accepted_rings == (
+        fc.AcceptedRing(("core.b", "core.a"), "the registry and its operations register each other"),
+        fc.AcceptedRing(("app", "app.x.y", "app.z"), 'says "why", in quotes'),
+    )
+    text = fc.dump_framework(config)
+    assert text.count("[[layers.accepted_rings]]") == 2
+    assert '[[layers.accepted_rings]]\nmodules = ["core.b", "core.a"]\nreason = "the registry and its' in text
+    assert text.index("[layers]") < text.index("[[layers.accepted_rings]]")
+    loaded = tomllib.loads(text)
+    assert loaded["layers"]["accepted_rings"] == rings and fc.parse_framework(loaded) == config
+
+
+def test_accepted_rings_are_written_before_the_tables_that_follow_layers(framework_data: dict) -> None:
+    """A ``[[layers.accepted_rings]]`` after another table's header would still parse; one inside it would not."""
+    framework_data["layers"] = {"order": ["core"], "accepted_rings": [_ring("core.a", "core.b")]}
+    framework_data["hygiene_allow"] = [{"path": "Docs/x.md", "reason": "names it on purpose"}]
+    config = fc.parse_framework(framework_data)
+    text = fc.dump_framework(config)
+    assert text.index("[[layers.accepted_rings]]") < text.index("[[hygiene_allow]]")
+    assert fc.parse_framework(tomllib.loads(text)) == config
+
+
+def test_no_accepted_rings_is_the_default_and_none_is_written(framework_data: dict) -> None:
+    for layers in ({"order": ["core"]}, {"order": ["core"], "accepted_rings": []}):
+        framework_data["layers"] = layers
+        config = fc.parse_framework(framework_data)
+        assert config.layers is not None and config.layers.accepted_rings == ()
+        assert "accepted_rings" not in fc.dump_framework(config)
+
+
+M = "layers.accepted_rings[0].modules"
+
+
+@pytest.mark.parametrize(
+    ("rings", "field"),
+    [
+        ("core.a", "layers.accepted_rings"),
+        ({"modules": ["core.a", "core.b"], "reason": "one table, not a list of them"}, "layers.accepted_rings"),
+        ([["core.a", "core.b"]], "layers.accepted_rings[0]"),  # the modules alone: a ring is kept for a reason
+        (["core.a"], "layers.accepted_rings[0]"),
+        ([{"modules": ["core.a", "core.b"]}], "layers.accepted_rings[0].reason"),
+        ([{"reason": "no modules"}], M),
+        ([{"modules": ["core.a", "core.b"], "reason": "r", "why": "x"}], "layers.accepted_rings[0].why"),
+        ([_ring("core.a", "core.b", reason="")], "layers.accepted_rings[0].reason"),
+        ([_ring("core.a", "core.b", reason="two\nlines")], "layers.accepted_rings[0].reason"),
+        ([_ring("core.a", "core.b", reason=3)], "layers.accepted_rings[0].reason"),
+        ([{"modules": "core.a core.b", "reason": "r"}], M),
+        ([_ring()], M),
+        ([_ring("core.a")], M),  # one module is no ring
+        ([_ring("core.a", "core.a")], M),
+        ([_ring("core.a", "app.b")], M),  # a ring is looked for inside one package
+        (
+            [_ring("core.a", "core.b"), _ring("core.b", "core.a")],
+            "layers.accepted_rings[1].modules",
+        ),  # twice, reordered
+        ([_ring("core.a", 3)], M + "[1]"),
+        ([_ring("core.a", "")], M + "[1]"),
+        ([_ring("core.a", "core.b-c")], M + "[1]"),
+        ([_ring("core.a", "core..b")], M + "[1]"),
+        ([_ring("core.a", "core.b.")], M + "[1]"),
+        ([_ring("core.a", "core.class")], M + "[1]"),
+        ([_ring("core.a", "core.9b")], M + "[1]"),
+        ([_ring("core.a", "core/b")], M + "[1]"),
+        ([_ring("core.a", "core. b")], M + "[1]"),
+        ([_ring("Core.a", "Core.b")], M + "[0]"),  # the package's name, as layers.order takes it
+        ([_ring("class.a", "class.b")], M + "[0]"),
+    ],
+)
+def test_each_bad_accepted_ring_is_refused_naming_the_place(framework_data: dict, rings: object, field: str) -> None:
+    framework_data["layers"] = {"order": ["core", "app"], "accepted_rings": rings}
+    _refused(fc.parse_framework, framework_data, field)
+
+
+def test_a_module_name_keeps_its_case_below_the_package(framework_data: dict) -> None:
+    framework_data["layers"] = {"order": ["core"], "accepted_rings": [_ring("core.Widget", "core.ui.MainWindow")]}
+    config = fc.parse_framework(framework_data)
+    assert config.layers is not None
+    assert [ring.modules for ring in config.layers.accepted_rings] == [("core.Widget", "core.ui.MainWindow")]
+
+
+def test_the_dumper_refuses_an_accepted_ring_the_parser_would_refuse() -> None:
+    config = fc.parse_framework(_framework_data())
+    for ring in (fc.AcceptedRing(("core.a",), "one module"), fc.AcceptedRing(("core.a", "core.b"), "")):
+        bad = dataclasses.replace(config, layers=fc.LayersConfig(("core",), (), (), (ring,)))
+        with pytest.raises(fc.ConfigError, match="layers.accepted_rings"):
+            fc.dump_framework(bad)
+
+
+def test_the_list_form_a_person_would_write_from_the_issue_is_told_the_table_form(framework_data: dict) -> None:
+    framework_data["layers"] = {"order": ["core"], "accepted_rings": [["core.a", "core.b"]]}
+    error = _refused(fc.parse_framework, framework_data, "layers.accepted_rings[0]")
+    assert "[[layers.accepted_rings]]" in str(error)
+
+
+# --------------------------------------------------------------------------- checks.journal_rules_from
+def test_the_journal_rules_day_is_optional_and_absent_by_default(framework_data: dict) -> None:
+    config = fc.parse_framework(framework_data)
+    assert config.journal_rules_from is None
+    assert "journal_rules_from" not in fc.dump_framework(config)
+
+
+@pytest.mark.parametrize("value", ["2026-12-10", "2024-02-29", "off"])
+def test_the_journal_rules_day_is_a_day_or_off_and_round_trips(value: str, framework_data: dict) -> None:
+    framework_data["checks"]["journal_rules_from"] = value
+    config = fc.parse_framework(framework_data)
+    assert config.journal_rules_from == value
+    text = fc.dump_framework(config)
+    assert f'handoff_max_lines = 150\njournal_rules_from = "{value}"\n' in text
+    assert fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "2026-02-30",
+        "2026-13-01",
+        "2026-12-1",
+        "20261210",
+        " 2026-12-10",
+        "2026-12-10 ",
+        "OFF",
+        "Off",
+        "",
+        "on",
+        20261210,
+        True,
+        None,
+        ["2026-12-10"],
+    ],
+)
+def test_a_journal_rules_day_that_is_neither_is_refused(bad: object, framework_data: dict) -> None:
+    framework_data["checks"]["journal_rules_from"] = bad
+    error = _refused(fc.parse_framework, framework_data, "checks.journal_rules_from")
+    assert '"YYYY-MM-DD"' in str(error) and '"off"' in str(error)
+
+
+def test_an_unquoted_toml_date_is_refused_and_told_to_be_quoted(framework_data: dict) -> None:
+    text = fc.dump_framework(fc.parse_framework(framework_data)).replace(
+        "handoff_max_lines = 150\n", "handoff_max_lines = 150\njournal_rules_from = 2026-12-10\n"
+    )
+    assert type(tomllib.loads(text)["checks"]["journal_rules_from"]).__name__ == "date"  # TOML's own type
+    with pytest.raises(fc.ConfigError) as caught:
+        fc.parse_framework_text(text)
+    assert caught.value.field == "checks.journal_rules_from" and "quoted" in str(caught.value)
+
+
+def test_the_journal_rules_day_needs_no_override(framework_data: dict) -> None:
+    framework_data["checks"]["journal_rules_from"] = "2026-12-10"
+    assert fc.parse_framework(framework_data).overrides == ()
+
+
+def _toml(framework_data: dict, newline: str = "\n") -> str:
+    return fc.dump_framework(fc.parse_framework(framework_data)).replace("\n", newline)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_with_journal_rules_from_adds_the_line_after_the_last_key_of_checks(newline: str, framework_data: dict) -> None:
+    before = _toml(framework_data, newline)
+    after = fc.with_journal_rules_from(before, "2026-12-10")
+    assert after is not None
+    assert after == before.replace(
+        f"handoff_max_lines = 150{newline}",
+        f'handoff_max_lines = 150{newline}journal_rules_from = "2026-12-10"{newline}',
+    )
+    assert after.count("journal_rules_from") == 1
+    expected = dataclasses.replace(fc.parse_framework_text(before), journal_rules_from="2026-12-10")
+    assert fc.parse_framework_text(after) == expected
+
+
+def test_with_journal_rules_from_where_checks_is_the_last_table_and_the_file_ends_without_a_newline() -> None:
+    before = '[framework]\ntemplate_version = "0.1.0"\n\n[checks]\n# the limit\nhandoff_max_lines = 150  # lines'
+    after = fc.with_journal_rules_from(before, "2026-12-10")
+    assert after == before + '\njournal_rules_from = "2026-12-10"\n'
+    assert tomllib.loads(after)["checks"] == {"handoff_max_lines": 150, "journal_rules_from": "2026-12-10"}
+
+
+def test_with_journal_rules_from_passes_over_blank_lines_and_comments_that_end_the_table() -> None:
+    before = "[checks]\nhandoff_max_lines = 150\n\n# the docs\n\n[docs]\njournal_dir = 'J'\n"
+    after = fc.with_journal_rules_from(before, "2026-12-10")
+    added = 'handoff_max_lines = 150\njournal_rules_from = "2026-12-10"\n'
+    assert after == before.replace("handoff_max_lines = 150\n", added)
+
+
+def test_with_journal_rules_from_in_a_checks_table_with_no_key() -> None:
+    assert fc.with_journal_rules_from("[checks]\n\n[docs]\n", "2026-12-10") == (
+        '[checks]\njournal_rules_from = "2026-12-10"\n\n[docs]\n'
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "[framework]\ntemplate_version = '0.1.0'\n",  # no [checks] at all
+        "checks = { handoff_max_lines = 150 }\n",  # an inline table
+        "checks.handoff_max_lines = 150\n",  # a dotted key
+        "[checks]\nhandoff_max_lines = 150\n[checks]\n",  # two headers (not TOML, and not ours to mend)
+        '[checks]\nhandoff_max_lines = 150\njournal_rules_from = "off"\n',  # there already
+        '[checks]\nhandoff_max_lines = 150\n  journal_rules_from="2026-01-01"\n',
+        "[checks] handoff_max_lines = 150\n",  # the header not on a line of its own
+        "# [checks]\nhandoff_max_lines = 150\n",  # a commented header
+    ],
+)
+def test_with_journal_rules_from_answers_none_where_plain_lines_cannot_do_it(text: str) -> None:
+    assert fc.with_journal_rules_from(text, "2026-12-10") is None
+
+
+@pytest.mark.parametrize("day", ["off", "2026-02-30", "", "2026-12-10\n[x]"])
+def test_with_journal_rules_from_refuses_what_is_not_a_day(day: str) -> None:
+    with pytest.raises(ValueError):
+        fc.with_journal_rules_from("[checks]\nhandoff_max_lines = 150\n", day)
+
+
+@pytest.mark.skipif(
+    (ROOT / "project.json").exists(),
+    reason="runs only against the template's payload: a repository's framework.toml is its own and may state a day",
+)
+def test_the_payloads_own_configuration_has_no_journal_rules_day() -> None:
+    # init parses this file as the template's configuration before it renders anything: a day here would be the
+    # template's, and a token would not parse
+    assert fc.load_framework(ROOT / "framework.toml").journal_rules_from is None
+
+
+def test_with_journal_rules_from_keeps_crlf_where_the_file_ends_without_a_newline() -> None:
+    before = "[framework]\r\ntemplate_version = '0.1.0'\r\n\r\n[checks]\r\nhandoff_max_lines = 150"
+    assert fc.with_journal_rules_from(before, "2026-12-10") == before + '\r\njournal_rules_from = "2026-12-10"\r\n'
+
+
+# U+2028, U+2029 and U+0085: the three that TOML allows in a comment and str.splitlines breaks a line at
+@pytest.mark.parametrize("line_break", [chr(0x2028), chr(0x2029), chr(0x85)])
+def test_with_journal_rules_from_reads_lines_as_toml_does_and_not_as_splitlines_does(line_break: str) -> None:
+    """A comment may hold one of these, and ``[checks]`` after it is the rest of the comment and no header."""
+    text = f"checks.handoff_max_lines = 150\n# a comment{line_break}[checks]\n[framework]\ntemplate_version = '0.1.0'\n"
+    assert tomllib.loads(text)["checks"] == {"handoff_max_lines": 150}
+    assert fc.with_journal_rules_from(text, "2026-12-10") is None
+    real = f"[checks]\nhandoff_max_lines = 150  # a limit{line_break}[docs]\n"
+    assert fc.with_journal_rules_from(real, "2026-12-10") == real + 'journal_rules_from = "2026-12-10"\n'
+
+
+@pytest.mark.parametrize(
+    ("day", "after"),
+    [
+        ("2026-12-07", "2026-12-08"),
+        ("2026-12-31", "2027-01-01"),
+        ("2028-02-28", "2028-02-29"),
+        ("2027-02-28", "2027-03-01"),
+    ],
+)
+def test_the_day_after_a_day(day: str, after: str) -> None:
+    assert fc.day_after(day) == after and fc.is_day(after)
+
+
+@pytest.mark.parametrize("day", ["9999-12-31", "2026-02-30", "off", "", "2026-12-7", " 2026-12-07"])
+def test_the_day_after_what_has_none_is_a_value_error(day: str) -> None:
+    with pytest.raises(ValueError):
+        fc.day_after(day)

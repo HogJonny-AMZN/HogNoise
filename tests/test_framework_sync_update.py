@@ -75,8 +75,10 @@ def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]
     return make
 
 
-def _update(repo: Path, which: Callable[[str], str | None] = lambda tool: GIT) -> tuple[int, str]:
-    code, lines = fs.update_report(repo, which=which)
+def _update(
+    repo: Path, which: Callable[[str], str | None] = lambda tool: GIT, today: datetime.date | None = None
+) -> tuple[int, str]:
+    code, lines = fs.update_report(repo, which=which, today=today)
     return code, "\n".join(lines)
 
 
@@ -1850,3 +1852,165 @@ def test_the_command_line_runs_update_and_returns_its_code(
     repo = made([_release("0.1.0", V1, DAY_A)])
     assert fs.main(["--update", "--root", str(repo)], which=lambda tool: GIT) == 0
     assert "nothing to update" in capsys.readouterr().out
+
+
+# ---- the day the journal's intent rules start: added where there is no key, and said in a note
+RULES_TODAY = datetime.date(2026, 12, 31)
+RULES_LINE = 'journal_rules_from = "2027-01-01"'
+ADDED = (
+    f"framework.toml: {RULES_LINE} added: from that day a session file carries the intent lines "
+    "(Docs/standards/journal.md)"
+)
+NOT_ADDED = (
+    "framework.toml: journal_rules_from could not be added by a plain edit; add it by hand (Docs/standards/updating.md)"
+)
+
+
+def _journal_on(text: str) -> str:
+    assert text.count('journal = "planned"') == 1
+    return text.replace('journal = "planned"', 'journal = "on"')
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+@pytest.mark.parametrize("last", [True, False])
+def test_the_journal_rules_day_is_added_after_the_last_key_of_checks(newline: str, last: bool) -> None:
+    text = _journal_on(_toml())
+    if not last:
+        text += '\n# the people\n[[people]]\nlogin = "ada"\nname = "Ada"\nrole = "owner"\nemails = []\n'
+    text = text.replace("\n", newline)
+    out, note = fs._add_journal_rules(text, RULES_TODAY)
+    assert out == text.replace(
+        f"handoff_max_lines = 150{newline}", f"handoff_max_lines = 150{newline}{RULES_LINE}{newline}"
+    )
+    assert out.count("journal_rules_from") == 1 and "\n" not in out.replace(newline, "")
+    assert note == ADDED
+    assert _config(out).journal_rules_from == "2027-01-01"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda text: _journal_on(text).replace(
+            "handoff_max_lines = 150\n", 'handoff_max_lines = 150\njournal_rules_from = "2026-01-05"\n'
+        ),
+        lambda text: _journal_on(text).replace(
+            "handoff_max_lines = 150\n", 'handoff_max_lines = 150\njournal_rules_from = "off"\n'
+        ),
+        lambda text: text,  # the journal module planned
+        lambda text: text.replace('journal = "planned"', 'journal = "off"'),
+    ],
+    ids=["a day", "off", "module planned", "module off"],
+)
+def test_with_a_day_with_off_or_with_the_module_not_on_nothing_is_done_or_said(change) -> None:
+    text = change(_toml())
+    assert fs._add_journal_rules(text, RULES_TODAY) == (text, None)
+
+
+def test_a_checks_table_that_plain_lines_cannot_edit_is_left_and_the_note_says_to_add_it_by_hand() -> None:
+    text = _journal_on(_toml()).replace("[checks]\nhandoff_max_lines = 150\n", "")
+    text = "checks = { handoff_max_lines = 150 }\n" + text
+    assert _config(text).journal_rules_from is None  # it parses: only the plain edit cannot be made
+    assert fs._add_journal_rules(text, RULES_TODAY) == (text, NOT_ADDED)
+
+
+def test_the_last_day_there_is_gets_the_by_hand_note_and_not_a_traceback() -> None:
+    text = _journal_on(_toml())
+    assert fs._add_journal_rules(text, datetime.date.max) == (text, NOT_ADDED)
+
+
+def _without_the_day_and_with_the_journal_on(repo: Path, inline: bool = False) -> None:
+    toml = repo / "framework.toml"
+    lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("journal_rules_from")]
+    assert len(kept) == len(lines) - 1  # the repository was made with the day: this one stands for an older one
+    text = _journal_on("".join(kept))
+    if inline:
+        assert text.count("[checks]\nhandoff_max_lines = 150\n") == 1
+        text = "checks = { handoff_max_lines = 150 }\n" + text.replace("[checks]\nhandoff_max_lines = 150\n", "")
+    toml.write_text(text, encoding="utf-8")
+    _commit_all(repo)
+
+
+def test_an_update_adds_the_day_to_a_repository_without_the_key_and_says_so_in_a_note_alone(
+    made: Callable[..., Path],
+) -> None:
+    repo = made()
+    _without_the_day_and_with_the_journal_on(repo)
+    code, out = _update(repo, today=RULES_TODAY)
+    assert code == 0, out
+    assert f"note: {ADDED}" in out
+    text = (repo / "framework.toml").read_text(encoding="utf-8")
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n" in text and 'template_version = "0.2.0"' in text
+    assert "journal_rules_from" not in gu.git(repo, "log", "-1", "--format=%B")
+    assert gu.git(repo, "status", "--porcelain=v1").strip() == ""  # and it is in the update's one commit
+
+
+def test_without_a_day_given_the_update_adds_the_day_after_the_utc_day(made: Callable[..., Path]) -> None:
+    repo = made()
+    _without_the_day_and_with_the_journal_on(repo)
+    utc = datetime.datetime.now(datetime.UTC).date
+    one = datetime.timedelta(days=1)
+    before = utc()
+    code, out = _update(repo)
+    days = {(before + one).isoformat(), (utc() + one).isoformat()}  # two, should midnight pass during the run
+    assert code == 0, out
+    assert any(
+        f'journal_rules_from = "{day}"\n' in (repo / "framework.toml").read_text(encoding="utf-8") for day in days
+    )
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda text: text.replace('core = "on"', 'core = "on"\njournal_rules_from = "2027-01-01"'),  # does not parse
+        lambda text: text.replace(
+            "handoff_max_lines = 150", 'handoff_max_lines = 151\njournal_rules_from = "2027-01-01"'
+        ),
+        lambda text: text.replace(
+            "handoff_max_lines = 150", 'handoff_max_lines = 150\njournal_rules_from = "2027-01-02"'
+        ),
+        lambda text: text,  # nothing added
+    ],
+    ids=["in another table", "another key changed too", "another day", "unchanged"],
+)
+def test_a_plain_edit_that_is_not_the_one_asked_for_is_caught_by_parsing_and_left_to_be_made_by_hand(
+    wrong, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The update trusts no plain edit: whatever the editor returns, the result must parse to the same configuration
+    with that one key, or the text comes back as it was. (No ``framework.toml`` that parses is known to mislead the
+    editor, so the test hands the update a wrong edit.)"""
+    import framework_config as fc
+
+    text = _journal_on(_toml())
+    assert fs._add_journal_rules(text, RULES_TODAY)[1] == ADDED  # the control: the real editor's edit is taken
+    monkeypatch.setattr(fc, "with_journal_rules_from", lambda given, day: wrong(given))
+    assert fs._add_journal_rules(text, RULES_TODAY) == (text, NOT_ADDED)
+
+
+def test_an_update_goes_on_without_the_day_where_it_cannot_edit_and_says_to_add_it_by_hand(
+    made: Callable[..., Path],
+) -> None:
+    repo = made()
+    _without_the_day_and_with_the_journal_on(repo, inline=True)
+    code, out = _update(repo)
+    assert code == 0, out
+    assert f"note: {NOT_ADDED}" in out
+    text = (repo / "framework.toml").read_text(encoding="utf-8")
+    assert "journal_rules_from" not in text and 'template_version = "0.2.0"' in text
+
+
+def test_an_update_of_a_repository_that_has_the_key_reads_it_at_every_step_and_leaves_it(
+    made: Callable[..., Path],
+) -> None:
+    repo = made()
+    toml = repo / "framework.toml"
+    text = _journal_on(toml.read_text(encoding="utf-8"))
+    assert text.count("journal_rules_from") == 1
+    toml.write_text(text, encoding="utf-8")
+    _commit_all(repo)
+    line = next(line for line in text.splitlines() if line.startswith("journal_rules_from"))
+    code, out = _update(repo)
+    assert code == 0, out
+    after = toml.read_text(encoding="utf-8")
+    assert after == text.replace('template_version = "0.1.0"', 'template_version = "0.2.0"') and line in after
+    assert "journal_rules_from" not in out

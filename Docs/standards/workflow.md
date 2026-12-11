@@ -18,14 +18,19 @@ design is a hand-written lock of what was discussed and decided; the spec and th
 | # | Stage | Produces | Lives in | Gate |
 | --- | --- | --- | --- | --- |
 | 0 | **Roadmap** (optional until there are several tracks) | Tracks, phases, order, what waits on a person | `Docs/ROADMAP.md` | Amended as decisions land |
-| 1 | **Converse and lock a design** | Intent, acceptance criteria, decomposition, decisions locked, open questions | `Docs/design/<date>-<topic>.md` | **A person on the roster locks it**: its status moves from `Proposed` to `Accepted` |
+| 1 | **Converse and lock a design** (the `think-it-through` skill) | Intent, acceptance criteria, decomposition, decisions locked, open questions | `Docs/design/<date>-<topic>.md` | **A person on the roster locks it**: its status moves from `Proposed` to `Accepted` |
 | 1a | **UX mock pass**, only for something a person will touch (an app, a screen, a panel, an editor, a CLI) | A mock reviewed on its own: layout, interaction, states | Beside the design, under `Docs/design/` | A person on the roster accepts the mock before the widget or screen is built |
 | 2 | **Spec** | One increment's exact deliverable, interfaces, acceptance gate, out of scope | `Docs/superpowers/specs/` | Accepted by a person on the roster |
-| 3 | **Plan** | Ordered tasks with checkboxes, each small enough to verify | `Docs/superpowers/plans/` | Accepted by a person on the roster |
-| 4 | **Build** | Code and tests, test-first | A branch `type/<slug>` (a worktree is optional) | `make check` green on CI |
+| 3 | **Plan** (the `write-a-plan` skill) | Ordered tasks with checkboxes, each small enough to verify | `Docs/superpowers/plans/` | Accepted by a person on the roster |
+| 4 | **Build** (the `build-test-first` skill) | Code and tests, test-first | A branch `type/<slug>` (a worktree is optional) | `make check` green on CI |
 | 5 | **Review** | The automated review on every push; the deliberate review on a significant increment | The pull request | Findings fixed or declined with a reason |
 | 6 | **Close out** | Plan task ticked with its verification, spec amended, journal, handoff, board | Per [definition-of-done.md](definition-of-done.md) | The docs check green |
 | 7 | **Merge** | The increment on the default branch | The forge | **A person on the roster merges and deletes the branch** (their own work included; with more than one person on the roster, ask another for a review first) |
+
+**A design and a spec get a builder check before a person reads them.** A reviewer who has not seen the author's
+reasoning reads the document as the one who must build it, runs what can be run, and says what would stop or
+mislead the build. With no such reviewer, the author says the check is owed, and does not do it and call it done.
+The `think-it-through` skill has the procedure.
 
 A plan task is ticked when its verification ran, never when its code was written. A phase is done when the spec's acceptance
 gate passed and the roadmap, README and affected design were updated.
@@ -53,7 +58,7 @@ The answer to a gist is a report with five parts:
 The report ends in the recommendation, so the person decides from a position and not from a blank page. Nothing is
 designed or built from the report: the person's pick, not the report, starts the design. A request that already says
 what to build (a locked design, a spec, a plan task, a fault with its fix agreed) is not a gist, and this does not
-hold it up.
+hold it up. The `think-it-through` skill is the procedure.
 
 **How to ask.** To get that report on purpose, say the text is incomplete and ask for the weighing:
 
@@ -106,6 +111,12 @@ A program of several increments has several records, and each owns one thing. Du
   and plan names its ticket in a `**Board:**` header line, ``**Board:** [`<id>`](<the ticket file>)``, or
   `**Board:** none (reason)`; an ADR, a journal entry and a pull request may (`ticket-ref`). The board page lists each
   ticket's artifacts. When you mention a ticket, give its id beside its title.
+- **A nit or a small patch skips the board.** A nit changes no behaviour: a typo, a wording, a link, a comment. A
+  small patch is one fault's fix with its test, or a repair to a document, in one pull request that asks nothing by
+  hand of a repository taking it. Neither gets a ticket: the pull request says `**Board:** none (a nit)` or
+  `**Board:** none (a small patch)`, and it, with the issue it closes when there is one, is the record. Work that
+  adds a rule, a check or a stage, that a person must act on, or that needs a design, still gets its ticket; when
+  in doubt, write the ticket.
 - **Every reference is a link that opens.** The person who merges reviews by opening what is mentioned; a bare number
   or a file name makes them go looking.
   - In a reply to a person, a pull request's description, and a comment on a pull request or an issue, **every pull

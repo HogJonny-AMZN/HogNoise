@@ -82,6 +82,7 @@ def test_a_line_carries_the_time_the_level_and_the_module() -> None:
         ("framework_sync", ["-v", "--check", "--root", "{empty}"]),
         ("install_hooks", ["-v", "--check", "--root", "{empty}"]),
         ("render_board", ["-v", "--print", "--root", "{empty}"]),
+        ("required_checks", ["-v", "--print", "--root", "{empty}"]),
         ("roster_join", ["-v", "--root", "{empty}"]),
     ],
 )

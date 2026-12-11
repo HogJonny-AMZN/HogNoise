@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import boundaries as bd  # noqa: E402
+import check_docs as cd  # noqa: E402
 import framework_config as fc  # noqa: E402
 import framework_sync as fs  # noqa: E402
 import init as ini  # noqa: E402
@@ -1357,3 +1358,32 @@ def test_a_package_under_src_that_cannot_be_searched_is_a_refusal(
     code, _, err = _adopt(source, target, answers, capsys=capsys)
     assert code == ini.EXIT_REFUSED and "inner" in err, err
     assert _snapshot(target) == before
+
+
+# ---- the day the journal's intent rules start
+def test_an_adopted_repository_has_the_journal_rules_from_the_day_after_its_adoption(
+    source: Path, target: Path, answers: Path
+) -> None:
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert fc.load_framework(target / "framework.toml").journal_rules_from == "2026-10-17"  # _adopt runs on the 16th
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert 'handoff_max_lines = 150\njournal_rules_from = "2026-10-17"\n' in text
+    assert fs.report(target).findings == []
+
+
+def test_an_adoption_with_the_journal_module_off_carries_the_line_and_the_rules_stay_silent(
+    source: Path, target: Path, answers: Path
+) -> None:
+    seed = (source / "framework.toml").read_text(encoding="utf-8")
+    assert seed.count('journal = "planned"') == 1  # --off takes a module that is on in the payload
+    (source / "framework.toml").write_text(seed.replace('journal = "planned"', 'journal = "on"'), encoding="utf-8")
+    code, _, _ = _adopt(source, target, answers, "--apply", "--off", "journal")
+    assert code == 0
+    config = fc.load_framework(target / "framework.toml")
+    assert config.modules["journal"] == "off" and config.journal_rules_from == "2026-10-17"
+    files = {"Docs/journal/2026-11/2026-11-01-ada-0900.md": "# S\n\n### E\n"}  # no intent line, after the day
+    _write(target, files)
+    context = cd.load_context(target)
+    assert context.journal_rules_day is None
+    assert [f for f in cd.run(context) if f.check in ("journal-intent", "journal-index")] == []

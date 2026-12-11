@@ -231,7 +231,10 @@ def normalised(raw: bytes) -> bytes:
 
 
 def unknown_tokens(raw: bytes, values: dict[str, str]) -> list[str]:
-    """``{{word}}`` tokens in a template that no project value answers (a typo), found before substitution."""
+    """``{{word}}`` tokens in a template that no project value answers (a typo), found before substitution.
+
+    A file that is not UTF-8 text has none, and that is an answer, not a guess: ``_render`` writes such a file as
+    its bytes and substitutes nothing in it, so no token in it could be left unanswered."""
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
@@ -267,13 +270,7 @@ def _render(raw: bytes, values: dict[str, str], *, toml: bool = False, python: b
 
 def _is_day(text: object) -> bool:
     """A real calendar day written YYYY-MM-DD (``2026-13-45`` is not one)."""
-    if not isinstance(text, str) or not _DATE_RE.fullmatch(text):
-        return False
-    try:
-        _dt.date.fromisoformat(text)
-    except ValueError:
-        return False
-    return True
+    return fc.is_day(text)
 
 
 def _recovered_day(source: Path, target: Path, rules: tuple[Rule, ...], rendered_modules: set[str]) -> str | None:
@@ -455,6 +452,11 @@ def plan_new(
     creates, when the answers have a login. A target that has one keeps it, and the plan says no roster was seeded.
     ``adopt`` and the sync check leave it off, so a login in their answers seeds nothing.
 
+    A ``framework.toml`` this run creates also gets ``checks.journal_rules_from``, for every caller: the day after
+    the day of the run (``today``, else the UTC day), from which a session file carries the intent lines. It is the
+    run's day and not the lock's first day, so a repository rendered a new ``framework.toml`` beside old session
+    files is not held to the rules for them. A kept ``framework.toml`` is left as it is.
+
     ``today`` (a real YYYY-MM-DD day, default the UTC day, the zone of every record's date and of the run record's name)
     matters only on a first run: the lock keeps the day it first used. A dated seed (``{{today}}`` in the last
     component of its path) is also skipped when a file of that shape already exists, so a lost or older lock cannot
@@ -462,6 +464,7 @@ def plan_new(
     """
     if today is not None and not _is_day(today):
         raise fc.ConfigError("today", f"{today!r} is not a real YYYY-MM-DD day")
+    run_day = today or _dt.datetime.now(_dt.UTC).date().isoformat()
     refusals: list[str] = []
     rules = load_manifest(source / MANIFEST_NAME)
     template = fc.load_framework(source / "framework.toml")
@@ -479,12 +482,7 @@ def plan_new(
         )
     locked = lock[1] if lock else None
     on_modules = {name for name, state in chosen.modules.items() if state == "on"}
-    initialised = (
-        (lock[2] if lock else None)
-        or _recovered_day(source, target, rules, on_modules)
-        or today
-        or _dt.datetime.now(_dt.UTC).date().isoformat()
-    )
+    initialised = (lock[2] if lock else None) or _recovered_day(source, target, rules, on_modules) or run_day
     values = _values(project, initialised, template.template_version)
     for module in LINKED_MODULES:  # the entry file and the docs map link to these modules' files
         if chosen.modules[module] != "on" and any(rule.module == module for rule in rules):
@@ -576,7 +574,9 @@ def plan_new(
                 note = f"an earlier dated file exists ({earlier[0]}), so no second one is seeded"
                 actions.append(Action(out, "keep", rule.kind, rule.module, note))
                 continue
-        roster_note = ""
+        roster_note = rules_note = ""
+        if out == "framework.toml" and not dest.is_file():
+            data, rules_note = _seed_journal_rules(data, run_day)
         if seed_roster and out == "framework.toml":
             data, roster_note = _seed_roster(data, project, chosen.people if dest.is_file() else None)
         rendered[out] = data
@@ -590,8 +590,9 @@ def plan_new(
         except OSError as e:
             refusals.append(f"{out}: cannot be read in the target: {e}")
             continue
-        if roster_note:
-            action = dataclasses.replace(action, note=f"{action.note}; {roster_note}")
+        said = "; ".join(note for note in (action.note, roster_note, rules_note) if note)
+        if said != action.note:
+            action = dataclasses.replace(action, note=said)
         actions.append(action)
         if refusal:
             refusals.append(refusal)
@@ -633,6 +634,29 @@ def plan_new(
         actions.append(Action("framework.lock", "update" if lock_path.is_file() else "create", "generated", "core"))
         generated["framework.lock"] = lock_text
     return Plan(actions, refusals, contents, generated, initialised, rendered, frozenset(executable))
+
+
+def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
+    """The seeded ``framework.toml`` with ``checks.journal_rules_from`` set to the day after ``run_day``, and the
+    plan's note that names the day.
+
+    :raises fc.ConfigError: the line cannot be added to the payload's file by plain lines, or the result is not the
+        same configuration with that one key (a fault in the payload, never in the target).
+    """
+    try:
+        day = fc.day_after(run_day)
+    except ValueError as e:  # the last day there is
+        raise fc.ConfigError("today", f"{run_day} has no day after it") from e
+    text = data.decode("utf-8")
+    seeded = fc.with_journal_rules_from(text, day)
+    expected = dataclasses.replace(fc.parse_framework_text(text), journal_rules_from=day)
+    if seeded is None or fc.parse_framework_text(seeded) != expected:
+        raise fc.ConfigError(
+            "checks.journal_rules_from",
+            "cannot be added to the seeded framework.toml: the payload's file needs one [checks] table, headed on a "
+            "line of its own, that does not have the key",
+        )
+    return seeded.encode("utf-8"), f"journal rules from {day}"
 
 
 def _seed_roster(data: bytes, project: fc.ProjectConfig, kept: tuple[fc.Person, ...] | None) -> tuple[bytes, str]:
@@ -893,7 +917,10 @@ def _has_ref(private: Path, ref: str) -> bool:
     if any((folder / ref).is_file() for folder in (private, common)):
         return True
     packed = _git_text(common / "packed-refs") or ""
-    return any(line.split() == [line.split()[0], ref] for line in packed.splitlines() if line[:1] not in ("", "#", "^"))
+    # A line is ``<commit id> <ref>``. A comment (``#``) and a peeled tag (``^``) are not one, and neither is a
+    # line of another shape: empty, only whitespace, or with more or fewer fields.
+    lines = (line.split() for line in packed.splitlines() if line[:1] not in ("#", "^"))
+    return any(len(fields) == 2 and fields[1] == ref for fields in lines)
 
 
 def git_state(target: Path) -> tuple[str, str | None]:
@@ -924,7 +951,8 @@ def git_state(target: Path) -> tuple[str, str | None]:
 
 
 def closing_lines(target: Path, branch: str, said: dict[str, str]) -> list[str]:
-    """What the console says last: what ``uv sync`` and the gate said, then the steps to a first push, in order.
+    """What the console says last: what ``uv sync`` and the gate said, then the steps to a first push, in order, and
+    after it the one that has the forge require the checks (a person's act, so it is printed and never run).
 
     A repository that already has commits gets no steps (``make regenerate`` runs ``init new`` over one). One that
     has none and is not on ``branch`` (``git init`` without ``-b`` made another) renames its branch after the first
@@ -946,7 +974,12 @@ def closing_lines(target: Path, branch: str, said: dict[str, str]) -> list[str]:
     if state == "empty" and current != branch:
         was = f"is on {current}" if current else "is on a branch that could not be read"
         steps.append(f"git branch -M {branch}   (the repository here {was})")
-    steps += ["git remote add origin <the repository's URL>", f"git push -u origin {branch}"]
+    steps += [
+        "git remote add origin <the repository's URL>",
+        f"git push -u origin {branch}",
+        "uv run python tools/required_checks.py --apply"
+        "   (a person, never an agent; once the first CI run has finished)",
+    ]
     return [*lines, f"next, in {target}:", *(f"  {number}. {step}" for number, step in enumerate(steps, 1))]
 
 

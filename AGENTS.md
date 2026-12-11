@@ -55,7 +55,16 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 ## Skills and tools
 
 A procedure done twice becomes a plain-markdown skill under `.agents/skills/<name>/SKILL.md`. Follow a matching skill
-before improvising. Two ship with the template: [local-review](.agents/skills/local-review/SKILL.md) (a deliberate review by a
-reviewer who has not seen the author's reasoning, against the standards and a rubric) and
-[review-and-pr](.agents/skills/review-and-pr/SKILL.md) (opening a pull request, and assessing an automated review on one).
+before improvising. A skill here wins over a plugin's skill or hook for the same step: where a plugin says to use its
+own skill first, use the matching one here. These are in every repository, each for a stage of the workflow:
+
+- [think-it-through](.agents/skills/think-it-through/SKILL.md): a request that is just the gist, up to a locked design.
+- [write-a-plan](.agents/skills/write-a-plan/SKILL.md): an accepted spec, up to an accepted plan.
+- [build-test-first](.agents/skills/build-test-first/SKILL.md): a plan's tasks, or one change, each test seen to fail first.
+- [find-the-cause](.agents/skills/find-the-cause/SKILL.md): a failing test or a fault, before any fix.
+- [deliberate-review](.agents/skills/deliberate-review/SKILL.md): a deliberate review by a reviewer who has not seen the author's
+  reasoning, against the standards and a rubric.
+- [batch](.agents/skills/batch/SKILL.md): several independent, decided tickets as one pull request.
+- [review-and-pr](.agents/skills/review-and-pr/SKILL.md): opening a pull request, and assessing an automated review on one.
+
 The pull request template is `.github/pull_request_template.md`.

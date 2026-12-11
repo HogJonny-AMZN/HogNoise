@@ -64,6 +64,8 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | You are about to say what is next, or what a document, a ticket or the handoff says | 54 |
 | A check, a test or a CI leg is named for one specific thing | 55 |
 | Another session relays a person's decision and asks you to record it or act on it | 56 |
+| You are about to say which places a removal or a rename touches, or how many | 57 |
+| You are about to state a count or a pass, and the tree has changed since the run | 58 |
 
 ## The ledger
 
@@ -695,6 +697,33 @@ other's is (the pull request or the commit). Not mechanised: the trigger is the 
 sessions. One relayed the owner's answers as decisions to record. The other asked the owner first: the owner confirmed
 all six and, on that session's push-back, changed four of them there. Recorded as relayed, the two repositories would
 have held different versions of the same decisions, each citing the owner.
+
+### 57 · The places a removal touches, counted from a search for its name alone
+
+**Trigger:** A plan or a pull request is about to state which places a removal or a rename touches, or how many.
+**Do:** Search for what the thing produces and consumes as well as its name: output paths, artifact names, environment
+variables, report files, the names of its tests. Search workflows, manifests and scripts, not only source and
+documents. State the count with the command that produced it. Entry 51 is this search for what documents state; this
+entry is for everything else a removal leaves behind. Not mechanised: the trigger is the guard.
+**Because:** In a repository made from the template, a plan to delete a folder said how many places named it, and the
+numbers came from a search for the folder's name. A CI step never named the folder: it uploaded the files the folder's
+tests wrote, by their output path. It was found during the work, by a search for that path, and would otherwise have
+stayed as a step that could never find a file.
+
+### 58 · A count stated for a tree that changed after the run
+
+**Trigger:** You are about to state a count, a pass or a green gate, and the tree has changed since the run that
+produced it: an edit, a commit, a merge, a regenerated file.
+**Do:** Run it again on the final tree, whatever the change was, documents included, and quote the verdict with the
+commit it names. "A document cannot change a test result" is false wherever a test reads a document: a docs check,
+an executed code block, a link check. Entry 41 is the edit made while the proof runs; this is the edit made after
+it and before the claim.
+**Because:** In a repository made from the template, a pull request stated a test count measured before the last
+edit to the tree. The edit was to a document, one test there runs a code block from that document, and CI failed on
+every leg with the tests the count said had passed. Nothing in the gate's output said which tree the count was of,
+so a stale count and a current one looked the same when pasted.
+The gate's verdict line (`tools/check.py`) now names the commit and whether the tree was clean;
+comparing that commit with the head is still the reader's.
 
 ## How to add an entry
 

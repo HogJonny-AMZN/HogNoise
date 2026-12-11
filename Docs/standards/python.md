@@ -99,6 +99,11 @@ handles it with no dependency.
   boundary rather than returning an error code.
 - A call to the outside world has three outcomes (an error, an absent answer, a present one); see *Error paths* in
   [testing.md](testing.md).
+- **"Could not tell" is never the ordinary empty value.** A function that may fail to find out (a file it could not
+  read, a command that did not answer) returns `None` or raises. It does not return the `[]`, `{}` or `""` that also
+  means "there are none": its caller cannot tell the two apart, and skips work on a guess. The caller takes "could
+  not tell" as the answer that does more work, never less. One exception: empty may stand for both when it is the
+  safe answer for every caller and the docstring says so (an empty set of files to skip skips nothing).
 - **f-strings in log calls**, because a message that reads as it will print is one a person can troubleshoot:
   `_LOGGER.info(f"wrote {path.name}: {n} rows")`. The exception is a measured hot path, and even
   there the fix is structural: a tight loop does not log; collect, then log once after it, marked on the call's first line
@@ -202,20 +207,35 @@ the rules between members). `framework.toml` says how their import packages stac
 order = ["acme_tools_core", "acme_tools"]   # lowest layer first
 pure = ["acme_tools_core"]                  # imports the standard library and itself, nothing else
 unlayered = []                              # packages deliberately outside the order
+
+[[layers.accepted_rings]]                   # a ring the project keeps: its modules, and why
+modules = ["acme_tools.registry", "acme_tools.operation"]
+reason = "each registers the other; splitting them is ticketed"
 ```
 
 A layer may import itself and the layers before it in `order`, never one after: the core importing the app is a bug the
 day it is written. A pure layer imports only the standard library and itself, so it stays usable with no install. A
 package of a member's `src/` that is in neither `order` nor `unlayered` is a finding, and so is a name in `order` that no
-member has, so the table cannot drift from the code. Modules of one package may not import each other in a ring. A
-member may not import `tools` or `tests`.
+member has, so the table cannot drift from the code. Modules of one package may not import each other in a ring
+(`cycle`). A member may not import `tools` or `tests`.
+
+**What closes a ring, and a ring that is kept.** An import that runs closes one, wherever it is written: at the top
+of a module, inside a function, under `try`, under `if __name__ == "__main__":`. An import in the body of
+`if TYPE_CHECKING:` (or `if <name>.TYPE_CHECKING:`, as in `typing.TYPE_CHECKING`) does not run, so it closes none; it
+is left out of `cycle` and of nothing else. The check trusts the name and does not trace it to `typing`: a module
+that sets a `TYPE_CHECKING` of its own to true has a ring the check does not see, and an `else` branch,
+`if not TYPE_CHECKING:` and a flag imported under another name are ordinary imports. A ring a repository already had when it met the rule, and
+decides to keep, goes in `[[layers.accepted_rings]]` with the modules the finding names and a reason. An entry
+accepts every import among its modules. The list only shrinks: an entry whose ring is gone, or has gained or lost a
+module, is a `cycle` finding at `framework.toml` until it is removed or corrected. Where the check could not read
+something (a file that does not parse, a member the workspace does not reach), it calls no entry gone.
 
 The rule is held by `tests/test_boundaries.py` through `tools/boundaries.py`, which reads the source with `ast` and never
-imports it, together with the rules between members (`app-import`, `app-to-app`, `experiment-import`, `undeclared`,
+imports it, together with the rules of `launchers/` ([layout.md](layout.md), *Launchers*) and the rules between members (`app-import`, `app-to-app`, `experiment-import`, `undeclared`,
 `duplicate`, `unreached`, `legacy-src`). Adding a package is its member's folder, its manifest, the root manifest's
 members list where a glob does not reach it, and its place in `order` (no dev-group entry and no root
 `[tool.uv.sources]` entry: a virtual root syncs every member). A workspace with packages and no `[layers]` table fails
-the test; the decision is the project's, and leaving the table out is not a way round it. A late or `TYPE_CHECKING` import counts like any other: a
+the test; the decision is the project's, and leaving the table out is not a way round it. For the layer rules and the rules between members a late or `TYPE_CHECKING` import counts like any other: a
 layer rule that ignores them is not a rule.
 
 ## Tests

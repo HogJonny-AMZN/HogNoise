@@ -1,5 +1,5 @@
 """
-Framework: tests for the pull request template and the two skills the template ships.
+Framework: tests for the pull request template and the skills the template ships.
 Package: tests/test_skills_and_template
 
 They read the repository they run in (the payload in the template, a made repository elsewhere): the skills are managed
@@ -8,6 +8,7 @@ files, so every repository must carry them intact.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -26,7 +27,7 @@ FRONTMATTER_KEYS = {"name", "description", "license", "compatibility", "metadata
 # Words that tie a skill to one tool, one forge's vocabulary without saying so, or one of the repositories it came from.
 BANNED = re.compile(
     r"claude|gemini|copilot|cursor|codex|anthropic|openai|hogshade|largeworlds|spritejammer"
-    r"|\bIDE\b|editor's focus|/local-review|agent tool|subagent tool|synchronously",
+    r"|\bIDE\b|editor's focus|(?<!\.\.)/deliberate-review|agent tool|subagent tool|synchronously",
     re.IGNORECASE,
 )
 
@@ -75,7 +76,15 @@ def test_the_frontmatter_parser_rejects_what_a_real_yaml_loader_would() -> None:
 
 
 # The skills every repository has, whatever its modules: each is asked for by name below.
-ALWAYS_SHIPPED = ("batch", "local-review", "review-and-pr")
+ALWAYS_SHIPPED = (
+    "batch",
+    "build-test-first",
+    "find-the-cause",
+    "deliberate-review",
+    "review-and-pr",
+    "think-it-through",
+    "write-a-plan",
+)
 
 
 def _skill_names(skills: Path = SKILLS) -> list[str]:
@@ -129,7 +138,7 @@ def test_links_in_the_skills_and_the_template_resolve_with_the_right_case() -> N
 def test_the_link_check_sees_a_fragment_and_a_case_mistake(tmp_path: Path) -> None:
     # In a folder of the test's own: a probe written into the repository's skills is read by the link test on another
     # worker (project ledger P-29).
-    skill = tmp_path / ".agents" / "skills" / "local-review"
+    skill = tmp_path / ".agents" / "skills" / "deliberate-review"
     skill.mkdir(parents=True)
     (skill / "SKILL.md").write_text("# Skill\n", encoding="utf-8")
     probe = skill / "_probe.md"
@@ -149,7 +158,7 @@ def test_each_skill_and_the_template_is_neutral_about_tools_and_the_projects_it_
 
 
 def test_only_the_documents_the_lock_lists_are_held_to_the_frameworks_neutrality(tmp_path: Path) -> None:
-    documents = [".agents/skills/local-review/SKILL.md", ".agents/skills/maya-check/SKILL.md"]
+    documents = [".agents/skills/deliberate-review/SKILL.md", ".agents/skills/maya-check/SKILL.md"]
     assert shipped(tmp_path, documents) == documents  # no lock: the payload itself
     (tmp_path / "framework.lock").write_text(json.dumps({"files": {documents[0]: "x"}}), encoding="utf-8")
     assert shipped(tmp_path, documents) == documents[:1]  # a skill the project added is its own
@@ -163,20 +172,29 @@ def test_only_the_documents_the_lock_lists_are_held_to_the_frameworks_neutrality
 
 def test_the_neutrality_guard_can_fail_and_there_are_documents_to_read() -> None:
     assert len(NEUTRAL_DOCUMENTS) >= 4
-    for control in ("a Claude subagent", "the IDE focus", "run /local-review", "the Agent tool", "run synchronously"):
+    for control in (
+        "a Claude subagent",
+        "the IDE focus",
+        "run /deliberate-review",
+        "the Agent tool",
+        "run synchronously",
+    ):
         assert BANNED.search(control), control  # the guard can fail
+    # one skill's link to another is not one harness's command for it; the command inside a link's text still is
+    assert not BANNED.search("as in [deliberate-review](../deliberate-review/SKILL.md)")
+    assert BANNED.search("[run /deliberate-review](../deliberate-review/SKILL.md)")
 
 
-@pins(".agents/skills/local-review/SKILL.md")
+@pins(".agents/skills/deliberate-review/SKILL.md")
 def test_the_reviewer_is_a_role_that_has_not_seen_the_authors_reasoning() -> None:
-    review = _flat(SKILLS / "local-review" / "SKILL.md")
+    review = _flat(SKILLS / "deliberate-review" / "SKILL.md")
     assert "has not seen the author's reasoning" in review and "That is a role, not a tool" in review
     assert "Leave out your own summary of the change" in review
 
 
-@pins(".agents/skills/local-review/references/rubric.md")
+@pins(".agents/skills/deliberate-review/references/rubric.md")
 def test_the_rubric_has_ten_metrics_a_seven_baseline_hard_findings_and_the_output_template() -> None:
-    rubric = (SKILLS / "local-review" / "references" / "rubric.md").read_text(encoding="utf-8")
+    rubric = (SKILLS / "deliberate-review" / "references" / "rubric.md").read_text(encoding="utf-8")
     table = rubric.split("## Metrics")[1].split("## Baseline")[0]
     metrics = [m for m in re.findall(r"^\| ([A-Z][A-Za-z ]+) \| ", table, re.MULTILINE) if m != "Metric"]
     assert metrics == [
@@ -267,9 +285,9 @@ def test_the_review_trigger_has_its_name_in_the_template() -> None:
     assert REVIEW_TRIGGER in TEMPLATE.read_text(encoding="utf-8")
 
 
-@pins(".agents/skills/local-review/SKILL.md")
+@pins(".agents/skills/deliberate-review/SKILL.md")
 def test_the_review_trigger_has_its_name_in_the_skill() -> None:
-    assert REVIEW_TRIGGER in _flat(SKILLS / "local-review" / "SKILL.md")
+    assert REVIEW_TRIGGER in _flat(SKILLS / "deliberate-review" / "SKILL.md")
 
 
 def _relative_links(text: str) -> list[str]:
@@ -356,3 +374,274 @@ def test_the_workflow_has_the_batch_rule_and_names_the_skill() -> None:
 def test_the_pull_request_template_takes_a_batch() -> None:
     text = " ".join(TEMPLATE.read_text(encoding="utf-8").split())
     assert "a batch lists each of its tickets" in text and "one block per ticket" in text
+
+
+# The skills adapted from another pack: each skill here, and the pack's skills it was adapted from.
+PORTED_FROM = {
+    "think-it-through": ("brainstorming",),
+    "write-a-plan": ("writing-plans",),
+    "build-test-first": ("executing-plans", "test-driven-development"),
+    "find-the-cause": ("systematic-debugging",),
+}
+PORTED = tuple(PORTED_FROM)
+NOTICE = SKILLS / "NOTICE.md"
+PACK = "obra/superpowers"
+#: The commit of the pack the skills were read at, and its copyright line.
+PACK_COMMIT = "22f0b463e7a5"
+PACK_COPYRIGHT = "Copyright (c) 2025 Jesse Vincent"
+#: SHA-256 of the pack's permission text at that commit, whitespace joined, from its first word to its last:
+#: ``hashlib.sha256(_permission_text(<the pack's LICENSE>).encode()).hexdigest()``.
+LICENCE_SHA256 = "fe2a9817987f862eaced948f0468c7f51d2fedfc48c5c505b246a49a3870e9a5"
+LICENCE_FIRST, LICENCE_LAST = "Permission is hereby granted", "SOFTWARE."
+# The pack's own machinery, which an adapted skill does not carry: its way of calling a skill, its words for a person
+# and for starting a reviewer, its tags (a capital after the bracket: a placeholder such as <name> is not one), and
+# its address anywhere but the attribution paragraph.
+PACK_MACHINERY = re.compile(
+    r"(?i:superpowers:|human partner|sub-skill|\bdispatch(?:es|ed|ing)?\b|obra/superpowers)|</?[A-Z][A-Za-z-]*>"
+)
+PORTED_WORD_MAX = 1200
+# What each links, as the end of a link's target: the standard that holds the rule, and the skill it hands on to.
+MUST_LINK = {
+    "think-it-through": ("standards/workflow.md", "deliberate-review/SKILL.md"),
+    "write-a-plan": (
+        "standards/workflow.md",
+        "standards/testing.md",
+        "standards/updating.md",
+        "review-and-pr/SKILL.md",
+    ),
+    "build-test-first": (
+        "standards/definition-of-done.md",
+        "standards/testing.md",
+        "standards/tooling.md",
+        "find-the-cause/SKILL.md",
+    ),
+    "find-the-cause": (
+        "standards/failure-modes.md",
+        "standards/python.md",
+        "standards/testing.md",
+        "build-test-first/SKILL.md",
+    ),
+}
+# The questions each settles where its original said otherwise, or said nothing: one phrase each.
+PINNED = {
+    "think-it-through": (
+        "The report ends in the recommendation",
+        "That is not leave to build",
+        "never as agreed",
+        "say the check is owed",
+        "Approval covers what was shown",
+    ),
+    "write-a-plan": (
+        "seen neither the code nor the spec",
+        "copied, not paraphrased",
+        "A plan longer than its code has written the code",
+        "Run each task's commands in order",
+        "(not done: reason)",
+    ),
+    "build-test-first": (
+        "fail, not error",
+        "A test that passes at once is wrong",
+        "record the difference in the plan",
+        "the fast stages after a task",
+        "the full gate once, on the finished tree",
+        "Take the change out, see the test fail, put it back",
+        "logged, not done",
+        "A one-way door stops for the person",
+        "trust the record",
+    ),
+    "find-the-cause": (
+        "No fix before the cause is known",
+        "say first what result would change your mind",
+        "never a second fix on top of the first",
+        "After three fixes that failed, stop",
+        "say it is not explained, and open an issue",
+        "taken out again",
+    ),
+}
+PORTED_CASES = [pytest.param(name, marks=pins(f".agents/skills/{name}/SKILL.md"), id=name) for name in PORTED]
+
+
+def _permission_text(text: str) -> str:
+    """The permission text in ``text``, whitespace joined: from its first words to the last ``SOFTWARE.``."""
+    flat = " ".join(text.split())
+    assert LICENCE_FIRST in flat and LICENCE_LAST in flat, "no permission text: its first or last words are missing"
+    return flat[flat.index(LICENCE_FIRST) : flat.rindex(LICENCE_LAST) + len(LICENCE_LAST)]
+
+
+def _digest(text: str) -> str:
+    return hashlib.sha256(_permission_text(text).encode("utf-8")).hexdigest()
+
+
+def test_the_permission_text_is_cut_at_its_first_and_last_words_and_one_word_changes_its_digest() -> None:
+    licence = f"{LICENCE_FIRST}, free of charge.\nTHE SOFTWARE IS PROVIDED.\nDEALINGS IN THE {LICENCE_LAST}"
+    assert _permission_text(f"# Notice\n\n```text\n{licence}\n```\n") == " ".join(licence.split())
+    assert _digest(f"before\n{licence}\nafter") == _digest(licence.replace("\n", "  \n"))  # whitespace is not text
+    assert _digest(licence.replace("free", "fee")) != _digest(licence)
+
+
+@pins(".agents/skills/NOTICE.md")
+def test_the_notice_holds_the_packs_copyright_line_and_its_permission_text_unchanged() -> None:
+    text = NOTICE.read_text(encoding="utf-8")
+    flat = " ".join(text.split())
+    assert PACK_COPYRIGHT in flat and PACK in flat and PACK_COMMIT in flat
+    for name in PORTED:
+        assert f"`{name}`" in flat, name
+    assert _digest(text) == LICENCE_SHA256
+
+
+def _paragraphs(text: str) -> list[str]:
+    return [" ".join(block.split()) for block in text.split("\n\n")]
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_ships_one_file(name: str) -> None:
+    found = sorted(p.relative_to(ROOT).as_posix() for p in (SKILLS / name).rglob("*") if p.is_file())
+    assert shipped(ROOT, found) == [f".agents/skills/{name}/SKILL.md"]  # a project's own project.md is not the lock's
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_has_one_title_and_says_where_it_came_from_after_the_extension_paragraph(name: str) -> None:
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    assert re.findall(r"^# (.+)$", text, re.MULTILINE) == [name]
+    paragraphs = _paragraphs(text)
+    extension = [i for i, p in enumerate(paragraphs) if p.startswith("**This project's additions**")]
+    assert len(extension) == 1
+    attribution = paragraphs[extension[0] + 1]
+    assert attribution.startswith("Adapted from "), attribution
+    for original in PORTED_FROM[name]:
+        assert f"`{original}`" in attribution, original
+    for part in (
+        f"[{PACK}](https://github.com/{PACK})",
+        f"`{PACK_COMMIT}`",
+        PACK_COPYRIGHT,
+        "[NOTICE.md](../NOTICE.md)",
+    ):
+        assert part in attribution, part
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_carries_none_of_the_packs_machinery(name: str) -> None:
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    blocks = text.split("\n\n")
+    after = [i + 1 for i, block in enumerate(blocks) if block.lstrip().startswith("**This project's additions**")]
+    assert len(after) == 1  # the one paragraph the attribution test reads, and no other, may name the pack
+    rest = "\n\n".join(block for i, block in enumerate(blocks) if i != after[0])
+    found = PACK_MACHINERY.search(rest)
+    assert not found, f"{name} has {found.group(0)!r}"
+
+
+def test_the_machinery_guard_can_fail_and_passes_what_a_skill_must_be_able_to_say() -> None:
+    for control in (
+        "use superpowers:brainstorming",
+        "your human partner",
+        "a required sub-skill",
+        "Dispatch a reviewer",
+        "dispatched",
+        "<HARD-GATE>",
+        "</Good>",
+        "see obra/superpowers",
+    ):
+        assert PACK_MACHINERY.search(control), control
+    for allowed in (
+        "Docs/superpowers/specs/",
+        "Docs/design/<date>-<topic>.md",
+        "type/<slug>",
+        "a < b > c",
+        "a one-line dispatcher",
+    ):
+        assert not PACK_MACHINERY.search(allowed), allowed
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_links_the_standards_it_defers_to_and_the_skill_it_hands_on_to(name: str) -> None:
+    text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+    targets = [target.split("#")[0] for target in re.findall(r"\]\(([^)\s]+)\)", text)]
+    for wanted in MUST_LINK[name]:
+        assert any(target.endswith(wanted) for target in targets), wanted
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_is_short_enough_to_be_read_whole(name: str) -> None:
+    words = len((SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split())
+    assert words <= PORTED_WORD_MAX, f"{name}: {words} words"
+
+
+@pytest.mark.parametrize("name", PORTED_CASES)
+def test_each_adapted_skill_keeps_what_it_settled(name: str) -> None:
+    skill = _flat(SKILLS / name / "SKILL.md")
+    for phrase in PINNED[name]:
+        assert phrase in skill, phrase
+
+
+@pins("AGENTS.md")
+def test_agents_md_links_every_skill_every_repository_has_and_carries_no_count_of_them() -> None:
+    text = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+    for name in ALWAYS_SHIPPED:
+        assert f"](.agents/skills/{name}/SKILL.md)" in text, name
+    skills = text.split("## Skills and tools")[1]
+    assert not re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\b", skills, re.IGNORECASE), "a count"
+
+
+@pins("Docs/standards/workflow.md")
+def test_the_workflow_has_the_builder_check_and_names_the_skill_at_each_stage_that_has_one() -> None:
+    workflow = _flat(ROOT / "Docs" / "standards" / "workflow.md")
+    for phrase in (
+        "A design and a spec get a builder check before a person reads them.",
+        "reads the document as the one who must build it",
+        "says the check is owed",
+        "the `think-it-through` skill",
+        "the `write-a-plan` skill",
+        "the `build-test-first` skill",
+    ):
+        assert phrase in workflow, phrase
+
+
+# -------------------------------------------------------------------------
+# the journal rollup's skill: read, not run, so its text is what a test can hold
+ROLLUP = SKILLS / "journal-rollup" / "SKILL.md"
+ROLLUP_DESCRIPTION = (
+    "Draft a report of a week of the journal, or of a range of days, with a summary, what is new, the work by outcome"
+    " and the common goal, written from facts a tool gathers and left as a draft for a person to edit. Use when asked"
+    " for a status update, a weekly report, a rollup of the journal, or what the work came to over a period."
+)
+ROLLUP_HEADINGS = ("Summary", "What is new", "The work, by outcome", "The common goal", "What this draft could not say")
+ROLLUP_WORDS_MAX = 1000
+
+
+def _rollup_skill_faults(text: str) -> list[str]:
+    """What the rollup's skill must be and is not, of ``text``."""
+    flat = " ".join(text.replace("**", "").split())
+    faults = [f"no heading named {name}" for name in ROLLUP_HEADINGS if f"`## {name}`" not in text]
+    if len(text.split()) >= ROLLUP_WORDS_MAX:
+        faults.append(f"{len(text.split())} words")
+    if BANNED.search(text):
+        faults.append("names a harness")
+    if _frontmatter(text).get("description") != ROLLUP_DESCRIPTION:
+        faults.append("another description")
+    if "Never write over a draft" not in flat or "Where it has one, write `report-2.md`" not in flat:
+        faults.append("no rule against writing over a draft")
+    if "A statement that is not in the facts is not in the draft" not in flat:
+        faults.append("no rule that the facts are the only source")
+    return faults
+
+
+@pins(".agents/skills/journal-rollup/SKILL.md")
+def test_the_rollup_skill_is_short_neutral_and_keeps_its_headings_description_and_rules() -> None:
+    assert _rollup_skill_faults(ROLLUP.read_text(encoding="utf-8")) == []
+
+
+def test_the_rollup_skill_s_guard_can_fail() -> None:
+    good = f"---\nname: journal-rollup\ndescription: {ROLLUP_DESCRIPTION}\n---\n" + "".join(
+        f"`## {name}`\n" for name in ROLLUP_HEADINGS
+    )
+    good += "## 6. Never write over a draft\nWhere it has one, write `report-2.md`.\n"
+    good += "**A statement that is not in the facts is not in the draft**\n"
+    assert _rollup_skill_faults(good) == []
+    assert _rollup_skill_faults(good.replace("`## Summary`", "")) == ["no heading named Summary"]
+    assert _rollup_skill_faults(good + "word " * ROLLUP_WORDS_MAX) != []
+    assert _rollup_skill_faults(good + "Ask Cursor.\n") == ["names a harness"]
+    assert _rollup_skill_faults(good.replace("a weekly report", "a report")) == ["another description"]
+    assert _rollup_skill_faults(good.replace("report-2.md", "report.md")) == ["no rule against writing over a draft"]
+    assert _rollup_skill_faults(good.replace("is not in the draft", "may be in the draft")) == [
+        "no rule that the facts are the only source"
+    ]

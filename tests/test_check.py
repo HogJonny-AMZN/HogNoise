@@ -672,3 +672,264 @@ def test_a_machine_with_no_usable_temp_folder_is_a_failed_stage_with_its_reason(
     passed, _ = check.run_stage(_tests_stage(), tmp_path)
     err = capsys.readouterr().err
     assert passed is False and "could not make a temp folder" in err and "No usable temporary directory" in err
+
+
+# ---- the verdict names the tree it was measured on (#419)
+OID = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d"
+CLEAN = f"# branch.oid {OID}\n# branch.head main\n"
+ONE_CHANGED = CLEAN + "1 .M N... 100644 100644 100644 a b one.py\n"
+
+
+def _git_says(
+    status: str | None = CLEAN,
+    changed: tuple[str, ...] = (),
+    code: int = 0,
+    raises: BaseException | None = None,
+    fail: str = "status",
+    calls: list | None = None,
+):
+    """A stand-in for subprocess.run: git's status, and its list of changed paths; ``fail`` names which one fails."""
+
+    def run(argv, **kwargs):
+        if calls is not None:
+            calls.append((tuple(argv), kwargs))
+        failing = argv[1] == fail
+        if failing and raises is not None:
+            raise raises
+        out = status if argv[1] == "status" else "".join(name + chr(0) for name in changed)
+        return SimpleNamespace(returncode=code if failing else 0, stdout=out, stderr="fatal: it broke\nmore\n")
+
+    return run
+
+
+def _checkout(tmp_path: Path) -> Path:
+    (tmp_path / ".git").mkdir()
+    return tmp_path
+
+
+def _label(tree: check.Tree | None) -> str | None:
+    return None if tree is None else tree.label
+
+
+def test_a_folder_that_is_no_checkout_has_no_tree_and_git_is_not_asked(tmp_path: Path) -> None:
+    assert check.tree_state(tmp_path, run=lambda *a, **k: pytest.fail("git was run")) is None
+
+
+def test_a_clean_checkout_is_named_by_its_commit_and_only_status_is_asked(tmp_path: Path) -> None:
+    calls: list = []
+    assert _label(check.tree_state(_checkout(tmp_path), run=_git_says(calls=calls))) == "1a2b3c4 (clean)"
+    assert [argv[:2] for argv, _ in calls] == [("git", "status")]
+    kwargs = calls[0][1]
+    assert kwargs["cwd"] == tmp_path and kwargs["timeout"] == check.GIT_TIMEOUT and kwargs["check"] is False
+    # never the machine's encoding: a name it cannot decode would raise and end the gate (the review of #424)
+    assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace" and "text" not in kwargs
+
+
+def test_the_status_asked_for_ignores_settings_that_hide_paths(tmp_path: Path) -> None:
+    """``status.showUntrackedFiles=no`` and a submodule's ``ignore`` would report a tree the stages do not read."""
+    calls: list = []
+    check.tree_state(_checkout(tmp_path), run=_git_says(calls=calls))
+    argv = calls[0][0]
+    assert "--porcelain=v2" in argv and "--branch" in argv
+    assert "--untracked-files=all" in argv and "--ignore-submodules=none" in argv
+
+
+@pytest.mark.parametrize(
+    ("entries", "words"),
+    [
+        ("1 .M N... 100644 100644 100644 a b one.py\n", "dirty: 1 path"),
+        ("1 .M N... 100644 100644 100644 a b one.py\n? new.md\n", "dirty: 2 paths"),
+        ("u UU N... 1 1 1 1 a b c both.py\n2 R. N... 1 1 1 a b R100 new\told\n? x\n", "dirty: 3 paths"),
+    ],
+)
+def test_a_changed_or_untracked_path_makes_the_tree_dirty_and_is_counted(
+    tmp_path: Path, entries: str, words: str
+) -> None:
+    tree = check.tree_state(_checkout(tmp_path), run=_git_says(CLEAN + entries))
+    assert _label(tree) == f"1a2b3c4 ({words})"
+
+
+def test_a_checkout_with_no_commit_yet_says_so(tmp_path: Path) -> None:
+    said = "# branch.oid (initial)\n# branch.head main\n? framework.toml\n"
+    assert _label(check.tree_state(_checkout(tmp_path), run=_git_says(said))) == "no commit yet (dirty: 1 path)"
+
+
+@pytest.mark.parametrize("fail", ["status", "ls-files"])
+@pytest.mark.parametrize(
+    ("answer", "reason"),
+    [
+        ({"raises": FileNotFoundError(2, "no git")}, "git is not installed"),
+        ({"raises": subprocess.TimeoutExpired("git", 30)}, f"git did not answer in {check.GIT_TIMEOUT} seconds"),
+        ({"raises": PermissionError(13, "denied")}, "git could not be run (PermissionError)"),
+        ({"code": 128}, "git {fail} exited 128: fatal: it broke"),
+    ],
+)
+def test_git_failing_to_answer_either_question_is_an_unknown_tree_with_its_reason_never_a_clean_one(
+    tmp_path: Path, answer: dict, reason: str, fail: str
+) -> None:
+    """Three outcomes: no checkout (``None``), a tree, and "could not tell", which is neither of the others."""
+    tree = check.tree_state(_checkout(tmp_path), run=_git_says(ONE_CHANGED, ("one.py",), fail=fail, **answer))
+    assert _label(tree) == f"an unknown tree ({reason.format(fail=fail)})"
+
+
+@pytest.mark.parametrize("status", ["", "# branch.head main\n? x\n", "# branch.oid not-a-hash\n", None])
+def test_a_status_that_names_no_commit_is_an_unknown_tree(tmp_path: Path, status: str | None) -> None:
+    tree = check.tree_state(_checkout(tmp_path), run=_git_says(status))
+    assert _label(tree) == "an unknown tree (git status named no commit)"
+
+
+def test_a_second_edit_to_a_file_that_was_already_dirty_is_another_tree_with_the_same_label(tmp_path: Path) -> None:
+    """The count and the commit do not move, so the label cannot show it (the automated review of #422)."""
+    root = _checkout(tmp_path)
+    (root / "one.py").write_text("a\n", encoding="utf-8")
+    run = _git_says(ONE_CHANGED, ("one.py",))
+    before = check.tree_state(root, run=run)
+    assert before == check.tree_state(root, run=run)  # nothing moved: the same tree
+    (root / "one.py").write_text("a longer second edit\n", encoding="utf-8")
+    after = check.tree_state(root, run=run)
+    assert before is not None and after is not None
+    assert after.label == before.label == "1a2b3c4 (dirty: 1 path)" and after != before
+
+
+def test_one_untracked_file_swapped_for_another_is_another_tree(tmp_path: Path) -> None:
+    root = _checkout(tmp_path)
+    for name in ("a.py", "b.py"):
+        (root / name).write_text("x\n", encoding="utf-8")
+    before = check.tree_state(root, run=_git_says(CLEAN + "? a.py\n", ("a.py",)))
+    after = check.tree_state(root, run=_git_says(CLEAN + "? b.py\n", ("b.py",)))
+    assert before is not None and after is not None and after.label == before.label and after != before
+
+
+def test_a_changed_path_that_is_gone_or_cannot_be_named_is_compared_as_that_not_a_crash(tmp_path: Path) -> None:
+    root = _checkout(tmp_path)
+    gone = check.tree_state(root, run=_git_says(ONE_CHANGED, ("one.py", "bad" + chr(0xD800) + ".py")))
+    assert _label(gone) == "1a2b3c4 (dirty: 1 path)"
+    (root / "one.py").write_text("back\n", encoding="utf-8")
+    assert gone != check.tree_state(root, run=_git_says(ONE_CHANGED, ("one.py", "bad" + chr(0xD800) + ".py")))
+
+
+def _real_git(root: Path, *args: str) -> None:
+    done = subprocess.run(["git", *args], cwd=root, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+
+
+def test_a_real_checkout_answers_in_the_form_the_verdict_prints(tmp_path: Path) -> None:
+    """Real git, so the form of its answers is not only the form this file's stand-ins give them."""
+    _real_git(tmp_path, "init", "-q", ".")
+    assert _label(check.tree_state(tmp_path)) == "no commit yet (clean)"
+    (tmp_path / "a file.txt").write_text("x\n", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.txt").write_text("x\n", encoding="utf-8")
+    before = check.tree_state(tmp_path)
+    assert _label(before) == "no commit yet (dirty: 2 paths)"  # each file in an untracked folder, not the folder
+    (tmp_path / "sub" / "b.txt").write_text("another, longer\n", encoding="utf-8")
+    after = check.tree_state(tmp_path)
+    assert _label(after) == _label(before) and after != before
+
+
+def test_a_repository_set_to_hide_untracked_files_is_still_dirty(tmp_path: Path) -> None:
+    _real_git(tmp_path, "init", "-q", ".")
+    _real_git(tmp_path, "config", "status.showUntrackedFiles", "no")
+    (tmp_path / "new_test.py").write_text("x\n", encoding="utf-8")
+    assert _label(check.tree_state(tmp_path)) == "no commit yet (dirty: 1 path)"
+
+
+def test_a_file_name_that_is_not_ascii_is_read_and_compared_on_any_machine(tmp_path: Path) -> None:
+    """Real git and a name outside ASCII: the reading does not raise, and an edit to that file is seen."""
+    _real_git(tmp_path, "init", "-q", ".")
+    name = "caf" + chr(0xE9) + " " + chr(0x4E2D) + ".txt"
+    (tmp_path / name).write_text("x\n", encoding="utf-8")
+    before = check.tree_state(tmp_path)
+    assert _label(before) == "no commit yet (dirty: 1 path)"
+    (tmp_path / name).write_text("a longer edit\n", encoding="utf-8")
+    assert check.tree_state(tmp_path) != before
+
+
+def _states(monkeypatch: pytest.MonkeyPatch, *states: check.Tree | None) -> None:
+    answers = list(states)
+    monkeypatch.setattr(check, "tree_state", lambda root: answers.pop(0))
+
+
+def test_a_passing_verdict_names_the_tree_it_was_measured_on(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    _states(monkeypatch, check.Tree("1a2b3c4 (clean)"), check.Tree("1a2b3c4 (clean)"))
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert f"All {len(ALL_NAMES)} stages passed at 1a2b3c4 (clean)   (" in out
+    assert "changed during the run" not in out
+
+
+def test_a_failing_verdict_names_the_tree_too(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({"docs": 1}, []))
+    monkeypatch.setenv("CI", "1")
+    tree = check.Tree("1a2b3c4 (dirty: 2 paths)", ("s", ()))
+    _states(monkeypatch, tree, tree)
+    assert check.main(["--root", str(_repo(tmp_path))]) == 1
+    out = capsys.readouterr().out
+    assert "FAILED: docs; not run: tests at 1a2b3c4 (dirty: 2 paths)   (" in out
+    assert "changed during the run" not in out
+
+
+def test_a_folder_that_is_no_checkout_gets_the_verdict_it_always_had(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0  # the real tree_state: tmp_path has no .git
+    assert f"All {len(ALL_NAMES)} stages passed   (" in capsys.readouterr().out
+
+
+def test_a_tree_git_could_not_name_is_said_in_the_verdict_and_does_not_fail_the_run(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    unknown = check.Tree("an unknown tree (git is not installed)")
+    _states(monkeypatch, unknown, unknown)
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    assert f"stages passed at {unknown.label}   (" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("1a2b3c4 (clean)", "1a2b3c4 (dirty: 1 path)"),
+        ("1a2b3c4 (clean)", "9f8e7d6 (clean)"),
+        ("1a2b3c4 (clean)", "an unknown tree (git did not answer in 30 seconds)"),
+    ],
+)
+def test_a_tree_that_changed_during_the_run_is_said_and_the_verdict_names_both(
+    tmp_path: Path, capsys, monkeypatch, before: str, after: str
+) -> None:
+    """Framework ledger 41: a proof run while its inputs were edited is a proof of neither tree."""
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    _states(monkeypatch, check.Tree(before), check.Tree(after))
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert f"stages passed at {before}, then {after}   (" in out
+    assert "note: the tree changed during the run, so this is the result of neither: run it again" in out
+
+
+def test_a_tree_whose_contents_changed_under_the_same_label_is_said(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    label = "1a2b3c4 (dirty: 1 path)"
+    _states(monkeypatch, check.Tree(label, ("s", (("one.py", 2, 1),))), check.Tree(label, ("s", (("one.py", 9, 2),))))
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert f"stages passed at {label}   (" in out
+    assert "note: the tree changed during the run (the same paths, with other contents), so this is the result" in out
+
+
+def test_a_checkout_that_appeared_or_went_during_the_run_is_said(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check.subprocess, "run", _fake_run({}, []))
+    monkeypatch.setenv("CI", "1")
+    _states(monkeypatch, None, check.Tree("no commit yet (clean)"))
+    assert check.main(["--root", str(_repo(tmp_path))]) == 0
+    out = capsys.readouterr().out
+    assert "stages passed at no checkout, then no commit yet (clean)   (" in out and "changed during the run" in out
+
+
+def test_list_does_not_ask_which_tree(tmp_path: Path, capsys, monkeypatch) -> None:
+    monkeypatch.setattr(check, "tree_state", lambda root: pytest.fail("asked"))
+    assert check.main(["--list", "--root", str(_repo(tmp_path))]) == 0

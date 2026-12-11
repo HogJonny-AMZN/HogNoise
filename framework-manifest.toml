@@ -104,6 +104,26 @@ module = "journal"
 kind = "managed"
 
 [[rule]]
+pattern = "tools/journal_rollup.py"
+module = "journal"
+kind = "managed"
+
+[[rule]]
+pattern = "tests/test_journal_rollup.py"
+module = "journal"
+kind = "managed"
+
+[[rule]]
+pattern = ".agents/skills/journal-rollup/*"
+module = "journal"
+kind = "managed"
+
+[[rule]]
+pattern = ".claude/skills/journal-rollup/*"
+module = "journal"
+kind = "managed"
+
+[[rule]]
 pattern = "Docs/standards/journal.md"
 module = "journal"
 kind = "managed"
@@ -205,6 +225,13 @@ kind = "managed"
 
 [[rule]]
 pattern = "tests/git_upstream.py"
+module = "core"
+kind = "managed"
+
+# A forge's real answer to a read of a ruleset, for tests/test_required_checks.py: unedited but for the
+# repository it names, which is made up.
+[[rule]]
+pattern = "tests/required_checks_ruleset.json"
 module = "core"
 kind = "managed"
 
@@ -393,6 +420,13 @@ kind = "project-owned"
 
 [[rule]]
 pattern = ".github/workflows/ci.yml"
+module = "core"
+kind = "project-owned"
+
+# The ruleset that names the checks a merge requires, as a file: tools/required_checks.py compares it with the
+# forge and applies it. A seed: its leg names follow the repository's own workflow.
+[[rule]]
+pattern = ".github/rulesets/default-branch.json"
 module = "core"
 kind = "project-owned"
 

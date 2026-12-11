@@ -93,7 +93,8 @@ names that member's path the same way.
 `tools/boundaries.py` reads the root manifest's members and checks every member's `src/` with `ast`. Within and among the
 packages, `[layers]` in `framework.toml` orders the import packages (*Layers* in [python.md](python.md)), and modules of
 one package may not import each other in a ring (`cycle`; a late import counts, one under `if __name__ == "__main__":`
-included). Between members the shape is the rule:
+included, one under `if TYPE_CHECKING:` does not, and a ring the project keeps is listed in
+`[[layers.accepted_rings]]`). Between members the shape is the rule:
 
 | Finding | When |
 | --- | --- |
@@ -123,6 +124,33 @@ asks the tool for help. The entry point is a script in the member's manifest (`[
 framework's in every repository made from the template, so launchers never go there. Windows records no executable
 bit: a repository committed from Windows runs `git add --chmod=+x launchers/*.sh` once, or a teammate on Linux or
 macOS gets "Permission denied".
+
+**The boundary check reads the folder** (`tools/boundaries.py`, which `tests/test_boundaries.py` runs). A `.cmd` or
+`.sh` directly in `launchers/` with a `uv run` line is a launcher in the form above, and:
+
+| Finding | When |
+| --- | --- |
+| `launcher-command` | a `uv run` line names a command no workspace member installs (`[project.scripts]` or `[project.gui-scripts]`), as a launcher does once the member it ran is removed. A line whose command cannot be told is the same finding: the check reads `uv`, `run` and the command, past the options of uv it knows on the way (`_UV_VALUE_OPTIONS` and `_UV_FLAGS` in the tool: `--project`, `--directory`, `--package`, `--extra`, `--group`, `--python` or `-p` with a value, `--frozen`, `--locked`, `--no-sync` and their like without), `--` ends the options, and an option it does not know stops the reading |
+| `launcher-pair` | a launcher has no file of the same name for the other platform: a `.cmd` with no `.sh`, or the reverse |
+| `launcher-mode` | git records a `.sh` in the folder as not executable. In a checkout where git cannot be asked, that is one finding, and it says no `.sh` was checked |
+
+A file with no `uv run` line is the repository's own script: what it runs is not read, and it needs no twin. Another
+suffix and anything in a subfolder are not read either; `.cmd` and `.sh` are matched in any case. Every `.sh` directly
+in the folder is held to its mode, the repository's own included. Whether a command has a launcher is not asked: not
+every command wants one.
+
+What follows from reading text and not running it:
+
+- **A script that runs something else through `uv run`** (`uv run pytest`, `uv run python -m ...`) is read as a
+  launcher and is a `launcher-command` finding. It is not a launcher: it belongs in `scripts/`.
+- **The twin is looked for by name.** What it holds is checked as its own file, and the two are not compared.
+- **The mode is asked of git, and only of what git tracks** in a root that has a `.git`. A tree before its first
+  `git init`, a project that is a folder inside a larger checkout, and a `.sh` not yet added are not checked;
+  `-v` says which.
+- **A program named by a variable** (`%UV% run ...`, `"$UV" run ...`) is not read, and a here-document's lines are
+  read as commands.
+- **Each file is read by its own shell's quoting.** In a `.sh` a quote left open on a `uv run` line is "cannot
+  tell", a finding. In a `.cmd` an apostrophe is a character and a quote ends with its line.
 
 **A desktop app.** On Windows a `.cmd` always has a console, and it stays open beside the app's window for as long
 as the app runs. A desktop app's launcher is therefore:
@@ -154,7 +182,8 @@ it nor reports it (`--off specimens` in [adopting.md](adopting.md)).
 To remove it:
 
 1. `git rm -r apps/<slug> packages/python/<slug>-core launchers/<slug>.cmd launchers/<slug>.sh`. Where the project's
-   own members are already there, remove only these.
+   own members are already there, remove only these. A launcher left behind runs a command nothing installs any
+   more, and the boundary check says so (`launcher-command`).
 2. In `framework.toml`, set `specimens = "off"` under `[modules]`, so that running `init new` again does not seed it
    back.
 3. In `framework.toml`, rewrite `[layers]` for the project's own import packages, or delete the table while there are

@@ -136,7 +136,7 @@
     {"id": "smoke-gate", "kind": "check", "layer": "mechanics", "label": "Smoke gate", "seen": "L", "summary": "Every application is launched and driven; any exception or blank frame fails."},
     {"id": "pr-template", "kind": "artifact", "layer": "mechanics", "label": "PR template", "seen": "HS", "summary": "The close-out record: board line, what changed, verified, decisions, wrong along the way, review, not covered, checklist."},
     {"id": "skill", "kind": "artifact", "layer": "mechanics", "label": "Skill", "seen": "HS", "summary": "A plain-markdown procedure done twice, which an agent invokes."},
-    {"id": "local-review", "kind": "ritual", "layer": "mechanics", "label": "Local review", "seen": "HS", "summary": "A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar."},
+    {"id": "deliberate-review", "kind": "ritual", "layer": "mechanics", "label": "Deliberate review", "seen": "HS", "summary": "A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar."},
     {"id": "automated-review", "kind": "ritual", "layer": "mechanics", "label": "Automated review assessment", "seen": "HLS", "summary": "Every automated review finding is verified against source, fixed or refuted with evidence, and answered on its thread."}
   ],
   "edges": [
@@ -217,7 +217,7 @@
     {"from": "owner-merges", "to": "increment", "relation": "gates"},
     {"from": "owner-merges", "to": "decisions-table", "relation": "enforces"},
     {"from": "definition-of-done", "to": "significant-increment", "relation": "defines"},
-    {"from": "significant-increment", "to": "local-review", "relation": "gates"},
+    {"from": "significant-increment", "to": "deliberate-review", "relation": "gates"},
 
     {"from": "standard", "to": "failure-ledger", "relation": "links-to"},
     {"from": "definition-of-done", "to": "increment", "relation": "constrains"},
@@ -294,12 +294,12 @@
     {"from": "branch-ownership-tool", "to": "process-ownership", "relation": "mechanises"},
     {"from": "pr-template", "to": "decisions-table", "relation": "records"},
     {"from": "pr-template", "to": "terms-introduced", "relation": "enforces"},
-    {"from": "pr-template", "to": "local-review", "relation": "links-to"},
-    {"from": "skill", "to": "local-review", "relation": "defines"},
+    {"from": "pr-template", "to": "deliberate-review", "relation": "links-to"},
+    {"from": "skill", "to": "deliberate-review", "relation": "defines"},
     {"from": "skill", "to": "automated-review", "relation": "defines"},
-    {"from": "local-review", "to": "standard", "relation": "enforces"},
-    {"from": "local-review", "to": "review-record", "relation": "feeds"},
-    {"from": "local-review", "to": "pr-template", "relation": "feeds"},
+    {"from": "deliberate-review", "to": "standard", "relation": "enforces"},
+    {"from": "deliberate-review", "to": "review-record", "relation": "feeds"},
+    {"from": "deliberate-review", "to": "pr-template", "relation": "feeds"},
     {"from": "automated-review", "to": "failure-ledger", "relation": "feeds"},
     {"from": "automated-review", "to": "pr-template", "relation": "feeds"}
   ]

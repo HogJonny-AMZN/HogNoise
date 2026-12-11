@@ -39,6 +39,7 @@ from __future__ import annotations
 import argparse
 import logging as _logging
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -48,6 +49,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import framework_config as fc
 import log_setup
@@ -227,6 +229,92 @@ def drop_own_temp(folder: Path, *, keep: bool) -> None:
         print(f"    note: could not remove {folder}: {e}", file=sys.stderr)
 
 
+#: How long git may take to say which tree a run measures; a slower answer is "could not tell".
+GIT_TIMEOUT = 30
+_OID_RE = re.compile(r"[0-9a-f]{7,64}")
+#: Every untracked file by name, and no submodule left out, whatever the machine's git configuration says: a new test
+#: hidden by ``status.showUntrackedFiles=no`` would be read by the stages and reported as a clean tree.
+_STATUS = ("git", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none")
+#: The paths whose working copy is not the index's or is untracked, NUL-separated and unquoted, for the print below.
+_CHANGED = ("git", "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+
+
+@dataclass(frozen=True)
+class Tree:
+    """The tree a run measures. ``label`` is what the verdict prints; ``print`` is compared and never printed: the
+    status text (which holds the staged content's ids) and the size and time of each changed or untracked file, so a
+    second edit to a file that was already dirty is a different tree with the same label."""
+
+    label: str
+    print: tuple[Any, ...] = ()
+
+
+def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | None:
+    """Which tree a run measures. Its label is ``1a2b3c4 (clean)``, ``1a2b3c4 (dirty: 2 paths)`` or ``no commit yet
+    (clean)``. Three outcomes, never two: ``None`` when ``root`` is not the top of a git checkout (git is not asked),
+    a tree, and a tree labelled ``an unknown tree (<why>)`` when git could not say, which is never "clean".
+
+    A path counts when it is changed, staged, unmerged or untracked; an ignored one does not."""
+    if not (root / ".git").exists():
+        return None
+
+    def unknown(why: str) -> Tree:
+        _LOGGER.info(f"which tree {root} is at could not be told: {why}")
+        return Tree(f"an unknown tree ({why})")
+
+    def ask(argv: tuple[str, ...]) -> str:
+        """git's answer, or ``_CouldNotTell`` with the reason."""
+        try:
+            # UTF-8 with replacement, not the machine's encoding: a path or a message that encoding cannot read
+            # would raise UnicodeDecodeError here and end the gate over a line that only informs
+            done = run(
+                list(argv),
+                cwd=root,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=GIT_TIMEOUT,
+                check=False,
+            )
+        except FileNotFoundError:
+            raise _CouldNotTell("git is not installed") from None
+        except subprocess.TimeoutExpired:
+            raise _CouldNotTell(f"git did not answer in {GIT_TIMEOUT} seconds") from None
+        except OSError as e:
+            raise _CouldNotTell(f"git could not be run ({type(e).__name__})") from None
+        if done.returncode != 0:
+            said = (done.stderr or "").strip().splitlines()
+            raise _CouldNotTell(f"git {argv[1]} exited {done.returncode}" + (f": {said[0]}" if said else ""))
+        return done.stdout or ""
+
+    try:
+        status = ask(_STATUS)
+        lines = status.splitlines()
+        oid = next((ln.split(" ", 2)[2] for ln in lines if ln.startswith("# branch.oid ")), "")
+        if oid == "(initial)":
+            commit = "no commit yet"
+        elif _OID_RE.fullmatch(oid):
+            commit = oid[:7]
+        else:
+            return unknown("git status named no commit")
+        paths = sum(1 for ln in lines if ln and not ln.startswith("#"))
+        files = []
+        for name in filter(None, ask(_CHANGED).split("\0")) if paths else ():
+            try:
+                found = os.lstat(root / name)
+                files.append((name, found.st_size, found.st_mtime_ns))
+            except (OSError, ValueError):  # deleted, or unreadable: that is its state, and it is compared as such
+                files.append((name, None, None))
+    except _CouldNotTell as e:
+        return unknown(str(e))
+    words = "clean" if not paths else f"dirty: {paths} path" + ("s" if paths != 1 else "")
+    return Tree(f"{commit} ({words})", (status, tuple(sorted(files))))
+
+
+class _CouldNotTell(Exception):
+    """git did not answer; the message is why."""
+
+
 def run_stage(stage: Stage, root: Path) -> tuple[bool, float]:
     """Run one stage with its output going straight through to the console. Returns (passed, seconds)."""
     # flushed, so that the header comes out before the child's output when stdout is a pipe
@@ -329,6 +417,7 @@ def _run(argv: list[str] | None) -> int:
         return 0
 
     print(f"check: {root}")
+    before = tree_state(root)
     results: list[tuple[Stage, bool | None, float]] = []
     for stage in chosen:
         fast_failed = any(ran.fast and passed is False for ran, passed, _ in results)
@@ -347,18 +436,28 @@ def _run(argv: list[str] | None) -> int:
         print(f"  {'PASS' if passed else 'FAIL'}  {stage.name:<11} {elapsed:6.2f}s   {stage.why}")
     total = sum(elapsed for _, _, elapsed in results)
     print("=" * 68)
+    after = tree_state(root)
+    # the tree the verdict is about, beside it: a count pasted from here carries the commit it was taken at
+    at = ""
+    if before is not None or after is not None:
+        first, last = (tree.label if tree else "no checkout" for tree in (before, after))
+        at = f" at {first}" + ("" if last == first else f", then {last}")
     note = hooks_note(root)
     if note:
         print(note)
+    if after != before:  # framework ledger 41: a proof run while its inputs were edited proves neither
+        same = before is not None and after is not None and before.label == after.label
+        how = " (the same paths, with other contents)" if same else ""
+        print(f"note: the tree changed during the run{how}, so this is the result of neither: run it again")
     if failed:
         skipped = f"; not run: {', '.join(not_run)}" if not_run else ""
-        print(f"FAILED: {', '.join(failed)}{skipped}   ({total:.2f}s total)")
+        print(f"FAILED: {', '.join(failed)}{skipped}{at}   ({total:.2f}s total)")
         # the finding is above, under the stage's header; this shows it again without the rest, in the same root
         alone = ("uv", "run", "python", "tools/check.py", *(() if root == ROOT else ("--root", str(root))))
         for name in failed:
             print(f"  to run {name} alone: {shell_form(alone)} --only {name}")
         return 1
-    print(f"All {len(results)} stages passed   ({total:.2f}s total)")
+    print(f"All {len(results)} stages passed{at}   ({total:.2f}s total)")
     return 0
 
 

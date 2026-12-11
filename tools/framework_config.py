@@ -16,6 +16,10 @@ The rules that are choices, not facts, and why:
 - ``checks.handoff_max_lines`` is 20 to 1000 (default 150). The upper bound is the soft length guideline of Copilot's
   instruction-file documentation; the lower keeps the check meaningful. A value other than the default needs an override
   with a reason.
+- ``checks.journal_rules_from`` is optional: a quoted day, ``"YYYY-MM-DD"``, from which a session file is held to
+  the new name form and the intent lines, or ``"off"``. Absent and ``off`` both leave the rules silent; they differ
+  in that an update adds a day where there is no key and the journal module is on, and leaves ``off`` alone.
+  It needs no override: it states when a rule starts, and does not loosen one.
 - ``slug`` is lower-case words joined by single hyphens and starts with a letter, so it is a valid package and
   repository name everywhere (a leading digit is refused although PEP 508 allows it).
 - ``owner.email`` is ``local@domain.tld`` over ASCII letters, digits and ``._%+-``; no ``<>,;"'`` or spaces, because the
@@ -31,6 +35,7 @@ deterministic emitter, because the schema is fixed and a writer package would be
 
 from __future__ import annotations
 
+import datetime as _dt
 import errno
 import json
 import keyword
@@ -50,8 +55,8 @@ from typing import Any
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_config"
-__version__ = "0.7.1"
-__updated__ = "2026-11-17"
+__version__ = "0.8.0"
+__updated__ = "2026-12-06"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 MODULES = (
@@ -82,6 +87,10 @@ HANDOFF_LIMIT_RANGE = (20, 1000)
 DEFAULT_MAX_AGE_DAYS = 14
 MAX_AGE_RANGE = (1, 365)
 HANDOFF_OVERRIDE_TARGET = "handoff_max_lines"
+#: ``checks.journal_rules_from`` switched off by a word: the journal's intent rules are silent, and an update that
+#: would add a day where there is no key leaves this line alone.
+JOURNAL_RULES_OFF = "off"
+_DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 _SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _UPSTREAM_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -137,6 +146,15 @@ class HygieneAllow:
 
 
 @dataclass(frozen=True)
+class AcceptedRing:
+    """Modules of one package that import each other in a ring the project keeps, and why. The modules are as
+    written; compare them as a set."""
+
+    modules: tuple[str, ...]
+    reason: str
+
+
+@dataclass(frozen=True)
 class Person:
     """One person on the roster: a GitHub login, a name, a role, and the addresses they commit with."""
 
@@ -181,12 +199,14 @@ class DocsConfig:
 @dataclass(frozen=True)
 class LayersConfig:
     """The layer rules of ``src/``: the packages from the lowest layer to the highest (a package may import itself
-    and the packages before it), those that are pure (standard library and themselves only), and those deliberately
-    outside the order. ``tools/boundaries.py`` enforces it."""
+    and the packages before it), those that are pure (standard library and themselves only), those deliberately
+    outside the order, and the accepted rings: each the modules of one package that import each other in a ring
+    the project has decided to keep, with its reason. ``tools/boundaries.py`` enforces it."""
 
     order: tuple[str, ...]
     pure: tuple[str, ...] = ()
     unlayered: tuple[str, ...] = ()
+    accepted_rings: tuple[AcceptedRing, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -202,6 +222,8 @@ class FrameworkConfig:
     upstream: str | None = None  # [host/]owner/name of the template this repository came from (``--upstream`` reads it)
     max_age_days: int = DEFAULT_MAX_AGE_DAYS
     people: tuple[Person, ...] = ()  # the [[people]] roster; empty: no roster, so nothing checks authorship
+    #: ``checks.journal_rules_from``: a real ``YYYY-MM-DD`` day, ``JOURNAL_RULES_OFF``, or ``None`` (no key).
+    journal_rules_from: str | None = None
 
 
 @dataclass(frozen=True)
@@ -451,7 +473,7 @@ def parse_docs(data: Any) -> DocsConfig:
     return DocsConfig(**values)
 
 
-LAYERS_KEYS = ("order", "pure", "unlayered")
+LAYERS_KEYS = ("order", "pure", "unlayered", "accepted_rings")
 _PACKAGE_RE = re.compile(r"[a-z_][a-z0-9_]*")
 
 
@@ -463,6 +485,54 @@ def _package_name(value: Any, field: str) -> str:
             field, "must be a package name: lower-case letters, digits and underscores, not starting with a digit"
         )
     return text
+
+
+def _module_name(value: Any, field: str) -> str:
+    """A module as ``tools/boundaries.py`` names it: a package name, then any number of ``.identifier`` parts with
+    their case kept (a module file may be ``MainWindow.py``), none of them a keyword."""
+    text = _text(value, field, "a module name")
+    first, *rest = text.split(".")
+    if not _PACKAGE_RE.fullmatch(first) or keyword.iskeyword(first):
+        raise ConfigError(field, "must be a dotted module name such as 'core.tasks', starting with its package")
+    if any(not part.isidentifier() or keyword.iskeyword(part) for part in rest):
+        raise ConfigError(field, "must be a dotted module name such as 'core.tasks': each part an identifier")
+    return text
+
+
+def _accepted_rings(value: Any, field: str) -> tuple[AcceptedRing, ...]:
+    """``[[layers.accepted_rings]]``: a list of tables, each with ``modules`` (two or more modules of one package)
+    and ``reason``; no ring twice, in any order. The modules are kept as written."""
+    if not isinstance(value, list):
+        raise ConfigError(field, "must be a list of tables, each with 'modules' and 'reason'")
+    rings = []
+    for index, item in enumerate(value):
+        entry = f"{field}[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(
+                entry, "must be a table with 'modules' and 'reason', written under [[layers.accepted_rings]]"
+            )
+        _table(item, entry, ("modules", "reason"), ("modules", "reason"))
+        where = f"{entry}.modules"
+        if not isinstance(item["modules"], list):
+            raise ConfigError(where, "must be a list of module names")
+        names = tuple(_module_name(name, f"{where}[{at}]") for at, name in enumerate(item["modules"]))
+        if len(names) < 2:
+            raise ConfigError(where, "must name two modules or more: one module is no ring")
+        twice = [name for name in names if names.count(name) > 1]
+        if twice:
+            raise ConfigError(where, f"names '{twice[0]}' twice")
+        packages = sorted({name.split(".")[0] for name in names})
+        if len(packages) > 1:
+            raise ConfigError(
+                where,
+                f"names modules of '{packages[0]}' and '{packages[1]}': a ring is looked for among the modules of "
+                "one package",
+            )
+        reason = _text(item["reason"], f"{entry}.reason", "text giving the reason")
+        if frozenset(names) in [frozenset(ring.modules) for ring in rings]:
+            raise ConfigError(where, f"lists the ring of '{names[0]}' a second time")
+        rings.append(AcceptedRing(names, reason))
+    return tuple(rings)
 
 
 #: Standard-library modules removed in Python 3.12 and 3.13: still importable on the 3.11 floor.
@@ -525,6 +595,8 @@ class Member:
     ``authors`` is its manifest's ``[project] authors``, read leniently: absent or not a list is ``()``.
     ``extras`` are the names under ``[project.optional-dependencies]``, every group together and normalised as
     ``dependencies`` are: what the member declares and an install may leave out.
+    ``scripts`` are the commands its manifest installs: the names under ``[project.scripts]`` and
+    ``[project.gui-scripts]``, exactly as written (a command is typed, not compared as a distribution name).
     """
 
     path: str
@@ -533,6 +605,7 @@ class Member:
     packages: tuple[str, ...]
     authors: tuple[Author, ...] = ()
     extras: tuple[str, ...] = ()
+    scripts: tuple[str, ...] = ()
 
 
 _DIST_SEPARATORS_RE = re.compile(r"[-_.]+")
@@ -570,6 +643,8 @@ def _member_at(root: Path, folder: Path) -> Member:
     groups = list(optional.values()) if isinstance(optional, dict) else []
     raw_authors = project.get("authors")
     authors = raw_authors if isinstance(raw_authors, list) else []
+    tables = [project.get(key) for key in ("scripts", "gui-scripts")]
+    scripts = sorted({name for table in tables if isinstance(table, dict) for name in table})
     return Member(
         rel,
         _distribution_name(name),
@@ -577,6 +652,7 @@ def _member_at(root: Path, folder: Path) -> Member:
         tuple(src_packages(folder / "src")),
         tuple(_author(entry) for entry in authors),
         tuple(name for group in groups for name in _requirement_names(group)),
+        tuple(scripts),
     )
 
 
@@ -741,7 +817,8 @@ def _kind_or_refuse(path: Path, base: Path) -> str:
 
 def parse_layers(data: Any) -> LayersConfig:
     """Validate the optional ``[layers]`` table: ``order`` is required and non-empty; ``pure`` and ``unlayered`` default
-    to empty; ``pure`` is a subset of ``order``; ``unlayered`` shares no name with ``order``."""
+    to empty; ``pure`` is a subset of ``order``; ``unlayered`` shares no name with ``order``; ``accepted_rings``
+    defaults to empty (``_accepted_rings``)."""
     table = _table(data, "layers", LAYERS_KEYS, ("order",))
     order = _unique_strings(table["order"], "layers.order", _package_name)
     if not order:
@@ -754,7 +831,8 @@ def parse_layers(data: Any) -> LayersConfig:
     shared = [name for name in unlayered if name in order]
     if shared:
         raise ConfigError("layers.unlayered", f"names '{shared[0]}', which is a layer in layers.order")
-    return LayersConfig(order, pure, unlayered)
+    rings = _accepted_rings(table.get("accepted_rings", []), "layers.accepted_rings")
+    return LayersConfig(order, pure, unlayered, rings)
 
 
 def _parse_people(value: Any) -> tuple[Person, ...]:
@@ -841,11 +919,15 @@ def parse_framework(data: Any) -> FrameworkConfig:
     if enabled and modules["harness-adapters"] != "on":
         raise ConfigError("harnesses.enabled", "harnesses need the harness-adapters module to be on")
 
-    checks = _table(data["checks"], "checks", ("handoff_max_lines",), ("handoff_max_lines",))
+    checks = _table(data["checks"], "checks", ("handoff_max_lines", "journal_rules_from"), ("handoff_max_lines",))
     limit = checks["handoff_max_lines"]
     low, high = HANDOFF_LIMIT_RANGE
     if not _is_plain_int(limit) or not low <= limit <= high:
         raise ConfigError("checks.handoff_max_lines", f"must be a whole number from {low} to {high}")
+
+    rules_from = checks.get("journal_rules_from")
+    if "journal_rules_from" in checks and rules_from != JOURNAL_RULES_OFF and not is_day(rules_from):
+        raise ConfigError("checks.journal_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{JOURNAL_RULES_OFF}"')
 
     overrides = _parse_overrides(data.get("overrides", []))
     if limit != DEFAULT_HANDOFF_MAX_LINES and HANDOFF_OVERRIDE_TARGET not in {o.target for o in overrides}:
@@ -859,7 +941,18 @@ def parse_framework(data: Any) -> FrameworkConfig:
     layers = parse_layers(data["layers"]) if "layers" in data else None
     people = _parse_people(data["people"]) if "people" in data else ()
     return FrameworkConfig(
-        version, modules, tuple(enabled), limit, overrides, docs, hygiene_allow, layers, upstream, max_age, people
+        version,
+        modules,
+        tuple(enabled),
+        limit,
+        overrides,
+        docs,
+        hygiene_allow,
+        layers,
+        upstream,
+        max_age,
+        people,
+        journal_rules_from=rules_from,
     )
 
 
@@ -887,6 +980,67 @@ def toml_string(value: str) -> str:
     return '"' + "".join(out) + '"'
 
 
+def is_day(value: Any) -> bool:
+    """``value`` is a string naming a real day as ``YYYY-MM-DD`` and nothing else (no space, no time, no other form)."""
+    if not isinstance(value, str) or not _DAY_RE.fullmatch(value):
+        return False
+    try:
+        _dt.date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def day_after(day: str) -> str:
+    """The day after ``day``, both as ``YYYY-MM-DD``.
+
+    :raises ValueError: ``day`` is not a real ``YYYY-MM-DD`` day, or is the last day there is.
+    """
+    if not is_day(day):
+        raise ValueError(f"{day!r} is not a real YYYY-MM-DD day")
+    try:
+        return _dt.date.fromordinal(_dt.date.fromisoformat(day).toordinal() + 1).isoformat()
+    except (ValueError, OverflowError) as e:
+        raise ValueError(f"{day} has no day after it") from e
+
+
+_LINE_RE = re.compile(r"[^\n]*\n|[^\n]+")  # a line as TOML has it: ended by a newline and by nothing else
+_ANY_TABLE_RE = re.compile(r"\s*\[")
+_CHECKS_TABLE_RE = re.compile(r"\s*\[\s*checks\s*\]\s*(#.*)?")
+_RULES_KEY_RE = re.compile(r"\s*journal_rules_from\s*=")
+
+
+def with_journal_rules_from(text: str, day: str) -> str | None:
+    """``text`` (a ``framework.toml``) with ``journal_rules_from = "<day>"`` added as the line after the last key line
+    of its ``[checks]`` table, by plain lines: comments, order and line endings kept. A line ends at a newline only
+    (``str.splitlines`` also breaks at U+2028, a form feed and others, which a TOML comment may hold, and what
+    follows one would be read as a line of its own). ``None`` when that cannot be
+    done: no ``[checks]`` header on a line of its own, more than one, or the key there already. ``init`` and the
+    update both add the line here; the caller checks that the result parses to what it expects.
+
+    :raises ValueError: ``day`` is not a real ``YYYY-MM-DD`` day.
+    """
+    if not is_day(day):
+        raise ValueError(f"{day!r} is not a real YYYY-MM-DD day")
+    lines = _LINE_RE.findall(text)
+    bare = [line.rstrip("\r\n") for line in lines]
+    headers = [i for i, line in enumerate(bare) if _CHECKS_TABLE_RE.fullmatch(line)]
+    if len(headers) != 1:
+        return None
+    start = headers[0]
+    end = next((i for i in range(start + 1, len(bare)) if _ANY_TABLE_RE.match(bare[i])), len(bare))
+    keys = [i for i in range(start + 1, end) if bare[i].strip() and not bare[i].lstrip().startswith("#")]
+    if any(_RULES_KEY_RE.match(bare[i]) for i in keys):
+        return None
+    after = keys[-1] if keys else start
+    ending = lines[after][len(bare[after]) :]
+    newline = ending or ("\r\n" if "\r\n" in text else "\n")
+    if not ending:
+        lines[after] += newline
+    lines.insert(after + 1, f"journal_rules_from = {toml_string(day)}{newline}")
+    return "".join(lines)
+
+
 def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
     data: dict[str, Any] = {
         "framework": {"template_version": config.template_version},
@@ -894,6 +1048,8 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
         "harnesses": {"enabled": list(config.harnesses)},
         "checks": {"handoff_max_lines": config.handoff_max_lines},
     }
+    if config.journal_rules_from is not None:
+        data["checks"]["journal_rules_from"] = config.journal_rules_from
     if config.upstream is not None:
         data["framework"]["upstream"] = config.upstream
     if config.max_age_days != DEFAULT_MAX_AGE_DAYS:
@@ -907,6 +1063,10 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
             data["layers"]["pure"] = list(config.layers.pure)
         if config.layers.unlayered:
             data["layers"]["unlayered"] = list(config.layers.unlayered)
+        if config.layers.accepted_rings:
+            data["layers"]["accepted_rings"] = [
+                {"modules": list(ring.modules), "reason": ring.reason} for ring in config.layers.accepted_rings
+            ]
     if config.hygiene_allow:
         data["hygiene_allow"] = [{"path": a.path, "reason": a.reason} for a in config.hygiene_allow]
     if config.overrides:
@@ -943,6 +1103,8 @@ def dump_framework(config: FrameworkConfig) -> str:
     enabled = ", ".join(toml_string(h) for h in config.harnesses)
     lines += ["", "[harnesses]", f"enabled = [{enabled}]", "", "[checks]"]
     lines += [f"handoff_max_lines = {config.handoff_max_lines}"]
+    if config.journal_rules_from is not None:
+        lines += [f"journal_rules_from = {toml_string(config.journal_rules_from)}"]
     changed = _docs_changes(config.docs)
     if changed:
         lines += ["", "[docs]"]
@@ -957,8 +1119,17 @@ def dump_framework(config: FrameworkConfig) -> str:
         lines += ["", "[layers]"]
         for key in LAYERS_KEYS:
             names = getattr(config.layers, key)
+            if key == "accepted_rings":  # tables of their own, after the keys of [layers]
+                continue
             if key == "order" or names:
                 lines += [f"{key} = [" + ", ".join(toml_string(n) for n in names) + "]"]
+    for ring in config.layers.accepted_rings if config.layers is not None else ():
+        lines += [
+            "",
+            "[[layers.accepted_rings]]",
+            "modules = [" + ", ".join(toml_string(name) for name in ring.modules) + "]",
+            f"reason = {toml_string(ring.reason)}",
+        ]
     for allowed in config.hygiene_allow:
         lines += [
             "",

@@ -8,6 +8,7 @@ unbroken passes. The last test holds the repository's own ``src/`` to its own ``
 
 from __future__ import annotations
 
+import ast
 import logging
 import os
 import shutil
@@ -22,6 +23,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import boundaries as b  # noqa: E402
 import framework_config as fc  # noqa: E402
+import framework_sync as fsync  # noqa: E402
 
 # Fixed text, not the repository's own framework.toml: this file is managed, and a project owns that one.
 FRAMEWORK = """[framework]
@@ -488,7 +490,7 @@ def test_a_ring_with_a_chord_names_a_real_ring_and_says_how_many_modules_are_in_
     found = [f for f in _scan(_repo(tmp_path, **files)) if f.startswith("[cycle]")]
     assert found == [
         "[cycle] src/core/a.py: modules import each other in a ring: core.a -> core.c -> core.a"
-        " (one ring of 3 modules that depend on each other)"
+        " (one ring of 3 modules that depend on each other: core.a, core.b, core.c)"
     ]
 
 
@@ -1245,3 +1247,900 @@ def test_a_v_run_logs_with_the_tools_prefix(tmp_path: Path) -> None:
     )
     assert PROBE_LINE.fullmatch(line), line
     assert level == 20
+
+
+# ---- launchers/: the command exists, the pair is whole, the .sh is recorded executable (#358)
+SH_LINE = 'exec uv run --project "$(dirname "$0")/.." {name} "$@"'
+CMD_LINE = 'uv run --project "%~dp0.." {name} %*'
+SCRIPTS = (
+    '\n[project.scripts]\nacme-tools = "acme_tools.cli:main"\n'
+    '\n[project.gui-scripts]\nacme-view = "acme_tools.ui:main"\n'
+)
+
+
+def _sh(name: str = "acme-tools") -> str:
+    return f"#!/bin/sh\n# Runs {name}; uv run is named here and runs nothing.\n{SH_LINE.format(name=name)}\n"
+
+
+def _cmd(name: str = "acme-tools") -> str:
+    return f"@echo off\nrem Runs {name}; uv run is named here and runs nothing.\n{CMD_LINE.format(name=name)}\n"
+
+
+def _launched(tmp_path: Path, **launchers: str) -> Path:
+    """A workspace whose app installs ``acme-tools`` and ``acme-view``, with ``launchers`` (``a_sh`` is ``a.sh``,
+    ``a__b_cmd`` is ``a-b.cmd``) written under ``launchers/``; none given means the clean pair."""
+    root = _ws(tmp_path)
+    _put(root, f"{APP}/pyproject.toml", _manifest("acme-tools", ("acme-tools-core",)) + SCRIPTS)
+    files = launchers or {"acme__tools_sh": _sh(), "acme__tools_cmd": _cmd()}
+    for key, body in files.items():
+        stem, _, suffix = key.rpartition("_")
+        _put(root, f"launchers/{stem.replace('__', '-')}.{suffix}", body)
+    return root
+
+
+def _refuse(*args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    raise AssertionError(f"git was asked where there is no checkout: {args}")
+
+
+def _lscan(root: Path, run=_refuse) -> list[str]:
+    return [str(f) for f in b.scan_workspace(root, _ws_layers(), run)]
+
+
+def test_a_launcher_pair_that_runs_an_installed_command_has_no_findings(tmp_path: Path) -> None:
+    assert _lscan(_launched(tmp_path)) == []
+    assert b.launcher_lines(_sh()) == [(3, "acme-tools")] and b.launcher_lines(_cmd()) == [(3, "acme-tools")]
+
+
+def test_a_members_scripts_are_the_names_in_both_tables_and_a_table_that_is_not_one_is_none(tmp_path: Path) -> None:
+    root = _launched(tmp_path)
+    by_path = {m.path: m.scripts for m in fc.workspace_members(root)}
+    assert by_path == {APP: ("acme-tools", "acme-view"), CORE: ()}
+    _put(root, f"{APP}/pyproject.toml", _manifest("acme-tools", ("acme-tools-core",)) + 'scripts = "not a table"\n')
+    assert {m.path: m.scripts for m in fc.workspace_members(root)}[APP] == ()
+
+
+@pytest.mark.parametrize(
+    ("line", "command"),
+    [
+        (SH_LINE.format(name="acme-tools"), "acme-tools"),
+        (CMD_LINE.format(name="acme-tools"), "acme-tools"),
+        ('start "" uvw run --project "%~dp0.." acme-view %*', "acme-view"),  # the desktop form
+        ("uv run acme-tools %*", "acme-tools"),  # the form before --project was the standard
+        ('exec uv run --project="$(dirname "$0")/.." acme-tools', "acme-tools"),
+        ("UV.EXE RUN --project .. acme-tools", "acme-tools"),
+        ('uv run "acme-tools"', "acme-tools"),
+        ('uv run --project "a folder/.." acme-tools', "acme-tools"),
+        ("uv  run\t--project\t..\tacme-tools", "acme-tools"),
+        ("uv run -p 3.12 --extra gui --project .. acme-tools", "acme-tools"),
+        ("uv sync && uv run acme-tools", "acme-tools"),
+        ("    if exist x ( uv run acme-tools )", "acme-tools"),
+        # could not be told: each of these is a finding, never a pass
+        ("uv run --mystery acme-tools", None),  # an option this does not know may take the next word as its value
+        ("uv run", None),
+        ("uv run --project ..", None),
+        ("uv run --project", None),
+        ("uv run %TOOL% %*", None),
+        ('uv run "$TOOL" "$@"', None),
+        ("uv run `which tool`", None),
+        ('uv run --project "never closed acme-tools', None),
+        ('uv run ""', None),
+    ],
+)
+def test_the_command_of_a_uv_run_line(line: str, command: str | None) -> None:
+    assert b.launcher_lines(line) == [(1, command)]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "# uv run nothing",
+        "   # uv run nothing",
+        "rem uv run nothing",
+        "REM uv run nothing",
+        "@rem uv run nothing",
+        ":: uv run nothing",
+        "echo uv run acme-tools to start it",
+        "@echo uv run acme-tools",
+        "echo. uv run acme-tools",
+        "my-uv run acme-tools",  # another program whose name ends in uv
+        "uvx run acme-tools",
+        "uv runner acme-tools",
+        "uv tool run acme-tools",
+        "python -m acme_tools",
+        "",
+    ],
+)
+def test_a_line_that_runs_nothing_through_uv_run_is_not_read(line: str) -> None:
+    assert b.launcher_lines(line) == []
+
+
+def test_every_uv_run_line_of_a_file_is_read_with_its_own_line_number() -> None:
+    text = "@echo off\r\nset APP_DEBUG=1\r\nuv run acme-tools %*\r\nif errorlevel 1 pause\r\nuv run gone %*\r\n"
+    assert b.launcher_lines(text) == [(3, "acme-tools"), (5, "gone")]
+
+
+def test_a_launcher_that_runs_a_command_nothing_installs_is_a_finding(tmp_path: Path) -> None:
+    # The case the issue found: the mock project was removed and its launcher stayed.
+    root = _launched(tmp_path, gone_sh=_sh("gone"), gone_cmd=_cmd("gone"))
+    found = _lscan(root)
+    assert [f.split(": ")[0] for f in found] == [
+        "[launcher-command] launchers/gone.cmd:3",
+        "[launcher-command] launchers/gone.sh:3",
+    ]
+    assert all("runs `gone`" in f and "installed: acme-tools, acme-view" in f for f in found), found
+
+
+def test_a_command_differing_only_in_case_or_separator_is_not_the_installed_one(tmp_path: Path) -> None:
+    root = _launched(tmp_path, a_sh=_sh("Acme-Tools"), a_cmd=_cmd("acme_tools"))
+    assert [f.split(":")[0] for f in _lscan(root)] == [
+        "[launcher-command] launchers/a.cmd",
+        "[launcher-command] launchers/a.sh",
+    ]
+
+
+def test_a_workspace_that_installs_nothing_says_none(tmp_path: Path) -> None:
+    root = _launched(tmp_path)
+    _put(root, f"{APP}/pyproject.toml", _manifest("acme-tools", ("acme-tools-core",)))
+    found = _lscan(root)
+    assert len(found) == 2 and all("installed: none" in f for f in found), found
+
+
+def test_a_line_whose_command_cannot_be_told_is_a_finding_and_not_a_pass(tmp_path: Path) -> None:
+    body = "#!/bin/sh\nexec uv run --mystery acme-tools\n"
+    root = _launched(tmp_path, a_sh=body, a_cmd=_cmd())
+    found = _lscan(root)
+    assert len(found) == 1 and found[0].startswith("[launcher-command] launchers/a.sh:2: cannot tell which command"), (
+        found
+    )
+    assert "uv run --project <folder> <name>" in found[0]
+
+
+@pytest.mark.parametrize(("have", "lacks"), [("sh", "cmd"), ("cmd", "sh")])
+def test_a_launcher_without_its_twin_is_a_finding(tmp_path: Path, have: str, lacks: str) -> None:
+    root = _launched(tmp_path, **{f"acme__tools_{have}": _sh() if have == "sh" else _cmd()})
+    assert _lscan(root) == [
+        f"[launcher-pair] launchers/acme-tools.{have}: has no acme-tools.{lacks} beside it: a launcher is a pair, one "
+        "file for each platform"
+    ]
+
+
+def test_a_twin_is_the_same_name_exactly(tmp_path: Path) -> None:
+    root = _launched(tmp_path, acme__tools_sh=_sh(), acme__tools__debug_cmd=_cmd())
+    assert [f.split(":")[0] for f in _lscan(root)] == [
+        "[launcher-pair] launchers/acme-tools-debug.cmd",
+        "[launcher-pair] launchers/acme-tools.sh",
+    ]
+
+
+def test_a_debug_pair_and_a_desktop_pair_pass(tmp_path: Path) -> None:
+    desktop = '@echo off\nstart "" uvw run --project "%~dp0.." acme-view %*\n'
+    debug_cmd = '@echo off\nset ACME_DEBUG=1\nuv run --project "%~dp0.." acme-view %*\nif errorlevel 1 pause\n'
+    debug_sh = "#!/bin/sh\n" + 'ACME_DEBUG=1 exec uv run --project "$(dirname "$0")/.." acme-view "$@"\n'
+    root = _launched(
+        tmp_path,
+        acme__view_cmd=desktop,
+        acme__view_sh=_sh("acme-view"),
+        acme__view__debug_cmd=debug_cmd,
+        acme__view__debug_sh=debug_sh,
+    )
+    assert _lscan(root) == []
+
+
+def test_a_repositorys_own_script_with_no_uv_run_line_is_not_read(tmp_path: Path) -> None:
+    # A control for the rules above: these would each be a finding if any file in the folder were taken for a launcher.
+    own = '@echo off\nREM not through uv run\ncall "%~dp0..\\.venv\\Scripts\\python.exe" -m acme_tools.ui %*\n'
+    root = _launched(tmp_path, start_cmd=own, setup_sh="#!/bin/sh\npython -m venv .venv\n")
+    _put(root, "launchers/launch.bat", "uv run gone\n")  # another suffix
+    _put(root, "launchers/README.md", "Run `uv run gone`.\n")
+    _put(root, "launchers/captures/old.sh", "uv run gone\n")  # a subfolder
+    (root / "launchers" / "folder.sh").mkdir()  # a folder with a launcher's name
+    assert _lscan(root) == []
+
+
+def test_no_launchers_folder_or_a_file_of_that_name_has_nothing_to_hold(tmp_path: Path) -> None:
+    assert _lscan(_ws(tmp_path / "none")) == []
+    assert _lscan(_put(_ws(tmp_path / "file"), "launchers", "uv run gone\n")) == []
+
+
+def test_main_prints_a_launcher_finding_and_exits_1(tmp_path: Path, capsys) -> None:
+    root = _project(tmp_path)
+    _put(root, "launchers/gone.sh", _sh("gone"))
+    _put(root, "launchers/gone.cmd", _cmd("gone"))
+    assert b.main(["--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "[launcher-command] launchers/gone.sh:3: runs `gone`" in out and "boundaries: 2 finding(s)" in out
+
+
+# ---- launchers/: what the folder can hold that is not a readable file (testing.md, Error paths)
+def test_a_launchers_folder_that_cannot_be_listed_is_a_finding(tmp_path: Path, monkeypatch) -> None:
+    root = _launched(tmp_path)
+    real = Path.iterdir
+
+    def denying(self: Path):
+        if self.name == "launchers":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", denying)
+    found = _lscan(root)
+    assert len(found) == 1 and found[0].startswith("[unparsable] launchers: cannot be read, so it was not checked"), (
+        found
+    )
+
+
+def test_a_launcher_that_cannot_be_read_is_a_finding(tmp_path: Path, monkeypatch) -> None:
+    root = _launched(tmp_path)
+    real = Path.read_bytes
+
+    def denying(self: Path) -> bytes:
+        if self.name == "acme-tools.sh":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", denying)
+    found = _lscan(root)
+    assert len(found) == 1 and found[0].startswith("[unparsable] launchers/acme-tools.sh: cannot be read"), found
+
+
+def test_a_launcher_that_is_a_link_to_nothing_or_to_itself_is_a_finding(tmp_path: Path) -> None:
+    root = _launched(tmp_path)
+    try:
+        (root / "launchers" / "dangling.sh").symlink_to(root / "launchers" / "nowhere.sh")
+        (root / "launchers" / "loop.cmd").symlink_to(root / "launchers" / "loop.cmd")
+    except OSError:
+        pytest.skip("this account cannot create a symlink")
+    found = _lscan(root)
+    assert [f.split(": ")[0] for f in found] == [
+        "[unparsable] launchers/dangling.sh",
+        "[unparsable] launchers/loop.cmd",
+    ], found
+    assert all("not checked" in f for f in found)
+
+
+def test_a_launcher_at_the_size_limit_is_read_and_one_byte_over_is_a_finding(tmp_path: Path) -> None:
+    line = SH_LINE.format(name="gone") + "\n"
+    at = "#" * (b.LAUNCHER_MAX_BYTES - len(line) - 1) + "\n" + line
+    assert len(at.encode()) == b.LAUNCHER_MAX_BYTES
+    root = _launched(tmp_path / "at", big_sh="", big_cmd=_cmd())
+    (root / "launchers" / "big.sh").write_bytes(at.encode())  # bytes: text mode adds one per line on Windows
+    assert [f.split(": ")[0] for f in _lscan(root)] == ["[launcher-command] launchers/big.sh:2"]
+    over = _launched(tmp_path / "over", big_sh="", big_cmd=_cmd())
+    (over / "launchers" / "big.sh").write_bytes(("#" + at).encode())
+    found = _lscan(over)
+    assert found == [
+        f"[unparsable] launchers/big.sh: is larger than {b.LAUNCHER_MAX_BYTES} bytes, so it was not read as a launcher"
+    ]
+
+
+def test_bytes_that_are_not_text_around_a_line_do_not_hide_it(tmp_path: Path) -> None:
+    root = _launched(tmp_path, a_cmd=_cmd())
+    (root / "launchers" / "a.sh").write_bytes(b"#!/bin/sh\n# caf\xe9 \xff\xfe\nexec uv run gone\n")
+    assert [f.split(": ")[0] for f in _lscan(root)] == ["[launcher-command] launchers/a.sh:3"]
+
+
+# ---- launchers/: the mode git records for a .sh
+def _git(root: Path, *args: str) -> None:
+    """git in ``root`` and nowhere else: a ``GIT_DIR`` inherited from a hook would aim these writes at the
+    repository the suite runs in."""
+    env = {key: value for key, value in os.environ.items() if key not in fsync.GIT_LOCATION_KEYS}
+    subprocess.run(["git", *args], cwd=root, env=env, check=True, capture_output=True)
+
+
+def test_a_sh_recorded_as_not_executable_is_a_finding_until_its_bit_is_recorded(tmp_path: Path) -> None:
+    root = _launched(tmp_path)
+    _git(root, "init", "-q")
+    _git(root, "config", "core.fileMode", "false")  # as on Windows: the index keeps what it is told, not the disk's bit
+    _git(root, "add", "launchers")
+    _git(root, "update-index", "--chmod=-x", "launchers/acme-tools.sh")
+    found = _lscan(root, subprocess.run)
+    assert found == [
+        "[launcher-mode] launchers/acme-tools.sh: is recorded as 100644, not executable, so it fails with 'Permission "
+        "denied' on Linux and macOS: git add --chmod=+x launchers/acme-tools.sh"
+    ]
+    _git(root, "add", "--chmod=+x", "launchers/acme-tools.sh")  # the finding's own fix, on the index alone: no commit
+    assert _lscan(root, subprocess.run) == []
+
+
+def test_a_sh_git_does_not_track_and_a_name_outside_ascii_are_read_without_a_finding(tmp_path: Path) -> None:
+    root = _launched(tmp_path)
+    _git(root, "init", "-q")
+    assert _lscan(root, subprocess.run) == []  # nothing is recorded yet, so nothing is recorded wrongly
+    own = "#!/bin/sh\necho not through the standard form\n"
+    _put(root, "launchers/café tool.sh", own)
+    _git(root, "config", "core.fileMode", "false")
+    _git(root, "add", "launchers")
+    _git(root, "update-index", "--chmod=-x", "launchers/café tool.sh", "launchers/acme-tools.sh")
+    found = _lscan(root, subprocess.run)
+    assert [f.split(": ")[0] for f in found] == [
+        "[launcher-mode] launchers/acme-tools.sh",
+        "[launcher-mode] launchers/café tool.sh",  # every .sh in the folder, a repository's own script included
+    ]
+
+
+def _answer(stdout: str = "", returncode: int = 0, stderr: str = ""):
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        assert argv == ["git", "ls-files", "--stage", "-z", "--", ":(icase)launchers"], argv
+        assert not set(fsync.GIT_LOCATION_KEYS) & set(kwargs["env"])  # type: ignore[call-overload]
+        assert kwargs["encoding"] == "utf-8" and kwargs["errors"] == "replace" and kwargs["timeout"] == b.GIT_TIMEOUT
+        return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
+
+    return run
+
+
+def _checkout(tmp_path: Path) -> Path:
+    root = _launched(tmp_path)
+    (root / ".git").mkdir()
+    return root
+
+
+def test_the_modes_are_read_from_gits_answer_by_exact_path(tmp_path: Path) -> None:
+    root = _checkout(tmp_path)
+    sha = "0" * 40
+    answer = (
+        f"100644 {sha} 0\tlaunchers/acme-tools.cmd\0"
+        f"100755 {sha} 0\tlaunchers/acme-tools.sh\0"
+        f"100644 {sha} 0\tlaunchers/acme-tools.sh.bak\0"  # a longer name is another file
+        f"100644 {sha} 0\tlaunchers/captures/acme-tools.sh\0"  # a subfolder's file is not the folder's
+    )
+    assert _lscan(root, _answer(answer)) == []
+    assert _lscan(root, _answer(answer.replace("100755", "100644"))) == [
+        "[launcher-mode] launchers/acme-tools.sh: is recorded as 100644, not executable, so it fails with 'Permission "
+        "denied' on Linux and macOS: git add --chmod=+x launchers/acme-tools.sh"
+    ]
+    assert _lscan(root, _answer(answer.replace("100755", "120000"))) == []  # a link has no bit of its own
+    assert _lscan(root, _answer("")) == []  # nothing tracked
+
+
+def _raising(error: BaseException):
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        raise error
+
+    return run
+
+
+@pytest.mark.parametrize(
+    ("run", "why"),
+    [
+        (_raising(FileNotFoundError(2, "No such file or directory", "git")), "FileNotFoundError"),
+        (_raising(subprocess.TimeoutExpired(["git"], 30)), "TimeoutExpired"),
+        (_raising(PermissionError(13, "Permission denied", "git")), "PermissionError"),
+        (_answer("", 128, "fatal: not a git repository\n"), "git exited 128: fatal: not a git repository"),
+        (_answer("100644 launchers/acme-tools.sh\0"), "an answer of git's that is not"),
+        (_answer("no tab at all\0"), "an answer of git's that is not"),
+    ],
+)
+def test_a_git_that_cannot_be_asked_is_one_finding_and_never_a_pass(tmp_path: Path, run, why: str) -> None:
+    found = _lscan(_checkout(tmp_path), run)
+    assert len(found) == 1, found
+    assert found[0].startswith("[launcher-mode] launchers: could not ask git") and why in found[0], found
+    assert "none was checked" in found[0]
+
+
+def test_git_is_not_asked_without_a_checkout_or_without_a_sh(tmp_path: Path) -> None:
+    assert _lscan(_launched(tmp_path / "plain"), _refuse) == []  # no .git: a parent repository must not answer for it
+    only_cmd = _checkout(tmp_path / "cmd")
+    (only_cmd / "launchers" / "acme-tools.sh").unlink()
+    found = _lscan(only_cmd, _refuse)
+    assert [f.split(": ")[0] for f in found] == ["[launcher-pair] launchers/acme-tools.cmd"]
+
+
+# ---- launchers/: what a shell reads as a command, and what it does not (the review of #358)
+@pytest.mark.parametrize(
+    ("text", "read"),
+    [
+        # the command ends where the shell ends it
+        ("uv run acme-tools; echo done", [(1, "acme-tools")]),
+        ("(uv run acme-tools)", [(1, "acme-tools")]),
+        ("uv run acme-tools>log.txt", [(1, "acme-tools")]),
+        ("uv run acme-tools&", [(1, "acme-tools")]),
+        ("uv run acme-tools|tee log", [(1, "acme-tools")]),
+        ("uv run acme-tools 2>&1", [(1, "acme-tools")]),
+        # every command of a line is read
+        ("if exist x (uv run acme-tools) else (uv run gone)", [(1, "acme-tools"), (1, "gone")]),
+        ("echo starting; exec uv run gone", [(1, "gone")]),
+        ("echo y | uv run gone", [(1, "gone")]),
+        # single quotes are quotes
+        ("uv run 'acme-tools'", [(1, "acme-tools")]),
+        ("uv run --project '/my dir/..' acme-tools", [(1, "acme-tools")]),
+        # a line that goes on in the next is one line, under its first number
+        ("exec uv run \\\n  --project .. \\\n  acme-tools\n", [(1, "acme-tools")]),
+        ("uv run ^\r\n  --project .. ^\r\n  acme-tools %*\r\nuv run gone\r\n", [(1, "acme-tools"), (4, "gone")]),
+        ("uv run \\", [(1, None)]),  # goes on into nothing
+        # only a line feed ends a line: a form feed, a file separator, NEL and U+2028 do not start one inside a comment
+        ("# comment\x0cuv run gone\n", []),
+        ("# comment\x1cuv run gone\n", []),
+        ("# comment\x85uv run gone\n", []),
+        ("# comment\u2028uv run gone\n", []),
+        # a byte-order mark does not hide the comment that follows it
+        ("\ufeff:: uv run gone\nuv run acme-tools\n", [(2, "acme-tools")]),
+        ("REM. uv run gone", []),
+        ("x=1 # then uv run gone", []),
+        ('printf "run uv run gone to start"', []),
+        ('echo "uv run gone"', []),
+        ("uv run acme-tools # not uv run gone", [(1, "acme-tools")]),
+        ("uv run acme-tools#1", [(1, "acme-tools#1")]),  # a # inside a word is part of it
+        # options between uv and run, and a program given by its path
+        ("uv --project .. run gone", [(1, "gone")]),
+        ("uv --directory=.. run gone", [(1, "gone")]),
+        ("uv --quiet run acme-tools", [(1, "acme-tools")]),
+        ('"uv" run acme-tools', [(1, "acme-tools")]),
+        ('"C:\\Program Files\\uv\\uv.exe" run acme-tools', [(1, "acme-tools")]),
+        ("/usr/local/bin/uv run acme-tools", [(1, "acme-tools")]),
+        ("uv --mystery run acme-tools", [(1, None)]),  # could not be told, and says so
+        ("uv --mystery sync", []),
+        ("uv --project ..", []),
+        ("%UV% run acme-tools", []),  # a program named by a variable is not read (layout.md says so)
+        # -- ends the options; the flags that take no value are read past
+        ("uv run --project .. -- acme-tools", [(1, "acme-tools")]),
+        ("uv run -- acme-tools --flag", [(1, "acme-tools")]),
+        ("uv run --", [(1, None)]),
+        ("uv run -- --weird", [(1, None)]),
+        ("uv run --frozen --no-sync -q --offline acme-tools", [(1, "acme-tools")]),
+        ("uv run --with rich --env-file .env acme-tools", [(1, "acme-tools")]),
+        # after these the word is not a command a member installs, so the line is not passed
+        ("uv run -m acme_tools", [(1, None)]),
+        ("uv run --script tool.py", [(1, None)]),
+        ("uv run --gui-script acme-view", [(1, None)]),
+        ("uv run pytest", [(1, "pytest")]),  # read as a launcher: the finding says where such a script belongs
+    ],
+)
+def test_a_launchers_text_is_read_as_a_shell_would_cut_it(text: str, read: list[tuple[int, str | None]]) -> None:
+    assert b.launcher_lines(text) == read
+
+
+def test_the_options_read_past_are_two_lists_that_share_nothing_and_leave_the_three_out() -> None:
+    assert not b._UV_VALUE_OPTIONS & b._UV_FLAGS
+    assert not {"-m", "--module", "-s", "--script", "--gui-script", "--"} & (b._UV_VALUE_OPTIONS | b._UV_FLAGS)
+    for flag in sorted(b._UV_FLAGS):
+        assert b.launcher_lines(f"uv {flag} run {flag} acme-tools") == [(1, "acme-tools")], flag
+    for option in sorted(b._UV_VALUE_OPTIONS):
+        assert b.launcher_lines(f"uv run {option} gone acme-tools") == [(1, "acme-tools")], option
+        assert b.launcher_lines(f"uv run {option}=gone acme-tools") == [(1, "acme-tools")], option
+
+
+def test_a_suffix_in_another_case_is_the_same_suffix(tmp_path: Path) -> None:
+    """Windows runs ``GONE.CMD``; a check that read only lower case would pass the folder unread."""
+    root = _launched(tmp_path)
+    _put(root, "launchers/GONE.SH", _sh("gone"))
+    _put(root, "launchers/GONE.CMD", _cmd("gone"))
+    _put(root, "launchers/view.Cmd", _cmd("acme-view"))
+    _put(root, "launchers/view.sh", _sh("acme-view"))  # the twin of view.Cmd, whatever the case
+    assert [f.split(": ")[0] for f in _lscan(root)] == [
+        "[launcher-command] launchers/GONE.CMD:3",
+        "[launcher-command] launchers/GONE.SH:3",
+    ]
+    (root / ".git").mkdir()
+    answer = "".join(f"100644 {'0' * 40} 0\tlaunchers/{name}\0" for name in ("GONE.SH", "view.sh", "acme-tools.sh"))
+    modes = [f.split(": ")[0] for f in _lscan(root, _answer(answer)) if f.startswith("[launcher-mode]")]
+    assert modes == [
+        "[launcher-mode] launchers/GONE.SH",
+        "[launcher-mode] launchers/acme-tools.sh",
+        "[launcher-mode] launchers/view.sh",
+    ]
+
+
+def test_git_is_asked_without_regard_to_case_as_the_disk_was(tmp_path: Path) -> None:
+    """The folder is found by the disk's rules; an index that spells it ``Launchers/`` is the same folder there."""
+    answer = f"100644 {'0' * 40} 0\tLaunchers/Acme-Tools.sh\0"
+    found = _lscan(_checkout(tmp_path), _answer(answer))
+    assert [f.split(": ")[0] for f in found] == ["[launcher-mode] launchers/acme-tools.sh"]
+
+
+def test_git_is_not_told_where_another_repository_is(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Inside a hook or ``git rebase --exec`` these are set, and git would answer from that repository's index."""
+    seen: dict[str, object] = {}
+
+    def run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.update(kwargs)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    for key in fsync.GIT_LOCATION_KEYS:
+        monkeypatch.setenv(key, str(tmp_path / "elsewhere"))
+    monkeypatch.setenv("ACME_KEPT", "1")
+    assert _lscan(_checkout(tmp_path), run) == []
+    env = seen["env"]
+    assert isinstance(env, dict) and env.get("ACME_KEPT") == "1" and "PATH" in {key.upper() for key in env}
+    assert not set(fsync.GIT_LOCATION_KEYS) & set(env)
+
+
+def test_the_tests_own_git_is_not_aimed_elsewhere_either(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``_git`` writes (init, add, update-index): with ``GIT_DIR`` inherited it would write to that repository."""
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    root = _launched(tmp_path / "mine")
+    _git(root, "init", "-q")
+    _git(root, "add", "launchers")
+    assert (root / ".git" / "index").is_file() and not (other / ".git" / "index").exists()
+    # and the check, run for real under the same variable, reads its own root's index
+    _git(root, "update-index", "--chmod=-x", "launchers/acme-tools.sh")
+    assert [f.split(": ")[0] for f in _lscan(root, subprocess.run)] == ["[launcher-mode] launchers/acme-tools.sh"]
+
+
+def test_an_answer_cut_short_is_could_not_tell(tmp_path: Path) -> None:
+    """The last record has no closing NUL: its path may be half a name, and a half name matches no file."""
+    cut = f"100755 {'0' * 40} 0\tlaunchers/acme-tools.cmd\0100644 {'0' * 40} 0\tlaunchers/acme"
+    found = _lscan(_checkout(tmp_path), _answer(cut))
+    assert len(found) == 1 and "could not ask git" in found[0] and "cut short" in found[0], found
+
+
+def test_a_launchers_folder_or_a_git_folder_whose_kind_cannot_be_read_is_a_finding(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _checkout(tmp_path)
+    with monkeypatch.context() as patched:
+        _refuse_stat(patched, root / ".git")
+        found = _lscan(root, _refuse)
+    assert len(found) == 1 and found[0].startswith("[launcher-mode] launchers: could not ask git"), found
+    assert "PermissionError" in found[0]
+    _refuse_stat(monkeypatch, root / "launchers")
+    found = [f for f in _lscan(root, _refuse) if " launchers" in f.split(": ")[0]]
+    assert len(found) == 1 and found[0].startswith("[unparsable] launchers: "), found
+
+
+def test_a_run_says_what_it_read_as_a_launcher_and_what_it_left(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = _launched(tmp_path)
+    _put(root, "launchers/own.sh", "#!/bin/sh\necho the repository's own\n")
+    with caplog.at_level(logging.INFO, logger=b._MODULE_NAME):
+        assert _lscan(root) == []
+    assert "launchers/acme-tools.sh: a launcher, 1 uv run line(s)" in caplog.text
+    assert "launchers/own.sh: no uv run line, so it is the repository's own script and was not read" in caplog.text
+    assert "the recorded mode of each .sh was not asked" in caplog.text
+    caplog.clear()
+    (root / ".git").mkdir()
+    answer = f"100755 {'0' * 40} 0\tlaunchers/acme-tools.sh\0"
+    with caplog.at_level(logging.INFO, logger=b._MODULE_NAME):
+        assert _lscan(root, _answer(answer)) == []
+    assert "asked git for the recorded modes under launchers/: 1 path(s)" in caplog.text
+    assert "launchers/own.sh: git does not track it, so no mode is recorded to check" in caplog.text
+
+
+def test_a_script_that_runs_something_no_member_installs_is_told_where_it_belongs(tmp_path: Path) -> None:
+    root = _launched(tmp_path, tests_sh="#!/bin/sh\nexec uv run pytest\n", tests_cmd="uv run pytest %*\n")
+    found = _lscan(root)
+    assert len(found) == 2 and all("move a script that is not a launcher out of launchers/" in f for f in found), found
+
+
+# ---- launchers/: each shell's own rules (the automated review of #430)
+@pytest.mark.parametrize(
+    ("text", "cmd", "read"),
+    [
+        # a quote left open in a .sh: the shell reads on past the line, so the command cannot be told
+        ('uv run "acme-tools', False, [(1, None)]),
+        ("uv run 'acme-tools", False, [(1, None)]),
+        ('uv run --project "$(dirname "$0")/.." acme-tools "$@', False, [(1, None)]),
+        ('uv run --project "$(dirname "$0")/.." acme-tools "$@"', False, [(1, "acme-tools")]),  # the control
+        ('echo "starting', False, []),  # no uv run in it: still not a launcher's line
+        # in a .cmd an apostrophe is a character, and a quote left open ends with its line
+        ("echo don't & uv run gone", True, [(1, "gone")]),
+        ("uv run 'acme-tools'", True, [(1, "'acme-tools'")]),
+        ('uv run "acme-tools', True, [(1, "acme-tools")]),
+        # @ before a command keeps it from being echoed, and is not part of its name
+        ("@uv run gone", True, [(1, "gone")]),
+        ("@uvw.exe run gone", True, [(1, "gone")]),
+        ("@echo off\r\n@uv run --project .. gone %*\r\n", True, [(2, "gone")]),
+        ("@echo uv run gone", True, []),
+        # a # comment ends with its line, whatever its last character
+        ("# note \\\nuv run gone\n", False, [(2, "gone")]),
+        ("  # note \\\nuv run gone\n", False, [(2, "gone")]),
+        ("uv run acme-tools \\\n  # not a comment here\n", False, [(1, "acme-tools")]),
+        # a line that goes on is joined with nothing between: the word may go on too
+        ("uv run go\\\nne\n", False, [(1, "gone")]),
+        ("uv run acme-^\r\ntools %*\r\n", True, [(1, "acme-tools")]),
+        ("uv run \\\nacme-tools\n", False, [(1, "acme-tools")]),
+    ],
+)
+def test_each_shell_is_read_by_its_own_rules(text: str, cmd: bool, read: list[tuple[int, str | None]]) -> None:
+    assert b.launcher_lines(text, cmd=cmd) == read
+
+
+def test_a_cmd_whose_command_follows_an_at_sign_is_held_to_the_members_scripts(tmp_path: Path) -> None:
+    quiet = '@echo off\r\n@uv run --project "%~dp0.." {name} %*\r\n'
+    root = _launched(tmp_path / "gone", gone_cmd=quiet.format(name="gone"), gone_sh=_sh("gone"))
+    found = _lscan(root)
+    assert [f.split(": ")[0] for f in found] == [
+        "[launcher-command] launchers/gone.cmd:2",
+        "[launcher-command] launchers/gone.sh:3",
+    ]
+    # the control: the same file naming a command that is installed
+    root = _launched(tmp_path / "here", acme__tools_cmd=quiet.format(name="acme-tools"), acme__tools_sh=_sh())
+    assert _lscan(root) == []
+
+
+def test_a_sh_with_a_quote_left_open_is_a_finding_and_a_cmd_with_an_apostrophe_is_not(tmp_path: Path) -> None:
+    opened = '#!/bin/sh\nexec uv run --project .. "acme-tools\n'
+    said = "@echo off\r\necho it's starting & uv run --project .. acme-tools %*\r\n"
+    found = _lscan(_launched(tmp_path, acme__tools_sh=opened, acme__tools_cmd=said))
+    assert len(found) == 1 and found[0].startswith("[launcher-command] launchers/acme-tools.sh:2: cannot tell"), found
+
+
+# ---- cycle: an import under ``if TYPE_CHECKING:`` makes no ring, and a ring can be accepted (#332)
+TYPING = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+RING = {"src/core/a.py": "from . import b\n", "src/core/b.py": "from . import a\n"}
+RING_FOUND = "[cycle] src/core/a.py: modules import each other in a ring: core.a -> core.b -> core.a"
+
+
+def _rings(root: Path, layers: fc.LayersConfig | None = None) -> list[str]:
+    return [f for f in _scan(root, layers) if f.startswith("[cycle]")]
+
+
+def _accepting(*rings: tuple[str, ...]) -> fc.LayersConfig:
+    kept = tuple(fc.AcceptedRing(ring, "kept for the test") for ring in rings)
+    return fc.LayersConfig(("core", "app"), ("core",), (), kept)
+
+
+@pytest.mark.parametrize(
+    "a",
+    [
+        TYPING + "    from . import b\n",
+        TYPING + "    import core.b\n",
+        "import typing\n\nif typing.TYPE_CHECKING:\n    from core import b\n",
+        "import typing as t\n\nif t.TYPE_CHECKING:\n    from core.b import x\n",
+        TYPING + "    try:\n        from . import b\n    except ImportError:\n        b = None\n",
+        TYPING + "    if True:\n        from . import b\n",
+        TYPING + "    def f():\n        from . import b\n",
+        "import sys\n\nif sys.platform == 'x':\n    pass\nelif TYPE_CHECKING:\n    from . import b\n",
+    ],
+)
+def test_a_ring_that_only_a_typing_import_closes_is_not_a_ring(tmp_path: Path, a: str) -> None:
+    """The import does not run, so nothing is imported in a ring. ``b`` imports ``a`` for real in each case."""
+    root = _repo(tmp_path, **{"src/core/a.py": a, "src/core/b.py": "from . import a\n"})
+    assert _rings(root) == []
+
+
+@pytest.mark.parametrize(
+    "a",
+    [
+        TYPING + "    x = 1\nelse:\n    from . import b\n",  # the else branch is what runs
+        "from typing import TYPE_CHECKING\n\nif not TYPE_CHECKING:\n    from . import b\n",
+        "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING and True:\n    from . import b\n",
+        "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING or True:\n    from . import b\n",
+        "from typing import TYPE_CHECKING as TC\n\nif TC:\n    from . import b\n",  # a renamed flag is not traced
+        TYPING + "    x = 1\nelif True:\n    from . import b\n",
+        TYPING + "    x = 1\nfrom . import b\n",  # after the block, not in it
+        "def f():\n    from . import b\n",  # late: it runs
+        'if __name__ == "__main__":\n    from . import b\n',
+        "try:\n    from . import b\nexcept ImportError:\n    b = None\n",
+    ],
+)
+def test_every_other_way_to_close_a_ring_still_counts(tmp_path: Path, a: str) -> None:
+    """Anything that is not exactly ``if TYPE_CHECKING:`` or ``if <name>.TYPE_CHECKING:`` is an ordinary import."""
+    root = _repo(tmp_path, **{"src/core/a.py": a, "src/core/b.py": "from . import a\n"})
+    assert _rings(root) == [RING_FOUND]
+
+
+def test_a_ring_made_of_typing_imports_on_both_sides_is_not_a_ring(tmp_path: Path) -> None:
+    files = {"src/core/a.py": TYPING + "    from . import b\n", "src/core/b.py": TYPING + "    from . import a\n"}
+    assert _rings(_repo(tmp_path, **files)) == []
+
+
+def test_a_typing_import_still_counts_for_every_other_rule(tmp_path: Path) -> None:
+    """Only ``cycle`` changes: a layer that names a higher one in its types still depends on it."""
+    source = TYPING + "    from app import service\n    import numpy\n    import tests\n"
+    found = _scan(_repo(tmp_path, **{"src/core/rules.py": source}))
+    assert [f.split("]")[0] + "]" for f in found] == ["[higher-layer]", "[impure]", "[impure]", "[impure]", "[outside]"]
+
+
+def test_a_deep_tree_under_a_typing_block_does_not_run_out_of_stack() -> None:
+    """The walk that knows where an import sits keeps its own queue, like the one it replaces: a tree far deeper than
+    the interpreter's stack (built by hand; the parser itself stops at a hundred levels of indentation) is read."""
+    node: ast.stmt = ast.ImportFrom(module=None, names=[ast.alias(name="b")], level=1, lineno=7)
+    for _ in range(sys.getrecursionlimit() * 3):
+        node = ast.If(test=ast.Constant(value=True), body=[node], orelse=[])
+    guard = ast.If(test=ast.Name(id="TYPE_CHECKING", ctx=ast.Load()), body=[node], orelse=[])
+    found = b._imports(ast.Module(body=[guard], type_ignores=[]), ("core", "a"), False, "src/core/a.py", [])
+    assert [(i.module, i.names, i.line, i.typing_only) for i in found] == [("core", ("b",), 7, True)]
+
+
+# ---- [layers] accepted_rings
+def test_an_accepted_ring_is_not_a_finding(tmp_path: Path) -> None:
+    assert _rings(_repo(tmp_path, **RING)) == [RING_FOUND]
+    assert _scan(_repo(tmp_path, **RING), _accepting(("core.a", "core.b"))) == []
+
+
+def test_the_order_inside_an_entry_does_not_matter(tmp_path: Path) -> None:
+    assert _scan(_repo(tmp_path, **RING), _accepting(("core.b", "core.a"))) == []
+
+
+def test_a_ring_that_grew_is_a_finding_again_and_so_is_its_entry(tmp_path: Path) -> None:
+    """The list only shrinks: a third module joining an accepted ring is not covered by the old entry."""
+    files = {"src/core/a.py": "import core.b\n", "src/core/b.py": "import core.c\n", "src/core/c.py": "import core.a\n"}
+    assert _rings(_repo(tmp_path, **files), _accepting(("core.a", "core.b"))) == [
+        "[cycle] src: layers.accepted_rings lists a ring that is not there now (core.a, core.b): it is gone or its "
+        "modules changed; remove the entry or correct it",
+        "[cycle] src/core/a.py: modules import each other in a ring: core.a -> core.b -> core.c -> core.a",
+    ]
+
+
+def test_a_ring_that_lost_a_module_is_a_finding_again_and_so_is_its_entry(tmp_path: Path) -> None:
+    found = _rings(_repo(tmp_path, **RING), _accepting(("core.a", "core.b", "core.rules")))
+    assert found[1] == RING_FOUND and "(core.a, core.b, core.rules)" in found[0] and len(found) == 2
+
+
+def test_an_entry_whose_ring_is_gone_is_a_finding(tmp_path: Path) -> None:
+    """The ring was fixed and the entry stayed: while it stays, the same ring can come back unseen."""
+    assert _rings(_repo(tmp_path), _accepting(("core.rules", "core.tasks"))) == [
+        "[cycle] src: layers.accepted_rings lists a ring that is not there now (core.rules, core.tasks): it is gone "
+        "or its modules changed; remove the entry or correct it"
+    ]
+
+
+def test_an_entry_naming_a_module_that_does_not_exist_is_a_finding(tmp_path: Path) -> None:
+    found = _rings(_repo(tmp_path, **RING), _accepting(("core.a", "core.nowhere")))
+    assert found[1] == RING_FOUND and "(core.a, core.nowhere)" in found[0] and len(found) == 2
+
+
+def test_an_entry_whose_ring_only_a_typing_import_closed_is_gone(tmp_path: Path) -> None:
+    """What a repository sees on the release that stops counting typing imports: the entry it no longer needs."""
+    files = {"src/core/a.py": TYPING + "    from . import b\n", "src/core/b.py": "from . import a\n"}
+    assert len(_rings(_repo(tmp_path, **files), _accepting(("core.a", "core.b")))) == 1
+
+
+def test_of_two_rings_only_the_accepted_one_is_passed(tmp_path: Path) -> None:
+    files = {**RING, "src/app/x.py": "from . import y\n", "src/app/y.py": "from . import x\n"}
+    assert _rings(_repo(tmp_path, **files), _accepting(("app.x", "app.y"))) == [RING_FOUND]
+
+
+def test_an_entry_accepts_every_import_among_its_modules(tmp_path: Path) -> None:
+    """One entry is one group of modules that depend on each other, however many rings run through it."""
+    files = {
+        "src/core/a.py": "import core.b\nimport core.c\n",
+        "src/core/b.py": "import core.c\n",
+        "src/core/c.py": "import core.a\n",
+    }
+    assert _scan(_repo(tmp_path, **files), _accepting(("core.a", "core.b", "core.c"))) == []
+
+
+def test_a_group_of_modules_is_named_in_full_so_that_it_can_be_listed(tmp_path: Path) -> None:
+    files = {
+        "src/core/a.py": "import core.b\nimport core.c\n",
+        "src/core/b.py": "import core.c\n",
+        "src/core/c.py": "import core.a\n",
+    }
+    assert _rings(_repo(tmp_path, **files)) == [
+        "[cycle] src/core/a.py: modules import each other in a ring: core.a -> core.c -> core.a"
+        " (one ring of 3 modules that depend on each other: core.a, core.b, core.c)"
+    ]
+
+
+def test_a_ring_through_a_package_init_is_accepted_by_the_package_name(tmp_path: Path) -> None:
+    files = {"src/core/__init__.py": "from core.a import thing\n", "src/core/a.py": "from core import name\n"}
+    assert _rings(_repo(tmp_path, files), _accepting(("core", "core.a"))) == []
+
+
+def test_an_entry_is_not_called_gone_when_a_module_could_not_be_read(tmp_path: Path) -> None:
+    """A module that does not parse has no imports the check can see, so its ring is not there to match. That is
+    could-not-tell, and the entry is left alone: told to remove it, a person would meet the ring again on the fix."""
+    files = {**RING, "src/core/b.py": "from . import a\ndef broken(:\n"}
+    found = _scan(_repo(tmp_path, **files), _accepting(("core.a", "core.b")))
+    assert [f.split("]")[0] + "]" for f in found] == ["[unparsable]"]
+
+
+def test_an_entry_is_not_called_gone_when_a_package_is_there_twice(tmp_path: Path) -> None:
+    """The second ``core`` is not read (``duplicate``), so what its modules import is not known either."""
+    root = tmp_path
+    for member in ("one", "two"):
+        _repo(root / member, RING)
+    found = b._scan_roots([root / "one" / "src", root / "two" / "src"], _accepting(("core.x", "core.y")), root, None)
+    assert "duplicate" in {f.rule for f in found}
+    assert not [f for f in found if "accepted_rings" in f.detail]
+
+
+def test_a_stale_entry_in_a_workspace_is_reported_at_framework_toml(tmp_path: Path) -> None:
+    root = _ws(tmp_path)
+    ring = fc.AcceptedRing(("acme_tools.a", "acme_tools.b"), "kept for the test")
+    layers = fc.LayersConfig(("acme_tools_core", "acme_tools"), (), (), (ring,))
+    found = [str(f) for f in b.scan_workspace(root, layers) if f.rule == "cycle"]
+    assert found == [
+        "[cycle] framework.toml: layers.accepted_rings lists a ring that is not there now (acme_tools.a, "
+        "acme_tools.b): it is gone or its modules changed; remove the entry or correct it"
+    ]
+
+
+def test_no_layers_table_is_the_same_finding_as_before(tmp_path: Path) -> None:
+    found = [str(f) for f in b.scan(_repo(tmp_path, **RING) / "src", None, tmp_path)]
+    assert found == ["[no-layers] src: has packages and framework.toml has no [layers] table"]
+
+
+# ---- accepted rings: what was not read is not gone (the review of #332)
+WS_RING = {f"{APP}/src/acme_tools/ra.py": "from . import rb\n", f"{APP}/src/acme_tools/rb.py": "from . import ra\n"}
+
+
+def _ws_accepting(*modules: str) -> fc.LayersConfig:
+    ring = fc.AcceptedRing(modules or ("acme_tools.ra", "acme_tools.rb"), "each registers the other")
+    return fc.LayersConfig(("acme_tools_core", "acme_tools"), (), (), (ring,))
+
+
+def test_an_accepted_ring_in_a_workspace_passes_and_its_reason_is_in_the_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    root = _ws(tmp_path, **WS_RING)
+    assert [f for f in _wscan(root) if f.startswith("[cycle]")]  # the control: it is a ring
+    with caplog.at_level(logging.INFO, logger=b._MODULE_NAME):
+        assert _wscan(root, _ws_accepting()) == []
+    assert "accepted ring, not a finding: acme_tools.ra, acme_tools.rb (each registers the other)" in caplog.text
+
+
+def test_an_entry_is_not_called_gone_when_its_members_src_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The members were listed, and then the folder could not be read: nothing is known of the ring in it."""
+    root = _ws(tmp_path, **WS_RING)
+    members = fc.workspace_members(root)
+    monkeypatch.setattr(fc, "workspace_members", lambda _root: members)  # the first read worked
+    _refuse_stat(monkeypatch, root / APP / "src")  # the second does not
+    found = _wscan(root, _ws_accepting())
+    assert any(f.startswith(f"[unparsable] {APP}/src") for f in found), found
+    assert not [f for f in found if "accepted_rings" in f], found
+
+
+def test_an_entry_is_not_called_gone_when_the_workspace_does_not_reach_its_member(tmp_path: Path) -> None:
+    """Told to add the member and to remove the entry, a person who did both would meet the ring again."""
+    root = _ws(tmp_path, '["packages/python/*"]', **WS_RING)
+    found = _wscan(root, _ws_accepting())
+    assert any(f.startswith(f"[unreached] {APP}/src") for f in found), found
+    assert not [f for f in found if "accepted_rings" in f], found
+
+
+def test_the_read_part_of_an_accepted_ring_is_not_a_new_ring_while_the_rest_cannot_be_read(tmp_path: Path) -> None:
+    files = {
+        "src/core/a.py": "from . import b\n",
+        "src/core/b.py": "from . import a\nfrom . import c\n",
+        "src/core/c.py": "from . import a\ndef broken(:\n",
+    }
+    found = _scan(_repo(tmp_path / "blind", **files), _accepting(("core.a", "core.b", "core.c")))
+    assert [f.split("]")[0] + "]" for f in found] == ["[unparsable]"], found
+    # the control: with every module read, two of the three in a ring is a ring nobody accepted, and a stale entry
+    files["src/core/c.py"] = "x = 1\n"
+    found = _rings(_repo(tmp_path / "read", **files), _accepting(("core.a", "core.b", "core.c")))
+    assert len(found) == 2 and found[1] == RING_FOUND, found
+    # and a ring that is no part of the entry is still reported beside a module that cannot be read
+    files["src/core/c.py"] = "def broken(:\n"
+    found = _scan(_repo(tmp_path / "other", **files), _accepting(("core.x", "core.y")))
+    assert [f.split("]")[0] + "]" for f in found] == ["[cycle]", "[unparsable]"], found
+
+
+@pytest.mark.parametrize(
+    ("a", "rings"),
+    [
+        # The name is trusted, not traced to typing: a project that sets the flag itself has said so.
+        ("TYPE_CHECKING = True\n\nif TYPE_CHECKING:\n    from . import b\n", False),
+        ("from . import cfg\n\nif cfg.TYPE_CHECKING:\n    from . import b\n", False),
+        ("import typing_extensions\n\nif typing_extensions.TYPE_CHECKING:\n    from . import b\n", False),
+        ("import x.y\n\nif x.y.TYPE_CHECKING:\n    from . import b\n", True),  # only <name>.TYPE_CHECKING is read
+        ("TYPE_CHECKING = False\n\nwhile TYPE_CHECKING:\n    from . import b\n", True),
+        ("from typing import TYPE_CHECKING\n\nif TYPE_CHECKING is True:\n    from . import b\n", True),
+        ("from typing import TYPE_CHECKING\n\nif (t := TYPE_CHECKING):\n    from . import b\n", True),
+    ],
+)
+def test_the_guard_is_the_name_and_nothing_wider(tmp_path: Path, a: str, rings: bool) -> None:
+    root = _repo(tmp_path, **{"src/core/a.py": a, "src/core/b.py": "from . import a\n", "src/core/cfg.py": "X = 1\n"})
+    assert bool(_rings(root)) is rings
+
+
+def test_a_relative_import_that_leaves_its_package_is_still_found_under_the_guard(tmp_path: Path) -> None:
+    root = _repo(tmp_path, **{"src/core/a.py": TYPING + "    from ... import b\n"})
+    assert [f.split("]")[0] + "]" for f in _scan(root)] == ["[relative-escape]"]
+
+
+def test_an_entry_is_not_called_gone_when_a_folder_that_is_no_member_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The search for a src/ nobody reaches could not look inside it: the ring may be there (the review of #431)."""
+    root = _ws(tmp_path, '["packages/python/*"]', **WS_RING)
+    _refuse_listing(monkeypatch, root / APP)
+    found = _wscan(root, _ws_accepting())
+    assert _unparsable(found, APP), found
+    assert not [f for f in found if "accepted_rings" in f], found
+
+
+def test_a_launcher_that_cannot_be_read_holds_no_entry_back(tmp_path: Path) -> None:
+    """The control: launchers hold no module, so what was not read there says nothing about a ring."""
+    root = _ws(tmp_path)
+    _put(root, "launchers/big.sh", "x" * (b.LAUNCHER_MAX_BYTES + 1))
+    found = _wscan(root, _ws_accepting())
+    assert _unparsable(found, "launchers/big.sh"), found
+    assert [f for f in found if "accepted_rings" in f], found

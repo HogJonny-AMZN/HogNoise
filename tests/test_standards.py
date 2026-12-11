@@ -225,9 +225,9 @@ def test_the_testing_standard_says_how_to_capture_logs_under_a_tool_root_logger(
     assert "A test never switches `propagate` on" in testing
 
 
-@pins(".agents/skills/local-review/references/rubric.md")
+@pins(".agents/skills/deliberate-review/references/rubric.md")
 def test_the_review_rubric_cites_the_error_path_checklist() -> None:
-    lines = (ROOT / ".agents/skills/local-review/references/rubric.md").read_text(encoding="utf-8").splitlines()
+    lines = (ROOT / ".agents/skills/deliberate-review/references/rubric.md").read_text(encoding="utf-8").splitlines()
     row = next(line for line in lines if line.startswith("| Error handling |"))
     assert "checklist in `testing.md`" in row
 
