@@ -951,6 +951,40 @@ def test_the_newest_tag_is_the_highest_version_not_the_last_made(tmp_path: Path,
     assert max(tags, key=tags.__getitem__) == "v0.10.0"
 
 
+def test_a_tag_not_of_the_release_form_is_named_in_a_note(repo: Path, serve: Serve) -> None:
+    # #454: a fork tagged its own take v0.1.0-fork.1, and the tool read the template's v0.1.0 without a word
+    serve([_release("0.1.0", V1_FILES), gu.Release("v0.1.0-fork.1", _files("0.1.0", V1_FILES), day=TAG_DATE)])
+    code, out = _run(repo)
+    assert code == 0, out
+    assert "lock is current: 0.1.0 locked, 0.1.0 is the latest release" in out
+    expected = "note: 1 tag(s) ignored, not of the form vX.Y.Z, so not read as releases: v0.1.0-fork.1"
+    assert out.splitlines()[-1] == expected, out
+
+
+@pytest.mark.parametrize("extra", [0, 1, 2])
+def test_an_ignored_tags_note_names_the_first_few_and_counts_the_rest(extra: int) -> None:
+    names = [f"x{n:03}" for n in range(fs.IGNORED_NAMED_MAX + extra)]
+    (note,) = fs.ignored_note(list(reversed(names)))
+    named = ", ".join(names[: fs.IGNORED_NAMED_MAX])
+    tail = f" and {extra} more" if extra else ""
+    assert note == f"{len(names)} tag(s) ignored, not of the form vX.Y.Z, so not read as releases: {named}{tail}"
+
+
+def test_an_upstream_with_only_tags_of_another_form_names_them_when_it_cannot_tell(
+    tmp_path: Path, no_user_git: None
+) -> None:
+    # #468's review: the error came before either mode could give the note
+    upstream = gu.make_upstream(tmp_path, [gu.Release("v0.1.0-fork.1", {"a.txt": "a"})])
+    with pytest.raises(fs.UpstreamError) as refused:
+        fs.release_tags(upstream.url, GIT, tmp_path, "example.org")
+    assert "has no tagged release" in str(refused.value)
+    assert fs.ignored_note(["v0.1.0-fork.1"])[0] in str(refused.value)
+
+
+def test_no_ignored_tag_is_no_note() -> None:
+    assert fs.ignored_note([]) == []
+
+
 def test_an_upstream_with_no_release_tag_cannot_tell(tmp_path: Path, no_user_git: None) -> None:
     upstream = gu.make_upstream(tmp_path, [gu.Release("notes", {"a.txt": "a"})])
     with pytest.raises(fs.UpstreamError, match="has no tagged release"):

@@ -55,6 +55,7 @@ FILE = {
 FILE_TEXT = json.dumps(FILE, indent=2) + "\n"
 SHA = "a" * 40
 PR_SHA = "b" * 40
+OURS = {"headRepositoryOwner": {"login": "acme"}, "headRepository": {"name": "widget"}}  # this repository's branch
 LEGS = "ubuntu-latest\nwindows-latest\ncommit messages\n"
 LISTED = json.dumps({"id": 28882282, "name": NAME}) + "\n"
 REPO_PATH = "repos/acme/widget"
@@ -79,6 +80,7 @@ class Forge:
             "pr": "[]\n",
             "commit": SHA + "\n",
             "runs": LEGS,
+            "toplevel": None,  # None: the folder git was run in, as the top of its repository
             "post": LIVE_TEXT,
             "put": LIVE_TEXT,
         }
@@ -87,6 +89,8 @@ class Forge:
 
     def key(self, argv: list[str]) -> str:
         if argv[0] == "git":
+            if "rev-parse" in argv:
+                return "toplevel"
             return "origin" if "remote" in argv else "branch"
         if argv[:3] == ["gh", "pr", "list"]:
             return "pr"
@@ -108,6 +112,8 @@ class Forge:
     def __call__(self, argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         self.calls.append((argv, kwargs))
         answer = self.answers[self.key(argv)]
+        if answer is None:
+            answer = argv[argv.index("-C") + 1] + "\n"
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
         if isinstance(answer, BaseException):
@@ -482,6 +488,8 @@ def test_gh_that_cannot_start_is_exit_2(tmp_path: Path, capsys: pytest.CaptureFi
         ("pr", json.dumps([{"number": "7", "headRefOid": PR_SHA}])),
         ("pr", json.dumps([{"number": 7, "headRefOid": "main"}])),
         ("pr", json.dumps(["x"])),
+        ("pr", json.dumps([{"number": 7, "headRefOid": PR_SHA, "headRepositoryOwner": "acme"}])),
+        ("pr", json.dumps([{"number": 7, "headRefOid": PR_SHA, **OURS, "headRepository": None}])),
         ("commit", http(404)),
         ("commit", ""),
         ("commit", "not-a-sha\n"),
@@ -646,7 +654,7 @@ def test_a_required_context_with_no_check_on_the_default_branch(
 def test_a_required_context_with_no_check_on_the_branchs_own_pull_request(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    pr = json.dumps([{"number": 7, "headRefOid": PR_SHA}])
+    pr = json.dumps([{"number": 7, "headRefOid": PR_SHA, **OURS}])
     forge = Forge(branch="topic\n", pr=pr, runs="windows-latest\ncommit messages\n")
     assert go(repo(tmp_path), forge) == 1
     assert (
@@ -1137,3 +1145,54 @@ def test_the_seeded_ruleset_requires_the_seeded_workflows_legs() -> None:
         {"context": "commit messages"},
     ]
     assert data == seeded
+
+
+# -------------------------------------------------------------------------
+# issue #464: what Copilot found in HogNoise's update to 0.15.2
+def test_apply_with_no_check_runs_sends_nothing_unless_forced(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # No run is no name compared: a required check whose name is wrong would block every merge.
+    forge = Forge(list="", runs="")
+    assert go(repo(tmp_path), forge, "--apply", "--yes") == 1
+    out = capsys.readouterr().out
+    assert forge.writes() == [] and "nothing was sent" in out and "--force" in out
+    assert go(repo(tmp_path / "again"), forge, "--apply", "--yes", "--force") == 0
+    assert len(forge.writes()) == 1
+
+
+def test_a_pull_request_from_another_owners_branch_of_the_same_name_is_not_read(tmp_path: Path) -> None:
+    theirs = {"number": 9, "headRefOid": PR_SHA, "headRepositoryOwner": {"login": "someone"}}
+    forge = Forge(branch="topic\n", pr=json.dumps([{**theirs, "headRepository": {"name": "widget"}}]))
+    assert go(repo(tmp_path), forge) == 0
+    assert forge.sent("runs")[0][0][2] == f"{REPO_PATH}/commits/{SHA}/check-runs"
+    argv = forge.sent("pr")[0][0]
+    asked = argv[argv.index("--json") + 1].split(",")
+    assert "headRepositoryOwner" in asked and "headRepository" in asked and argv[argv.index("--limit") + 1] != "1"
+
+
+def test_two_open_pull_requests_of_this_branch_are_exit_2_naming_both(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pulls = [{"number": n, "headRefOid": PR_SHA, **OURS} for n in (7, 8)]
+    assert go(repo(tmp_path), Forge(branch="topic\n", pr=json.dumps(pulls))) == 2
+    err = capsys.readouterr().err
+    assert "#7" in err and "#8" in err
+
+
+def test_a_root_inside_another_repository_is_exit_2_and_asks_the_forge_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = Forge(toplevel=str(tmp_path.parent) + "\n")
+    assert go(repo(tmp_path), forge, "--apply", "--yes") == 2
+    assert "top" in capsys.readouterr().err
+    assert all(argv[0] == "git" for argv, _ in forge.calls)
+
+
+def test_git_is_run_without_an_inherited_git_dir_or_work_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "elsewhere" / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path / "elsewhere"))
+    forge = Forge()
+    assert go(repo(tmp_path), forge) == 0
+    gits = [kwargs["env"] for argv, kwargs in forge.calls if argv[0] == "git"]
+    assert gits and all("GIT_DIR" not in env and "GIT_WORK_TREE" not in env for env in gits)

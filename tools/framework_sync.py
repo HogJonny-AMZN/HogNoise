@@ -443,9 +443,27 @@ def _credential_hint(stderr: str, host: str) -> str:
     )
 
 
-def release_tags(url: str, git: str, cwd: Path, host: str) -> dict[str, tuple[int, int, int]]:
-    """Every ``vX.Y.Z`` tag at ``url`` and its version; a tag of another form is left out. ``host`` is the upstream's
-    host as written (from ``split_upstream``, never from the URL), named in the hint when git has no credential.
+#: How many ignored tags a note names before it counts the rest: a fork may carry hundreds.
+IGNORED_NAMED_MAX = 5
+
+
+def ignored_note(ignored: list[str]) -> list[str]:
+    """The ``note:`` text for the tags ``release_tags`` left out, or none: a fork's own ``v0.15.1-fork.1`` is not a
+    release here, and a person who tagged it should be told rather than find the update took the template's (#454)."""
+    if not ignored:
+        return []
+    named = ", ".join(sorted(ignored)[:IGNORED_NAMED_MAX])
+    more = len(ignored) - IGNORED_NAMED_MAX
+    named += f" and {more} more" if more > 0 else ""
+    return [f"{len(ignored)} tag(s) ignored, not of the form vX.Y.Z, so not read as releases: {named}"]
+
+
+def release_tags(
+    url: str, git: str, cwd: Path, host: str, ignored: list[str] | None = None
+) -> dict[str, tuple[int, int, int]]:
+    """Every ``vX.Y.Z`` tag at ``url`` and its version; a tag of another form is left out, and appended to
+    ``ignored`` when it is given. ``host`` is the upstream's host as written (from ``split_upstream``, never from the
+    URL), named in the hint when git has no credential.
 
     This is the first network call of both modes, so it reads the whole of stderr: with a credential manager, the
     first line is the manager's, and git's own words come after it.
@@ -457,6 +475,7 @@ def release_tags(url: str, git: str, cwd: Path, host: str) -> dict[str, tuple[in
         raise UpstreamError(_failure(args, result) + _credential_hint(result.stderr or "", host))
     out = result.stdout or ""
     found: dict[str, tuple[int, int, int]] = {}
+    skipped: list[str] = []
     for line in out.splitlines():
         match = _LS_REMOTE_RE.fullmatch(line)
         if match is None:
@@ -465,11 +484,15 @@ def release_tags(url: str, git: str, cwd: Path, host: str) -> dict[str, tuple[in
         version = _TAG_RE.fullmatch(name)
         if version is None:
             _LOGGER.debug(f"ignored tag {name!r}: not vX.Y.Z")
+            skipped.append(name)
             continue
         major, minor, patch = (int(n) for n in version.groups())
         found[name] = (major, minor, patch)
+    if ignored is not None:
+        ignored.extend(skipped)
     if not found:
-        raise UpstreamError(f"{url} has no tagged release (a tag like v0.2.0): there is nothing to compare with")
+        said = "".join(f"; {note}" for note in ignored_note(skipped))  # a fork's tags alone (#468's review)
+        raise UpstreamError(f"{url} has no tagged release (a tag like v0.2.0): there is nothing to compare with{said}")
     _LOGGER.info(f"{url}: {len(found)} release tag(s), the newest is {max(found, key=found.__getitem__)}")
     return found
 
@@ -791,16 +814,18 @@ def _upstream(root: Path, today: datetime.date, which: Callable[[str], str | Non
     locked_text, files, _ = lock
     locked = _locked_version(locked_text)
     url = release_url(config.upstream)
-    tags = release_tags(url, git, root, _split(config.upstream)[0])
+    ignored: list[str] = []
+    tags = release_tags(url, git, root, _split(config.upstream)[0], ignored)
+    notes = [f"note: {note}" for note in ignored_note(ignored)]
     tag = max(tags, key=tags.__getitem__)
     latest = tags[tag]
     latest_text = ".".join(str(n) for n in latest)
     header = f"upstream {qualified(config.upstream)}: newest release {tag}"
     _LOGGER.info(f"locked {locked_text}, newest {latest_text}")
     if latest == locked:
-        return 0, [header, f"lock is current: {locked_text} locked, {latest_text} is the latest release"]
+        return 0, [header, f"lock is current: {locked_text} locked, {latest_text} is the latest release", *notes]
     if latest < locked:
-        return 0, [header, f"lock is ahead: {locked_text} is newer than the latest release {latest_text}"]
+        return 0, [header, f"lock is ahead: {locked_text} is newer than the latest release {latest_text}", *notes]
     scratch = Path(tempfile.mkdtemp(prefix="framework-sync-"))
     try:
         payload = fetch_tags(url, [tag], scratch, git)[tag]
@@ -831,11 +856,11 @@ def _upstream(root: Path, today: datetime.date, which: Callable[[str], str | Non
     window = config.max_age_days
     if moved and behind > window:
         lines.append(f"behind for {behind} day(s), past the {window}-day window")
-        return 1, lines
+        return 1, lines + notes
     lines.append(
         f"behind for {behind} day(s), inside the {window}-day window" if moved else f"{behind} day(s) since the release"
     )
-    return 0, lines
+    return 0, lines + notes
 
 
 # -------------------------------------------------------------------------
@@ -1008,15 +1033,21 @@ def _update(root: Path, which: Callable[[str], str | None], today: datetime.date
     config, locked_text, old_files, start, untracked = _start(git, root)
     assert config.upstream is not None  # _start refuses a configuration without one
     url = release_url(config.upstream)
-    tags = release_tags(url, git, root, _split(config.upstream)[0])
+    ignored: list[str] = []
+    tags = release_tags(url, git, root, _split(config.upstream)[0], ignored)
+    notes = ignored_note(ignored)
     tag = max(tags, key=tags.__getitem__)
     newest = ".".join(str(n) for n in tags[tag])
     locked = _locked_version(locked_text)
     _LOGGER.info(f"locked {locked_text}, newest {newest}, starting on {start}")
     if tags[tag] == locked:
-        return 0, [f"nothing to update: {locked_text} locked, {newest} is the newest release"]
+        return 0, [f"nothing to update: {locked_text} locked, {newest} is the newest release"] + [
+            f"note: {note}" for note in notes
+        ]
     if tags[tag] < locked:
-        return 0, [f"lock is ahead: {locked_text} locked, {newest} is the newest release; nothing written"]
+        return 0, [f"lock is ahead: {locked_text} locked, {newest} is the newest release; nothing written"] + [
+            f"note: {note}" for note in notes
+        ]
     branch = UPDATE_BRANCH.format(tag=tag)
     exists = run_git([git, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"], root)
     if exists.returncode == 0:
@@ -1038,6 +1069,7 @@ def _update(root: Path, which: Callable[[str], str | None], today: datetime.date
             upstream=config.upstream,
             payload=payloads[tag],
         )
+        plan.notes.extend(notes)
         planned = _plan_release(payloads[tag], root, scratch, "write", tag)
         older: set[str] | None = None
         if old_tag in payloads:
@@ -1530,6 +1562,7 @@ def _write(plan: UpdatePlan, root: Path, written: _Written) -> list[str]:
         (root / rel).unlink(missing_ok=True)
         _LOGGER.debug(f"deleted {rel}")
         paths.append(rel)
+    _remove_emptied(root, plan.delete)
     for rel, text in (("framework.lock", plan.lock_text), ("framework.toml", plan.toml_text)):
         written.writing_in(root)
         ini.write_atomic(root / rel, text.encode("utf-8"))
@@ -1539,6 +1572,25 @@ def _write(plan: UpdatePlan, root: Path, written: _Written) -> list[str]:
         "edited framework.lock and framework.toml"
     )
     return paths
+
+
+def _remove_emptied(root: Path, deleted: list[str]) -> None:
+    """Remove each folder the deletions left empty, deepest first, up to and not including ``root``: git keeps no
+    folder, and an empty one a removed skill leaves is still listed beside the others (#465). A folder that holds
+    anything, a person's file or empty folder included, stays, and so does a link to a folder or a junction
+    (``fc.is_link``: ``is_symlink()`` does not see a junction); one that cannot be read or removed is logged and
+    left. A rollback's ``git switch`` puts back the files, and their folders with them."""
+    emptied: set[Path] = set()
+    for rel in deleted:
+        emptied.update(parent for parent in Path(rel).parents if parent != Path("."))
+    for folder in sorted(emptied, key=lambda p: len(p.parts), reverse=True):
+        path = root / folder
+        try:
+            if not fc.is_link(path) and fc.path_kind(path) == "dir" and not any(path.iterdir()):
+                path.rmdir()
+                _LOGGER.debug(f"removed the empty folder {folder.as_posix()}/")
+        except OSError as e:
+            _LOGGER.warning(f"left {folder.as_posix()}/: it could not be read or removed: {e}")
 
 
 def _commit(plan: UpdatePlan, root: Path, git: str, paths: list[str]) -> None:

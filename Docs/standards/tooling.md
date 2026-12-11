@@ -98,12 +98,15 @@ to the upstream, and the child is isolated but not a sandbox). The window counts
 tag's tagger date, a lightweight tag's commit date). It exits 0 when current or behind for no more than
 `max_age_days` (default 14), 1 when behind for longer, and 2 when it could not tell (no git, no tag, no upstream, a
 release that is not a payload, a credential git cannot get). Run it by hand or from a scheduled review; it writes
-nothing.
+nothing. A `v` tag of another form, such as a fork's `v0.15.1-fork.1`, is not read as a release, and both modes
+name it in a `note:` line ([#454](https://github.com/HogJonny-AMZN/ai-first-template/issues/454)).
 
 `uv run python tools/framework_sync.py --update` takes the newest release onto a new local branch,
 `template-update/vB`, as one commit, and is **not** a stage either: it writes. It refuses a repository that is not
-clean, decides everything before it writes, rolls back a failure, runs no hook, and pushes nothing; what it leaves to
-a person is in [updating.md](updating.md), *With `--update`*.
+clean, decides everything before it writes, rolls back a failure, runs no hook, and pushes nothing. A folder its
+deletions leave empty goes with them, since git keeps no folder
+([#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)); one that holds anything else stays. What
+it leaves to a person is in [updating.md](updating.md), *With `--update`*.
 
 A test compares this table with the stages the runner has, in both directions and in order: a stage that runs and is not
 listed, or listed and not run, fails it.
@@ -117,7 +120,9 @@ uv run python tools/check.py --list     # names and commands, runs nothing
 
 The `tests` stage runs `pytest` with a temp folder of its own (`--basetemp`), made for the run under
 `PYTEST_DEBUG_TEMPROOT` when that is set and the system's temp folder otherwise, and removed when the tests pass; a
-failed run keeps it and prints where. Several sessions on one machine, each running a suite, otherwise share pytest's
+failed run keeps it and prints where. A root inside a git repository (it, or a folder above it or above where its links lead, holds a `.git`) fails
+the stage, naming both: a test that runs git without a `git init` of its own would find that repository
+([#461](https://github.com/HogJonny-AMZN/ai-first-template/issues/461)). Several sessions on one machine, each running a suite, otherwise share pytest's
 one folder per user, and a run could fail there with every test passed. `uv run pytest` typed by hand still uses the
 shared folder: give it a `--basetemp` of its own when another suite is running.
 
@@ -220,8 +225,8 @@ installed and signed in; it is no stage of the gate, since a stage that asks a f
 
 | Command | Does | Exit code |
 | --- | --- | --- |
-| `uv run python tools/required_checks.py` (`--check`) | Reads the file, finds the ruleset, compares them, and asks whether each required check has reported on the head of the branch's open pull request, or else of the default branch. Changes nothing | 0 in place; 1 absent or different, a required check has not reported on that commit, or there is no file; 2 could not tell |
-| `uv run python tools/required_checks.py --apply` | The same steps, then creates or updates the ruleset and reads it back. **A person, never an agent.** It asks for the repository's `owner/name` (`--yes` skips the question); `--force` goes past a required check not yet reported | 0 in place; 1 not confirmed, stopped for a required check not reported, no file, or the forge gives back something else; 2 could not tell or the forge refused |
+| `uv run python tools/required_checks.py` (`--check`) | Reads the file, finds the ruleset, compares them, and asks whether each required check has reported on the head of the branch's open pull request, or else of the default branch. Changes nothing | 0 in place; 1 absent or different, a required check has not reported on that commit, or there is no file; 2 could not tell, or `--root` is not the top of its repository |
+| `uv run python tools/required_checks.py --apply` | The same steps, then creates or updates the ruleset and reads it back. **A person, never an agent.** It asks for the repository's `owner/name` (`--yes` skips the question); `--force` goes past a required check not yet reported, or a commit with no CI run to compare | 0 in place; 1 not confirmed, stopped for a required check not reported or for no run, no file, or the forge gives back something else; 2 could not tell or the forge refused |
 | `uv run python tools/required_checks.py --print` | Prints the file and where the forge's settings import it. Calls neither `git` nor `gh` | 0 printed; 1 no file; 2 the file cannot be used |
 
 "Could not ask the forge" is always 2, with the forge's own words, and never "absent": a 404 is also a repository

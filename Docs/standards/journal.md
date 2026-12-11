@@ -35,7 +35,8 @@ Makefile is the project's own file, so a repository that predates the target add
   and writes `continued`, or its own words, in the first file's last `Outcome:` (under [the intent rules](#the-intent-rules),
   left `open` it is a finding once the next day's file exists). The
   next day's file is named for the time it opens, in UTC, since the session's start falls on the day before. The
-  split is never retroactive: entries are not moved between files. Two sessions on one day carry `**Ran in parallel with:**`.
+  split is never retroactive: entries are not moved between files. Before appending to a file, compare its day
+  with `date -u +%F`: an evening west of UTC is already the next day's file, and nothing else says so ([#315](https://github.com/HogJonny-AMZN/ai-first-template/issues/315)). Two sessions on one day carry `**Ran in parallel with:**`.
 - The journal is history: nothing in it is rewritten to match what is true now. A later file corrects an earlier one.
 - **Two pull requests open at once from one session** both append to its file, and the second to merge conflicts.
   Stack the second on the first's branch, and say in its description that the first merges first. Work that must merge

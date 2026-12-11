@@ -187,14 +187,35 @@ def own_temp_root() -> Path:
     return Path(os.environ.get(TEMPROOT_ENV) or tempfile.gettempdir())
 
 
+def _repository_holding(folder: Path) -> Path | None:
+    """The nearest folder at or above ``folder`` with a ``.git`` in it, or ``None``: above the path as given, which
+    a tool handed it walks, and above where its links lead, where git runs (#467's review). A path whose links
+    cannot be followed (a loop) is read as given."""
+    given = Path(os.path.abspath(folder))
+    try:
+        led = folder.resolve()
+    except (OSError, RuntimeError):  # a loop: RuntimeError before Python 3.13
+        led = given
+    for start in dict.fromkeys((given, led)):
+        for place in (start, *start.parents):
+            if os.path.lexists(place / ".git"):
+                return place
+    return None
+
+
 def make_own_temp(label: str) -> Path:
     """Make, and return, a folder no other run has: under ``PYTEST_DEBUG_TEMPROOT`` when set, else the system's temp.
 
     :param label: A word for the folder's name, so that a kept one says what left it.
-    :raises OSError: The machine has no usable temp folder, or the temp root is missing, is not a folder, or cannot
-        be written to. The message names the root when there is one, so that a caller never asks for it again.
+    :raises OSError: The machine has no usable temp folder, or the temp root is missing, is not a folder, cannot
+        be written to, or is inside a git repository (it or a folder above it holds a ``.git``). The message names
+        the root when there is one, so that a caller never asks for it again.
     """
     root = own_temp_root()  # raises when no temp folder is usable at all: there is no root to name
+    inside = _repository_holding(root)
+    if inside is not None:  # a fixture running git with no `git init` of its own would find that one (#461)
+        where = f"it is inside the repository at {inside}"
+        raise OSError(f"under {root}: {where}; set {TEMPROOT_ENV} to a folder outside any checkout")
     try:
         return Path(tempfile.mkdtemp(prefix=f"check-{label}-", dir=root))
     except OSError as e:
@@ -262,20 +283,14 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
         _LOGGER.info(f"which tree {root} is at could not be told: {why}")
         return Tree(f"an unknown tree ({why})")
 
-    def ask(argv: tuple[str, ...]) -> str:
-        """git's answer, or ``_CouldNotTell`` with the reason."""
+    def ask(argv: tuple[str, ...], *, raw: bool = False) -> Any:
+        """git's answer, or ``_CouldNotTell`` with the reason; bytes when ``raw``, for paths the disk is asked about."""
         try:
             # UTF-8 with replacement, not the machine's encoding: a path or a message that encoding cannot read
-            # would raise UnicodeDecodeError here and end the gate over a line that only informs
-            done = run(
-                list(argv),
-                cwd=root,
-                capture_output=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=GIT_TIMEOUT,
-                check=False,
-            )
+            # would raise UnicodeDecodeError here and end the gate over a line that only informs. Paths to be
+            # looked up are bytes instead: a name decoded with replacement is another name (#464)
+            text = {} if raw else {"encoding": "utf-8", "errors": "replace"}
+            done = run(list(argv), cwd=root, capture_output=True, timeout=GIT_TIMEOUT, check=False, **text)
         except FileNotFoundError:
             raise _CouldNotTell("git is not installed") from None
         except subprocess.TimeoutExpired:
@@ -283,9 +298,10 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
         except OSError as e:
             raise _CouldNotTell(f"git could not be run ({type(e).__name__})") from None
         if done.returncode != 0:
-            said = (done.stderr or "").strip().splitlines()
+            stderr = done.stderr or ""
+            said = (stderr.decode("utf-8", "replace") if isinstance(stderr, bytes) else stderr).strip().splitlines()
             raise _CouldNotTell(f"git {argv[1]} exited {done.returncode}" + (f": {said[0]}" if said else ""))
-        return done.stdout or ""
+        return done.stdout or (b"" if raw else "")
 
     try:
         status = ask(_STATUS)
@@ -299,7 +315,8 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
             return unknown("git status named no commit")
         paths = sum(1 for ln in lines if ln and not ln.startswith("#"))
         files = []
-        for name in filter(None, ask(_CHANGED).split("\0")) if paths else ():
+        for raw_name in filter(None, ask(_CHANGED, raw=True).split(b"\0")) if paths else ():
+            name = os.fsdecode(raw_name)
             try:
                 found = os.lstat(root / name)
                 files.append((name, found.st_size, found.st_mtime_ns))

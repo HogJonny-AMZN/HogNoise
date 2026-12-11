@@ -927,22 +927,23 @@ def launcher_lines(text: str, *, cmd: bool = False) -> list[tuple[int, str | Non
     cannot be told). A file with none is not a launcher in the standard form, and is not read further.
 
     A line is what a shell reads as one: it ends at a line feed (a form feed or a Unicode separator ends nothing),
-    and a line that ends in ``\\`` or ``^`` goes on in the next with nothing put between (a word may go on too),
-    under the number of its first; a ``#`` comment does not go on. A line may hold several commands
-    (``uv sync && uv run x``, ``if exist f (uv run x) else (uv run y)``), and each is read. A here-document's
-    body is read as commands too: the reader is not a shell.
+    and a line that ends in its shell's character (``\\`` in a ``.sh``, ``^`` in a ``.cmd``) goes on in the next
+    with nothing put between (a word may go on too), under the number of its first; a ``#`` comment does not go
+    on. A line may hold several commands (``uv sync && uv run x``, ``if exist f (uv run x) else (uv run y)``), and
+    each is read. A here-document's body is read as commands too: the reader is not a shell.
 
     ``cmd``: the text is a ``.cmd``'s, where an apostrophe quotes nothing and a quote left open ends with its
     line. In a ``.sh`` a quote left open reads on past the line, so a ``uv run`` in such a line cannot be told.
     """
     quotes = _CMD_QUOTES if cmd else _SH_QUOTES
+    go_on = "^" if cmd else "\\"  # each shell's own: a .sh's ^ and a .cmd's \ are text (#464)
     found: list[tuple[int, str | None]] = []
     lines = [line.rstrip("\r") for line in text.removeprefix("﻿").split("\n")]
     index = 0
     while index < len(lines):
         number, line = index + 1, lines[index]
         # at the end of the file it goes on into nothing
-        while line.endswith(("\\", "^")) and not _SH_COMMENT_RE.match(line):
+        while line.endswith(go_on) and not _SH_COMMENT_RE.match(line):
             index += 1
             line = line[:-1] + (lines[index] if index < len(lines) else "")
         index += 1
@@ -957,8 +958,9 @@ def launcher_lines(text: str, *, cmd: bool = False) -> list[tuple[int, str | Non
 
 
 def _recorded_modes(root: Path, run: GitRunner) -> dict[str, str] | str | None:
-    """The mode git records for each file under ``launchers/``, by its path with the case folded (the folder is
-    found by the disk's rules, which on Windows and macOS ignore case, so git is asked the same way). ``None`` where
+    """The mode git records for each file under ``launchers/``, by its path as git records it (the folder is
+    found by the disk's rules, which on Windows and macOS ignore case, so git is asked the same way, and
+    ``_mode_of`` folds the case only to find a path the disk spells another way). ``None`` where
     ``root`` has no ``.git`` (a tree before its first ``git init``, a test's fixture, or a folder inside a larger
     checkout), so nothing is asked and a parent repository is never read by mistake. A string is why git could not
     be asked: "could not tell" is its own answer and never an empty mapping (project ledger P-45).
@@ -995,7 +997,7 @@ def _recorded_modes(root: Path, run: GitRunner) -> dict[str, str] | str | None:
             continue
         if not tab or len(fields) != 3:
             return f"an answer of git's that is not `<mode> <object> <stage>` and a path: {record[:80]!r}"
-        modes[path.casefold()] = fields[0]
+        modes[path] = fields[0]
     _LOGGER.info(f"asked git for the recorded modes under {LAUNCHERS_DIR}/: {len(modes)} path(s)")
     return modes
 
@@ -1022,6 +1024,16 @@ def _launcher_text(path: Path, rel: str, root: Path, findings: list[Finding]) ->
         return None
 
 
+def _mode_of(modes: dict[str, str], rel: str) -> str | None:
+    """The mode recorded for ``rel``: its own record when git has one, else the one record whose path differs from it
+    only in case (the disk found it by its own rules), else ``None``. Two records that differ only in case are two
+    files on a disk that keeps case, and neither decides the other (#464)."""
+    if rel in modes:
+        return modes[rel]
+    folded = [mode for path, mode in modes.items() if path.casefold() == rel.casefold()]
+    return folded[0] if len(folded) == 1 else None
+
+
 def _launcher_modes(root: Path, shells: list[str], run: GitRunner) -> list[Finding]:
     """``launcher-mode`` for each of ``shells`` (paths of the ``.sh`` files): what git records, not what the disk
     says, because the bit that matters is the one a clone gets."""
@@ -1031,7 +1043,7 @@ def _launcher_modes(root: Path, shells: list[str], run: GitRunner) -> list[Findi
         return [Finding("launcher-mode", LAUNCHERS_DIR, 0, detail)]
     findings: list[Finding] = []
     for rel in shells if modes is not None else []:
-        mode = modes.get(rel.casefold())
+        mode = _mode_of(modes, rel)
         if mode is None:
             _LOGGER.info(f"{rel}: git does not track it, so no mode is recorded to check")
         elif mode not in ("100755", "120000"):  # a link has no bit
@@ -1041,6 +1053,15 @@ def _launcher_modes(root: Path, shells: list[str], run: GitRunner) -> list[Findi
             )
             findings.append(Finding("launcher-mode", rel, 0, detail))
     return findings
+
+
+def _is_file(path: Path) -> bool:
+    """Whether ``path`` is a file, or a link to one, read with ``stat()``; one that cannot be read is not passed over
+    as one: ``_launcher_text`` names it."""
+    try:
+        return fc.path_kind(path) == "file"
+    except OSError:
+        return True
 
 
 def _launchers(root: Path, members: tuple[fc.Member, ...], run: GitRunner) -> list[Finding]:
@@ -1066,7 +1087,7 @@ def _launchers(root: Path, members: tuple[fc.Member, ...], run: GitRunner) -> li
     except OSError as e:
         return [_unreadable(folder, root, e)]
     installed = {script for member in members for script in member.scripts}
-    folded = {name.casefold() for name in names}
+    folded = {name.casefold() for name in names if _is_file(folder / name)}  # a folder is no twin (#464)
     scripts = [name for name in names if name.casefold().endswith((".cmd", ".sh"))]
     for name in scripts:
         rel = f"{LAUNCHERS_DIR}/{name}"

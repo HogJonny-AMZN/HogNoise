@@ -163,13 +163,17 @@ def _read_text(path: Path) -> str:
     """The text of the file at ``path``, which is never followed if it is a link.
 
     :raises FileNotFoundError: there is nothing at ``path``.
-    :raises _Unreadable: it is there and is a link, a directory, not UTF-8, or cannot be opened.
+    :raises _Unreadable: it is there and is a link, a directory, not a regular file, not UTF-8, or cannot be
+        opened.
     """
     try:
         if fc.is_link(path):
             raise _Unreadable(A_LINK)
-        if stat.S_ISDIR(path.lstat().st_mode):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
             raise _Unreadable("a directory, not a file")
+        if not stat.S_ISREG(mode):  # a named pipe would wait for a writer, a device for ever (#464)
+            raise _Unreadable("not a regular file")
         return path.read_bytes().decode("utf-8-sig")
     except FileNotFoundError:
         raise
@@ -626,6 +630,15 @@ def write_check(root: Path, span: Period, above: Path | None = None) -> tuple[Pa
             ) from None
         return path, True
     if ignored.returncode == 0:
+        folder = rel.rpartition("/")[0] + "/"
+        try:  # the skill's drafts are written beside the facts: the folder has to be ignored too (#464)
+            beside = _git(root, "check-ignore", "-q", "--", folder)
+        except (subprocess.TimeoutExpired, OSError):
+            raise Refused(f"git could not say whether {folder} is ignored") from None
+        if beside.returncode == 1:
+            raise Refused(f"{folder} is not ignored by git; {TEMP}/.gitignore is there and does not ignore it")
+        if beside.returncode != 0:
+            raise Refused(f"git could not say whether {folder} is ignored: {_first_line(beside.stderr)}")
         return path, False
     if ignored.returncode == 1:
         if listed.returncode not in (0, 1):  # neither tracked nor not: git could not say

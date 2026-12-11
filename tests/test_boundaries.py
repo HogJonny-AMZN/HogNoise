@@ -1644,7 +1644,6 @@ def test_git_is_not_asked_without_a_checkout_or_without_a_sh(tmp_path: Path) -> 
         ("uv run --project '/my dir/..' acme-tools", [(1, "acme-tools")]),
         # a line that goes on in the next is one line, under its first number
         ("exec uv run \\\n  --project .. \\\n  acme-tools\n", [(1, "acme-tools")]),
-        ("uv run ^\r\n  --project .. ^\r\n  acme-tools %*\r\nuv run gone\r\n", [(1, "acme-tools"), (4, "gone")]),
         ("uv run \\", [(1, None)]),  # goes on into nothing
         # only a line feed ends a line: a form feed, a file separator, NEL and U+2028 do not start one inside a comment
         ("# comment\x0cuv run gone\n", []),
@@ -1830,7 +1829,11 @@ def test_a_script_that_runs_something_no_member_installs_is_told_where_it_belong
         # a line that goes on is joined with nothing between: the word may go on too
         ("uv run go\\\nne\n", False, [(1, "gone")]),
         ("uv run acme-^\r\ntools %*\r\n", True, [(1, "acme-tools")]),
+        ("uv run ^\r\n  --project .. ^\r\n  acme-tools %*\r\nuv run gone\r\n", True, [(1, "acme-tools"), (4, "gone")]),
         ("uv run \\\nacme-tools\n", False, [(1, "acme-tools")]),
+        # each shell goes on with its own character only (#464): ^ in a .sh and \ in a .cmd are text
+        ("echo ^\nuv run gone\n", False, [(2, "gone")]),
+        ("echo \\\r\nuv run gone\r\n", True, [(2, "gone")]),
     ],
 )
 def test_each_shell_is_read_by_its_own_rules(text: str, cmd: bool, read: list[tuple[int, str | None]]) -> None:
@@ -2144,3 +2147,21 @@ def test_a_launcher_that_cannot_be_read_holds_no_entry_back(tmp_path: Path) -> N
     found = _wscan(root, _ws_accepting())
     assert _unparsable(found, "launchers/big.sh"), found
     assert [f for f in found if "accepted_rings" in f], found
+
+
+# -------------------------------------------------------------------------
+# issue #464: what Copilot found in HogNoise's update to 0.15.2
+def test_two_paths_that_differ_in_case_each_keep_their_own_recorded_mode(tmp_path: Path) -> None:
+    """On a case-sensitive disk ``Run.sh`` and ``run.sh`` are two files; the later record must not decide both."""
+    root = _checkout(tmp_path)
+    sha = "0" * 40
+    answer = f"100644 {sha} 0\tlaunchers/Run.sh\x00100755 {sha} 0\tlaunchers/run.sh\x00"
+    found = [str(f) for f in b._launcher_modes(root, ["launchers/Run.sh", "launchers/run.sh"], _answer(answer))]
+    assert [f.split(": ")[0] for f in found] == ["[launcher-mode] launchers/Run.sh"], found
+
+
+def test_a_folder_named_as_the_twin_is_not_the_twin(tmp_path: Path) -> None:
+    root = _launched(tmp_path, acme__tools_sh=_sh())
+    (root / "launchers" / "acme-tools.cmd").mkdir()
+    found = [f.split(": ")[0] for f in _lscan(root)]
+    assert found == ["[launcher-pair] launchers/acme-tools.sh"], found

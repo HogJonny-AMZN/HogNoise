@@ -661,6 +661,114 @@ def test_a_rollback_puts_back_an_empty_folder_the_update_wrote_into(
     assert _state(repo) == before
 
 
+V1_WITH_A_SKILL = {
+    **V1,
+    "hooks/old/SKILL.md": "# old\n",
+    "hooks/old/references/rubric.md": "# rubric\n",
+    "hooks/kept/SKILL.md": "# kept\n",
+}
+V2_WITHOUT_IT = {**V2, "hooks/kept/SKILL.md": "# kept\n"}
+
+
+def test_an_update_removes_the_folders_its_deletions_empty_and_no_other(made: Callable[..., Path]) -> None:
+    # #465: 0.15.2 dropped a skill's files and left its folders, empty, for a harness to list
+    repo = made([_release("0.1.0", V1_WITH_A_SKILL, DAY_A), _release("0.2.0", V2_WITHOUT_IT, DAY_B)])
+    (repo / "mine" / "empty").mkdir(parents=True)  # a person's empty folder, which the update did not empty
+    code, out = _update(repo)
+    assert code == 0, out
+    assert not (repo / "hooks" / "old").exists(), out
+    assert (repo / "hooks" / "kept" / "SKILL.md").is_file()
+    assert (repo / "mine" / "empty").is_dir()
+
+
+def test_an_update_keeps_a_folder_its_deletion_leaves_a_person_s_file_in(made: Callable[..., Path]) -> None:
+    repo = made([_release("0.1.0", V1_WITH_A_SKILL, DAY_A), _release("0.2.0", V2_WITHOUT_IT, DAY_B)])
+    (repo / ".gitignore").write_text("hooks/old/notes.md\n", encoding="utf-8")
+    (repo / "hooks" / "old" / "notes.md").write_text("mine\n", encoding="utf-8")
+    gu.git(repo, "add", ".gitignore")
+    gu.git(repo, "commit", "-q", "-m", "mine")
+    code, out = _update(repo)
+    assert code == 0, out
+    assert (repo / "hooks" / "old" / "notes.md").is_file()
+    assert not (repo / "hooks" / "old" / "references").exists(), out
+
+
+def test_an_update_names_a_tag_it_ignored_even_when_there_is_nothing_to_take(made: Callable[..., Path]) -> None:
+    # #454: the fork's own take was tagged v0.1.0-fork.1, and the update said only "nothing to update"
+    fork = gu.Release("v0.1.0-fork.1", gu.payload_files("0.1.0", V1), day=DAY_B)
+    repo = made([_release("0.1.0", V1, DAY_A), fork])
+    code, out = _update(repo)
+    assert code == 0, out
+    assert out.splitlines() == [
+        "nothing to update: 0.1.0 locked, 0.1.0 is the newest release",
+        "note: 1 tag(s) ignored, not of the form vX.Y.Z, so not read as releases: v0.1.0-fork.1",
+    ]
+
+
+def test_an_update_that_writes_names_a_tag_it_ignored(made: Callable[..., Path]) -> None:
+    fork = gu.Release("v0.1.0-fork.1", gu.payload_files("0.1.0", V1), day=DAY_B)
+    repo = made([_release("0.1.0", V1, DAY_A), fork, _release("0.2.0", V2, DAY_B)])
+    code, out = _update(repo)
+    assert code == 0, out
+    assert "note: 1 tag(s) ignored, not of the form vX.Y.Z, so not read as releases: v0.1.0-fork.1" in out
+
+
+def test_removing_emptied_folders_leaves_a_link_to_an_empty_folder(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / "a").mkdir()
+    try:
+        (tmp_path / "a" / "b").symlink_to(target, target_is_directory=True)
+    except OSError as e:  # Windows without the privilege to make a link
+        pytest.skip(f"cannot make a link here: {e}")
+    fs._remove_emptied(tmp_path, ["a/b/gone.py"])
+    assert (tmp_path / "a" / "b").is_symlink() and target.is_dir()
+
+
+def test_removing_emptied_folders_leaves_a_junction_to_an_empty_folder(tmp_path: Path) -> None:
+    # #468's review: is_symlink() does not see a junction, and rmdir() removes one
+    if sys.platform != "win32" or not hasattr(Path, "is_junction"):
+        pytest.skip("a junction is a Windows folder link, recognised from Python 3.12")
+    import _winapi  # noqa: PLC0415 - Windows only
+
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / "a").mkdir()
+    _winapi.CreateJunction(str(target), str(tmp_path / "a" / "b"))
+    fs._remove_emptied(tmp_path, ["a/b/gone.py"])
+    assert (tmp_path / "a" / "b").is_junction() and target.is_dir()
+
+
+def test_removing_emptied_folders_logs_and_leaves_one_it_cannot_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    real = Path.iterdir
+
+    def denied(self: Path):
+        if self.name == "b":
+            raise PermissionError("denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", denied)
+    with caplog.at_level("WARNING"):
+        fs._remove_emptied(tmp_path, ["a/b/gone.py"])
+    assert (tmp_path / "a" / "b").is_dir()  # left, and so is its parent, which is not empty
+    assert "left a/b/: it could not be read or removed: denied" in caplog.text
+
+
+def test_a_rollback_puts_back_a_folder_the_update_emptied(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = made([_release("0.1.0", V1_WITH_A_SKILL, DAY_A), _release("0.2.0", V2_WITHOUT_IT, DAY_B)])
+    before = _state(repo)
+    _spy_git(monkeypatch, fail="commit")
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
 @pytest.mark.parametrize(
     ("status", "expected"),
     [
