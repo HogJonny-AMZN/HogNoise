@@ -67,7 +67,7 @@ holds. A person's session truth (their branch, what is mid-build, what their nex
 
 ## What the owner has said that still holds
 
-- **Copilot first, a fresh-eyes review when it refuses** (2026-12-11, its credits out until Jan 1): Copilot is always tried; when it says it is "unable to review", or posts nothing in 30 minutes, a `deliberate-review` by a fresh reviewer (Claude Opus is fine) takes its place. The rule: [review-and-pr's additions](../../.agents/skills/review-and-pr/project.md).
+- **AI reviews are expensive: only where they earn it** (2026-12-11; Copilot cost $400 gross in 10 days across the repositories). A records-only, template-update or docs pull request gets none; a code pull request gets Copilot, and a fresh-eyes `deliberate-review` when Copilot refuses or is silent for 30 minutes. The rule: [review-and-pr's additions](../../.agents/skills/review-and-pr/project.md); the template's policy: [ai-first-template #491](https://github.com/HogJonny-AMZN/ai-first-template/issues/491).
 - **A contact who works on MaterialX** (2026-11-22): the owner may send them findings later. Sending anything is the
   owner's call; [the survey](../design/2026-11-22-noise-in-materialx.md) says what option A would give them.
 - **"I don't want to f with LargeWorlds"**: HogNoise is a one-way copy; the source repository is not refactored for it.
