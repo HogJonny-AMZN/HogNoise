@@ -697,6 +697,8 @@ def _git_says(
         if failing and raises is not None:
             raise raises
         out = status if argv[1] == "status" else "".join(name + chr(0) for name in changed)
+        if argv[1] == "ls-files" and "encoding" not in kwargs:  # asked for bytes: a name's own bytes
+            out = out.encode("utf-8", "surrogatepass")
         return SimpleNamespace(returncode=code if failing else 0, stdout=out, stderr="fatal: it broke\nmore\n")
 
     return run
@@ -933,3 +935,73 @@ def test_a_checkout_that_appeared_or_went_during_the_run_is_said(tmp_path: Path,
 def test_list_does_not_ask_which_tree(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(check, "tree_state", lambda root: pytest.fail("asked"))
     assert check.main(["--list", "--root", str(_repo(tmp_path))]) == 0
+
+
+# -------------------------------------------------------------------------
+# issue #464 (fault 7) and issue #461 (finding 1)
+@pytest.mark.skipif(sys.platform != "linux", reason="only Linux keeps a file name that is not UTF-8 as its bytes")
+def test_a_file_name_that_is_not_utf8_is_read_by_its_bytes_and_an_edit_to_it_is_seen(tmp_path: Path) -> None:
+    """Decoded with replacement, the name is another name, ``lstat`` finds nothing, and a second edit goes unseen."""
+    _real_git(tmp_path, "init", "-q", ".")
+    name = os.fsdecode(b"caf\xe9.txt")
+    (tmp_path / name).write_text("x\n", encoding="utf-8")
+    before = check.tree_state(tmp_path)
+    (tmp_path / name).write_text("another, longer\n", encoding="utf-8")
+    after = check.tree_state(tmp_path)
+    assert _label(after) == _label(before) == "no commit yet (dirty: 1 path)" and after != before
+
+
+@pytest.mark.parametrize("depth", ["the root", "a folder below it"])
+def test_a_temp_root_inside_a_repository_is_refused_naming_it(tmp_path: Path, monkeypatch, depth: str) -> None:
+    """A fixture that runs git without its own ``git init`` would find that repository (#461)."""
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    inside = checkout if depth == "the root" else checkout / "tmp" / "deeper"
+    inside.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(check.TEMPROOT_ENV, str(inside))
+    with pytest.raises(OSError) as refused:
+        check.make_own_temp("tests")
+    assert str(inside) in str(refused.value) and "repository" in str(refused.value)
+    assert sorted(p.name for p in inside.iterdir()) == ([".git"] if depth == "the root" else [])
+
+
+def test_a_temp_root_linked_into_a_repository_is_refused(tmp_path: Path, monkeypatch) -> None:
+    """git runs in the folder the link leads to, so the guard reads where it leads (#467's review)."""
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "scratch").mkdir()
+    alias = tmp_path / "outside" / "alias"
+    alias.parent.mkdir()
+    try:
+        alias.symlink_to(checkout / "scratch", target_is_directory=True)
+    except OSError as e:  # Windows without the privilege to make a link
+        pytest.skip(f"cannot make a link here: {e}")
+    monkeypatch.setenv(check.TEMPROOT_ENV, str(alias))
+    with pytest.raises(OSError, match="repository"):
+        check.make_own_temp("tests")
+    assert list((checkout / "scratch").iterdir()) == []
+
+
+def test_a_temp_root_linked_out_of_a_repository_is_refused_as_well(tmp_path: Path, monkeypatch) -> None:
+    """Its path is inside a checkout, and a tool given that path finds the checkout's .git above it."""
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    (tmp_path / "outside").mkdir()
+    alias = checkout / "alias"
+    try:
+        alias.symlink_to(tmp_path / "outside", target_is_directory=True)
+    except OSError as e:
+        pytest.skip(f"cannot make a link here: {e}")
+    monkeypatch.setenv(check.TEMPROOT_ENV, str(alias))
+    with pytest.raises(OSError, match="repository"):
+        check.make_own_temp("tests")
+
+
+def test_the_systems_temp_inside_a_repository_is_refused_too(tmp_path: Path, monkeypatch) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "temp").mkdir()
+    monkeypatch.delenv(check.TEMPROOT_ENV, raising=False)
+    monkeypatch.setattr(check.tempfile, "gettempdir", lambda: str(checkout / "temp"))
+    with pytest.raises(OSError, match="repository"):
+        check.make_own_temp("tests")

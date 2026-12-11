@@ -38,7 +38,7 @@ green cannot drift apart. The stages, the git hooks and the Makefile rule are in
 | 4 | A one-way-door decision has its ADR | Judgment |
 | 4a | Every two-way-door decision is in the pull request's *Decisions* table, no more than eight | The pull request template's checkbox; judgment |
 | 5 | The journal is appended for this session | The docs check (`journal-index`, `journal-day`, `journal-branch`), plus judgment on content |
-| 6 | The handoff reflects the present state when work was interrupted, a decision changed, the state moved, or **the owner stated a preference, constraint or correction** (it has been the review finding on more than one pull request). A session rewrites its own file, `Docs/handoffs/people/<login>.md` (session truth: the branch, what is mid-build, what the next session picks up), and the shared `CURRENT.md` only when project truth changed (where the project is, the gates, what the owner said that holds) | The docs check (`handoff`, the line limit); judgment |
+| 6 | The handoff reflects the present state when work was interrupted, a decision changed, the state moved, or **the owner stated a preference, constraint or correction** (it has been the review finding on more than one pull request). A session rewrites its own file, `Docs/handoffs/people/<login>.md` (session truth: the branch, what is mid-build, what the next session picks up), and the shared `CURRENT.md` only when project truth changed (where the project is, the gates, what the owner said that holds). Its `**Last updated:**` lead changes with it and not otherwise: a documents-only or small pull request leaves the lead alone, so two open pull requests do not conflict on it for nothing ([#409](https://github.com/HogJonny-AMZN/ai-first-template/issues/409)) | The docs check (`handoff`, the line limit); judgment |
 | 7 | The board is updated when a ticket lands, a gate closes, or an idea is said out loud; a landed ticket keeps its pull request number and its `State:` starts with `Landed` (a ticket file) or its row is struck through (a hand-kept board), never deleted. A board in directory form is one file per ticket under `Docs/plan/board/`, rendered by `make board`; search the tickets before adding one. A landed ticket's `Section` is `now`; an idea pulled forward from the Icebox is its ticket moved, never copied; a wait on other work is a `Waits on` line linking that ticket. When work lands, every ticket and handoff it touches is updated, not only the ticket you came to fix | The docs check (`board`, `landed-rows` for landed tickets, `board-state`, `waits-on`); judgment (the framework ledger's entry 34, *Work lands and the rows it touched do not move*) |
 | 8 | The failure ledger is appended **in the same pull request** when the process failed | Judgment; the ledger's entry for the class |
 | 9 | The automated review is assessed: each finding fixed or refuted with evidence, answered on its thread | The `review-and-pr` skill |
@@ -183,6 +183,10 @@ call of the person you work for.
   their login.
 - **With no roster**, the owner in `project.json` is the one person, and merges and decides.
 - **An agent never merges and never decides a one-way door.**
+- **After the merge, the session that opened the pull request removes what it made**: its worktree (`git worktree
+  remove`, never `--force`) and its local branch (`git branch -d` once the default branch is pulled, never `-D`),
+  after the forge says the pull request merged with the head it pushed, the worktree is clean, and nothing in it is
+  ahead of the default branch. A worktree that fails any of those is left and reported, never forced ([#411](https://github.com/HogJonny-AMZN/ai-first-template/issues/411)).
 - **An owner** (a roster role several may hold) tags a release. Adding a person to the roster or giving a role is a merge
   like any other, so it is where a review is most worth asking for.
 
@@ -226,7 +230,9 @@ per session: every meaningful exchange, each step that changed or taught somethi
 
 Not on every change, but on **significant** ones: a new module or tool, a change to a contract between components,
 roughly 200 or more changed lines outside tests. **Not** documentation-only changes, dependency bumps, test-only changes or
-small fixes. The deliberate review is the `deliberate-review` skill: an isolated reviewer (a subagent, a second session or another
+small fixes. A template update is significant only for what the repository changes by hand in it (its overrides,
+the seeds it ports, its repairs): the managed files it takes were reviewed in the template's own pull requests and
+are not changed here, so a finding in one goes back to the template as an issue ([#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)). The deliberate review is the `deliberate-review` skill: an isolated reviewer (a subagent, a second session or another
 model that has not seen the author's reasoning) against the repository's standards and a rubric of design, architecture,
 readability, maintainability, performance, security, error handling, logging, coding standards and, where it applies,
 layering, each scored out of ten with 7 as the baseline. Put its score table in the pull request's *Review* section with every finding fixed or declined with a reason. The

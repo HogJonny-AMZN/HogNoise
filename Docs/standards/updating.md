@@ -85,7 +85,9 @@ happens, so that the template is fixed for the next one: the log is how a reposi
 
 `uv run python tools/framework_sync.py --update` does steps 2 to 5 below and commits the result as **one commit on a new
 local branch**, `template-update/vB`. The code that runs is the repository's own copy of the tool, so the release that
-first ships `--update` is taken by hand, by its own section; every later release can be taken with it. That release
+first ships `--update` is taken by hand, by its own section; every later release can be taken with it. Its limits are
+those of the release you are on, not of the one you take: the 0.12.0 copy refuses any untracked file (0.12.1's step
+1), so a repository on 0.12.0 commits or ignores them first ([#461](https://github.com/HogJonny-AMZN/ai-first-template/issues/461)). That release
 can also be taken by running its own `tools/framework_sync.py --update --root <repository>` from a clone of its tag:
 the same trust as step 3's render, which runs the release's code too.
 
@@ -255,6 +257,9 @@ with the issue and the paths. For each one:
 - **It still has the seed as written:** port the fix by hand. In a clone of the template,
   `git diff v<previous>..v<release> -- payload/<path>` shows it, with the placeholders (`your-project-name`,
   `your_project_name`) and the project's name token where the repository has its own names.
+- **A row for a table the repository keeps in its own shape** (a docs map adopted with its own columns, such as
+  `| Read this | For |`): a section gives each new row in the seed's order, `| If you are... | Read |`, so put its
+  cells in your order ([#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)).
 
 ## When it goes wrong
 
@@ -1011,7 +1016,7 @@ releases at once*.
   under `PYTEST_DEBUG_TEMPROOT` when it is set and the system's temp folder otherwise, so two gates on one machine
   do not delete each other's files.
 - **A test the release proved is skipped** ([#334](https://github.com/HogJonny-AMZN/ai-first-template/issues/334)). `tests/test_framework_sync_update.py` and
-  `tests/test_framework_sync_upstream.py`, 281 tests that were most of a repository's suite time, are skipped with
+  `tests/test_framework_sync_upstream.py`, the tests that were most of a repository's suite time, are skipped with
   their reason shown wherever `framework.lock` says every managed tool and the files they name are the release's
   bytes with no override. They run when any of those differs, when the lock cannot answer, and when
   `FRAMEWORK_TESTS` is set (`FRAMEWORK_TESTS=all make check` in a POSIX shell). The rule and what the lock cannot
@@ -1520,3 +1525,56 @@ it fixed* above says, from the release's copy under `payload/` at the tag `v0.15
    `git ls-files | grep /skills/local-review/` lists nothing: not in `.agents/skills/`, and not in a mirror. It
    reads the index, so stage the deletions first (`git add -u`), or it lists the mirror copies `make adapters`
    removed from the disk.
+
+## 0.15.3: the findings from taking 0.15.x, fixed
+
+0.15.3 is a patch: it fixes ten tool faults, makes the update tidy the folders it empties, and adds seven sentences of
+wording. It asks nothing by hand, gains no stage, and adds no finding name or framework ledger entry. Two of its fixes
+are checks that now catch what they already claimed to, so a gate may name something it passed before (*Patch, minor
+or major*, the exception); each is below with what to do. A repository on 0.15.1 or older takes the earlier
+releases' hand steps too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update.
+
+- **The update removes the folders its deletions leave empty** ([PR #468](https://github.com/HogJonny-AMZN/ai-first-template/pull/468), [#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)), deepest first, and no
+  other folder: one that still holds a file of yours, an empty folder of your own, and a link or junction to a
+  folder all stay. 0.15.2 left the old review skill's folders on disk, where a harness that lists skill folders could
+  still show the old name. Taking 0.15.3 does not remove those, since the update that emptied them has already
+  run: delete an empty `local-review` folder that 0.15.2 left, if you have one.
+- **A tag that is not `vX.Y.Z` is named** ([PR #468](https://github.com/HogJonny-AMZN/ai-first-template/pull/468), [#454](https://github.com/HogJonny-AMZN/ai-first-template/issues/454), its option 3): `--upstream` and `--update` give
+  a `note:` line naming every `v` tag they did not read as a release, such as a fork's `v0.15.1-fork.1`, the first
+  five and a count of the rest. Before, those tags were dropped without a word.
+- **Nine faults in four tools** ([PR #467](https://github.com/HogJonny-AMZN/ai-first-template/pull/467), [#464](https://github.com/HogJonny-AMZN/ai-first-template/issues/464)), found by a review of a repository's update:
+  - `required_checks.py`: `--apply` stops for a commit with no CI run to compare, as for an unreported check
+    (`--force` goes past it, `--check` only reports it); a branch's pull request is read from this repository only,
+    and two open on one branch stop it with both numbers; `--root` must be the top of its repository (exit 2
+    otherwise); git runs without an inherited `GIT_DIR` or `GIT_WORK_TREE`.
+  - `boundaries.py`: a `.sh` launcher continues a line with `\` and a `.cmd` launcher with `^`, each reader
+    accepting only its own; a recorded file mode is found by its exact path; a folder with a launcher's name is not
+    its twin.
+  - `check.py`: the changed paths are read as bytes, so a file whose name is not UTF-8 is found.
+  - `journal_rollup.py`: only a regular file is read, and a named pipe is named, not waited on; the folder beside
+    `facts.json` must be ignored too.
+- **A temp root inside a git repository fails the `tests` stage** ([PR #467](https://github.com/HogJonny-AMZN/ai-first-template/pull/467), [#461](https://github.com/HogJonny-AMZN/ai-first-template/issues/461), finding 1), naming
+  the root and the repository: a test that runs git without a `git init` of its own would find that repository.
+- **Wording** ([PR #466](https://github.com/HogJonny-AMZN/ai-first-template/pull/466)): the handoff's `**Last updated:**` lead changes only with project truth
+  ([#409](https://github.com/HogJonny-AMZN/ai-first-template/issues/409)); the session that opened a pull request removes its worktree and branch after the merge, never by
+  force ([#411](https://github.com/HogJonny-AMZN/ai-first-template/issues/411)); read `date -u +%F` before appending to a journal file ([#315](https://github.com/HogJonny-AMZN/ai-first-template/issues/315)); `--update`'s limits are those of the
+  release you are on ([#461](https://github.com/HogJonny-AMZN/ai-first-template/issues/461)); a new row for a table you keep in your own shape goes in your column order, and a
+  deliberate review of an update covers only what the repository changes by hand in it ([#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)).
+
+**If the gate names something it passed before.** Two checks are stricter, each to catch what it already claimed:
+
+- *The `tests` stage stops on a temp root inside a repository.* `PYTEST_DEBUG_TEMPROOT`, or the system's temp
+  folder when it is unset, is in a checkout or below one. Set `PYTEST_DEBUG_TEMPROOT` to a folder outside every
+  checkout, as the message says; the tests that ran there could have read that repository's git.
+- *The boundary test (`tests/test_boundaries.py`, in the `tests` stage) names a launcher it read differently.* A
+  `.sh` line ending in `^`, or a `.cmd` line ending in `\`, was never continued by its shell, so the launcher's
+  next line is now read on its own. Use the shell's own continuation, or join the line.
+
+**Seeds it fixed.** None.
+
+1. **Take 0.15.3.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **If the gate names something it passed before**, follow the paragraph above.
+3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.3 locked`.

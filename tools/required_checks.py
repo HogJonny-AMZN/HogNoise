@@ -120,11 +120,14 @@ class Checked:
 
     ``ruleset_id`` is the id of the one ruleset of the file's name, or ``None`` when the forge has none (a call that
     failed raises, and is never this ``None``). ``differs`` says the file and that ruleset differ, or that there is
-    none. ``unreported`` holds the required contexts no check of the commit read has, in the file's order."""
+    none. ``unreported`` holds the required contexts no check of the commit read has, in the file's order.
+    ``uncompared`` says the file requires checks and the commit read had no run at all, so no name was compared:
+    ``--apply`` stops on it as on an unreported one (#464)."""
 
     ruleset_id: int | None
     differs: bool
     unreported: tuple[str, ...]
+    uncompared: bool = False
 
 
 # -------------------------------------------------------------------------
@@ -191,7 +194,9 @@ def run_ended(
 def _call(run: Runner, argv: list[str], input: str | None = None) -> subprocess.CompletedProcess[str]:
     """``argv`` run through ``run`` with the timeout, and ``gh`` told never to ask a question."""
     _LOGGER.info(f"running {' '.join(argv)}")
-    return run(argv, input=input, timeout=TIMEOUT, env={**os.environ, "GH_PROMPT_DISABLED": "1"})
+    # An inherited GIT_DIR or GIT_WORK_TREE would make `git -C <root>` answer for another repository (#464).
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    return run(argv, input=input, timeout=TIMEOUT, env={**env, "GH_PROMPT_DISABLED": "1"})
 
 
 def _git(run: Runner, root: Path, what: str, *args: str) -> str:
@@ -368,8 +373,13 @@ def parse_remote(answer: str) -> tuple[str, str]:
 
 
 def repository(run: Runner, root: Path) -> tuple[str, str]:
-    """The ``(owner, name)`` ``origin`` names; ``Stop`` (exit 2) when git cannot say or it is not on github.com."""
+    """The ``(owner, name)`` ``origin`` names; ``Stop`` (exit 2) when git cannot say, it is not on github.com, or
+    ``root`` is not the top of its repository: a folder inside another checkout would read the ruleset file here and
+    the other's ``origin``, so ``--apply`` would change the other's ruleset (#464)."""
     owner, name = parse_remote(_git(run, root, "this repository's origin", "remote", "get-url", "origin"))
+    top = _git(run, root, "the top of this repository", "rev-parse", "--show-toplevel").rstrip("\r\n")
+    if os.path.normcase(Path(top).resolve()) != os.path.normcase(root.resolve()):
+        raise Stop(2, f"{_text(str(root))} is not the top of a repository: git's top is {_text(top)}; pass that")
     _LOGGER.info(f"origin is {owner}/{name} on {HOST}")
     return owner, name
 
@@ -541,8 +551,8 @@ def commit_to_compare(run: Runner, root: Path, repo: str) -> tuple[str, str]:
     if branch and branch != default:
         answer = _gh(
             run,
-            ["pr", "list", "-R", f"{HOST}/{repo}", "--head", branch, "--state", "open", "--limit", "1"]
-            + ["--json", "number,headRefOid"],
+            ["pr", "list", "-R", f"{HOST}/{repo}", "--head", branch, "--state", "open", "--limit", "100"]
+            + ["--json", "number,headRefOid,headRepositoryOwner,headRepository"],
         )
         try:
             pulls = json.loads(answer)
@@ -553,11 +563,26 @@ def commit_to_compare(run: Runner, root: Path, repo: str) -> tuple[str, str]:
             and type(pull.get("number")) is int
             and isinstance(pull.get("headRefOid"), str)
             and _SHA_RE.fullmatch(pull["headRefOid"])
+            and isinstance(pull.get("headRepositoryOwner"), dict)
+            and isinstance(pull["headRepositoryOwner"].get("login"), str)
+            and isinstance(pull.get("headRepository"), dict)
+            and isinstance(pull["headRepository"].get("name"), str)
             for pull in pulls
         ):
-            raise _bad("its list of pull requests has an item without a number and a head commit", answer)
-        if pulls:
-            return pulls[0]["headRefOid"], f"the pull request #{pulls[0]['number']}"
+            raise _bad(
+                "its list of pull requests has an item without a number, a head commit and a head repository", answer
+            )
+        # --head matches a branch name in any fork: only this repository's own branch is the branch in hand (#464)
+        ours = [
+            pull
+            for pull in pulls
+            if f"{pull['headRepositoryOwner']['login']}/{pull['headRepository']['name']}".lower() == repo.lower()
+        ]
+        if len(ours) > 1:
+            numbers = ", ".join(f"#{pull['number']}" for pull in ours)
+            raise Stop(2, f"{branch} has {len(ours)} open pull requests ({numbers}): cannot tell which commit to read")
+        if ours:
+            return ours[0]["headRefOid"], f"the pull request #{ours[0]['number']}"
     sha = _one_line(_api(run, f"repos/{repo}/commits/{quote(default, safe='')}", "--jq", ".sha"), "its head commit")
     if not _SHA_RE.fullmatch(sha):
         raise _bad("the default branch's head is not a commit id", sha)
@@ -583,6 +608,7 @@ def check(run: Runner, root: Path, data: dict[str, Any], repo: str, say: Say, *,
         differs = bool(lines)
     contexts = required_contexts(data)
     unreported: list[str] = []
+    uncompared = False
     if contexts:
         sha, where = commit_to_compare(run, root, repo)
         answer = _api(run, f"repos/{repo}/commits/{sha}/check-runs", "--paginate", "--jq", RUNS_JQ)
@@ -591,13 +617,14 @@ def check(run: Runner, root: Path, data: dict[str, Any], repo: str, say: Say, *,
         _LOGGER.info(f"{where} at {sha}: {len(names)} check names")
         if not names:
             say(f"no CI run on {sha[:7]} yet: the legs were not compared")
+            uncompared = True
         for context in (c for c in contexts if names and c not in names):
             unreported.append(context)
             say(
                 f"{_quoted(context)} is required and {where} at {sha[:7]} has no check of that name: "
                 "with this ruleset on, such a commit cannot merge"
             )
-    return Checked(ruleset_id, differs, tuple(unreported))
+    return Checked(ruleset_id, differs, tuple(unreported), uncompared)
 
 
 def _confirmed(repo: str, stdin: TextIO | None, say: Say) -> bool:
@@ -637,7 +664,7 @@ def apply(
 
     :raises Stop: exit 2 when a step could not tell, or the forge refused the write."""
     found = check(run, root, data, repo, say, hint=False)
-    if found.unreported and not force:
+    if (found.unreported or found.uncompared) and not force:
         say(
             "nothing was sent: a required check that never reports blocks every merge. Correct the name in "
             f"{RULESET}; or, where the name is right and its run has not been made yet, pass --force"

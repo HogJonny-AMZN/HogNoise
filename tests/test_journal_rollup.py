@@ -1543,3 +1543,22 @@ def test_a_ticket_id_over_the_limit_names_no_ticket_and_is_cut_and_marked(
     assert found["cut"] is True
     assert f"{over}.md" not in opened
     assert over not in json.dumps(facts)
+
+
+# -------------------------------------------------------------------------
+# issue #464: what Copilot found in HogNoise's update to 0.15.2
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a named pipe is a POSIX thing")
+def test_a_named_pipe_with_a_session_file_s_name_is_named_and_never_waited_on(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, {GOOD: session(entry())})
+    os.mkfifo(root / BAD)
+    assert unread(after_reading(root)) == {BAD: "not a regular file"}
+
+
+@needs_git
+def test_a_gitignore_that_ignores_only_the_facts_file_is_refused(tmp_path: Path) -> None:
+    """The drafts and temporary files the skill writes beside ``facts.json`` would be tracked."""
+    root = git_repo(tmp_path, {NEW: session(entry()), ".temp/.gitignore": "facts.json\n"})
+    with pytest.raises(jr.Refused) as refused:
+        jr.write_check(root, PAST)
+    folder = FACTS.rpartition("/")[0]
+    assert str(refused.value) == f"{folder}/ is not ignored by git; .temp/.gitignore is there and does not ignore it"

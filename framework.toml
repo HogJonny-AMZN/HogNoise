@@ -1,5 +1,5 @@
 [framework]
-template_version = "0.15.2"
+template_version = "0.15.3"
 upstream = "HogJonny-AMZN/ai-first-template"
 
 [modules]
