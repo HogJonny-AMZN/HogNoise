@@ -104,10 +104,100 @@ def test_check_names_a_table_with_one_byte_changed(copy: Path) -> None:
 
 
 def test_check_names_a_deleted_file(copy: Path) -> None:
-    (copy / "params.cases.json").unlink(missing_ok=True)
-    (copy / "tables" / "rand_vecs_2d.f32").unlink()
+    (copy / "params.cases.json").unlink()
+    assert g.check(copy) == ["params.cases.json: missing"]
+
+
+def test_check_says_once_when_the_folder_is_a_file(tmp_path: Path) -> None:
+    folder = tmp_path / "spec"
+    folder.write_text("not a folder\n", encoding="utf-8")
+    problems = g.check(folder)
+    assert len(problems) == 1 and "not a folder" in problems[0] and "missing" not in problems[0]
+
+
+def test_check_reports_a_folder_it_cannot_list(copy: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def refuse(self: Path, pattern: str) -> Any:
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(Path, "rglob", refuse)
     problems = g.check(copy)
-    assert any("tables/rand_vecs_2d.f32" in p and "missing" in p for p in problems)
+    assert len(problems) == 1 and "cannot list" in problems[0] and "Permission denied" in problems[0]
+
+
+def test_tables_out_of_binding_order_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(g, "TABLES", dict(reversed(list(g.TABLES.items()))))
+    with pytest.raises(g.SpecError, match="binding"):
+        g.build()
+
+
+# --- writing: a failure says what it left (the review's finding 1) ---------------------------------------------------
+
+
+def test_a_failure_while_staging_writes_nothing_and_leaves_no_temporary_file(
+    tmp_path: Path, built: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "spec"
+    real = Path.write_bytes
+    calls: list[Path] = []
+
+    def fail_second(self: Path, data: bytes) -> int:
+        calls.append(self)
+        if len(calls) == 2:
+            real(self, data[:3])  # a part written before the disk filled
+            raise OSError(28, "No space left on device")
+        return real(self, data)
+
+    monkeypatch.setattr(Path, "write_bytes", fail_second)
+    with pytest.raises(g.SpecError, match="nothing written") as raised:
+        g.write(folder, built)
+    assert not isinstance(raised.value, g.PartialWrite)
+    assert [p for p in folder.rglob("*") if p.is_file()] == []
+
+
+def test_a_replace_that_fails_part_way_names_what_was_replaced(
+    tmp_path: Path, built: dict[str, bytes], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = tmp_path / "spec"
+    real = g.os.replace
+    done: list[str] = []
+
+    def fail_third(src: Path, dst: Path) -> None:
+        if len(done) == 2:
+            raise OSError(5, "Input/output error")
+        real(src, dst)
+        done.append(Path(dst).relative_to(folder).as_posix())
+
+    monkeypatch.setattr(g.os, "replace", fail_third)
+    with pytest.raises(g.PartialWrite) as raised:
+        g.write(folder, built)
+    message = str(raised.value)
+    assert all(name in message for name in done) and "2 of 7" in message
+    assert not (folder / g.MANIFEST).exists()  # the manifest is last, so the folder fails --check
+    assert not [p for p in folder.rglob("*.tmp")]
+
+
+def test_main_exits_1_saying_it_stopped_part_way(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(g, "SPEC_DIR", tmp_path / "spec")
+
+    def fail(src: Path, dst: Path) -> None:
+        raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(g.os, "replace", fail)
+    assert g.main([]) == 1
+    assert "stopped part way" in capsys.readouterr().err
+
+
+def test_main_logs_each_file_written_and_a_current_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(g, "SPEC_DIR", tmp_path / "spec")
+    with caplog.at_level("INFO", logger="hog_noise_tools.gen_spec"):
+        assert g.main([]) == 0
+        assert g.main(["--check"]) == 0
+    assert "tables/gradients_2d.f32: 1,024 bytes" in caplog.text
+    assert "is current" in caplog.text
 
 
 def test_check_names_a_stray_file(copy: Path) -> None:
@@ -269,22 +359,37 @@ def test_every_enum_member_is_accepted_and_every_transform_derived_somewhere() -
     assert any(e["input"].get("gain", 0) < 0 and e["normalised"]["octaves"] > 1 for e in cases)
 
 
-def test_every_refusal_in_the_spec_appears() -> None:
-    refused = {(e["kind"], e["field"], json.dumps(e["input"], sort_keys=True)) for e in _committed_cases()["refused"]}
-    kinds = {(kind, field) for kind, field, _ in refused}
-    assert {
-        ("invalid", None),  # an unknown key
-        ("invalid", "noise_type"),  # a bad enum name, an enum as an integer, white noise under slope-damped
-        ("invalid", "octaves"),  # a bool, a float for an integer
-        ("invalid", "frequency"),  # a string for a number
-        ("invalid", "slope_damping"),  # -1, NaN, Infinity
-        ("invalid", "cellular_lookup_type"),  # CELLULAR
-        ("unsupported", "domain_warp"),  # slope-damped under a warp
-        ("unsupported", "perturb"),  # slope-damped under a perturb
-        ("unsupported", "noise_type"),  # slope-damped over cellular
-    } <= kinds
+#: Each refusal the spec's *Facts* lists, by the case that shows it, with its kind and field.
+_FACTS = {
+    "unknown_field": ("invalid", None),
+    "enum_bad_name": ("invalid", "noise_type"),
+    "enum_as_int": ("invalid", "noise_type"),
+    "bool_for_int": ("invalid", "octaves"),
+    "string_for_number": ("invalid", "frequency"),
+    "float_for_int": ("invalid", "octaves"),
+    "slope_damping_negative": ("invalid", "slope_damping"),
+    "slope_damping_nan": ("invalid", "slope_damping"),
+    "slope_damping_inf": ("invalid", "slope_damping"),
+    "lookup_cellular": ("invalid", "cellular_lookup_type"),
+    "sd_white": ("invalid", "noise_type"),
+    "sd_warp": ("unsupported", "domain_warp"),
+    "sd_perturb": ("unsupported", "perturb"),
+    "sd_cellular": ("unsupported", "noise_type"),
+}
+
+
+def test_every_refusal_in_the_spec_appears_by_name() -> None:
+    refused = {e["id"]: (e["kind"], e["field"]) for e in _committed_cases()["refused"]}
+    assert {case: refused.get(case) for case in _FACTS} == _FACTS
     damping = [e for e in _committed_cases()["refused"] if e["field"] == "slope_damping"]
     assert sorted(str(e["input"]["slope_damping"]) for e in damping) == ["-1.0", "Infinity", "NaN"]
+
+
+def test_a_refused_case_that_python_accepts_stops_the_generator_by_id(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrong = g.Case(id="planted_accepted", input={"octaves": 3}, kind="invalid", field="octaves")
+    monkeypatch.setattr(g, "REFUSED", (*g.REFUSED, wrong))
+    with pytest.raises(g.SpecError, match="planted_accepted"):
+        g.build()
 
 
 def test_a_case_whose_outcome_is_not_the_lists_stops_the_generator_by_id(

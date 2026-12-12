@@ -138,7 +138,8 @@ It states no numeric rule the code does not: for how each kernel computes, it po
 
 ## Acceptance
 
-1. `uv run hog-noise-spec` from a clean checkout writes the eight generated files; a second run leaves every byte as
+1. `uv run hog-noise-spec` from a clean checkout writes the seven generated files (*amended by the build*: the
+   listing above has eight with the hand-written `PORTING.md`); a second run leaves every byte as
    it was.
 2. `uv run hog-noise-spec --check` exits 0 on the committed files, and exits 1, naming the file, after: one byte of a
    table changed; `params.cases.json` deleted; a stray `spec/extra.json` added.

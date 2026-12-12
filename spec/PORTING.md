@@ -13,8 +13,8 @@ package, so it is right when it gives the vectors' numbers, and not otherwise.
 
 1. **This folder.** [`manifest.json`](manifest.json) lists every file with its sha256 and describes the four tables;
    [`params.schema.json`](params.schema.json) is the parameter record as a JSON Schema, with each enum's names,
-   integer values and aliases; [`params.cases.json`](params.cases.json) is what Python does with a list of records,
-   accepted or refused; [`tables/`](tables/) holds the lookup tables as raw little-endian float32.
+   integer values and aliases; [`params.cases.json`](params.cases.json) holds the record cases (the glossary's word): what
+   Python does with a list of records, accepted or refused; [`tables/`](tables/) holds the lookup tables as raw little-endian float32.
 2. **[The vectors' README](../vectors/README.md)**: the cases, their points and parameters, the stored values, and
    how a result is compared.
 3. **[`scalar.py`](../packages/python/hog-noise/src/hog_noise/scalar.py)**, the reference for how each kernel
@@ -30,12 +30,14 @@ package, so it is right when it gives the vectors' numbers, and not otherwise.
 
 ## What a port's tests cover
 
-- Every file in this folder hashes to its sha256 in `manifest.json`, so the port reads what was written.
-- Every `accepted` case in `params.cases.json` builds a record whose fields equal `normalised` and whose derived
-  values equal `derived`, `kernel_args` in its order. An input field listed in `nonfinite` holds `"NaN"`,
-  `"Infinity"` or `"-Infinity"` as a string; decode it before building the record.
-- Every `refused` case is refused with the port's equivalent of its `kind`: `invalid` for Python's `ValueError`,
-  `unsupported` for its `NotImplementedError`. The two are never confused; the message is the port's own.
+- Every file `manifest.json` lists hashes to its sha256 there, so the port reads what was written.
+- In every record case, accepted or refused, an input field listed in `nonfinite` holds `"NaN"`, `"Infinity"` or
+  `"-Infinity"` as a string; decode it before building the record.
+- Every `accepted` record case builds a record whose fields equal `normalised` and whose derived values equal
+  `derived`, `kernel_args` in its order.
+- Every `refused` record case is refused with the port's equivalent of its `kind`: `invalid` for Python's
+  `ValueError`, `unsupported` for its `NotImplementedError`. The two are never confused; the message is the port's
+  own.
 - The hog cases in `vectors/`, against the contract above.
 
 ## Where a port lives, and its CI

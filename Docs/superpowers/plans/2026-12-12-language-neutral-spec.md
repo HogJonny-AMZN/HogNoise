@@ -30,7 +30,7 @@ plan's merge.
 | `apps/hog-noise-tools/pyproject.toml` | change | `hog-noise-spec = "hog_noise_tools.gen_spec:main"` under `[project.scripts]` |
 | `Makefile` | change | `spec:` runs `uv run hog-noise-spec`; listed in `help` |
 | `apps/hog-noise-tools/tests/test_gen_spec.py` | new | every acceptance item, against the committed files |
-| `spec/` (eight generated files) | new | written by the tool, never by hand |
+| `spec/` (seven generated files; *eight* before the build counted them) | new | written by the tool, never by hand |
 | `spec/PORTING.md` | new | hand-written, per the spec's *`PORTING.md`* |
 | `NOTICE`, `vectors/README.md`, `README.md`, `Docs/README.md` | change | per the spec's *The documents* |
 
@@ -153,6 +153,14 @@ Built on `feat/port-spec` from `61a99eb`, by the builder session, each test seen
   `be763ec`, on a clean tree, `5862 passed, 504 skipped` and `All 9 stages passed`. [PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)
   opened as a draft, then the ticket marked landed in it. The spec is amended in one place, its schema section: sorted
   keys against the fields' order, settled by `x-field-order` (task 2).
+- **The deliberate review** (lowest metric 5/10, error handling) found the write and listing failures untested: a
+  failed `write()` escaped as a traceback and a part-way replace did not say what it had replaced. Each fix's test
+  failed first: `write()` now raises `SpecError` ("nothing written", no temporary file left) when staging fails and
+  `PartialWrite` naming the files replaced when a replace fails, as `emit_shaders.install` does; `check()` says once
+  when `spec/` is a file and reports a folder it cannot list; every file written is logged with its size. Two guards
+  got negative controls, each seen to fail with its guard taken out; two acceptance tests were tightened (a deleted
+  `params.cases.json` alone; each *Facts* refusal by its id); **record case** got its glossary row; acceptance 1's
+  count is seven generated files, amended in the spec. 37 tests.
 
 ## The trial
 
