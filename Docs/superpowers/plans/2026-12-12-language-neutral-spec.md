@@ -114,13 +114,13 @@ Answers the spec's *`PORTING.md`* and *The documents*, S8.
 
 ### Task 6: close-out
 
-- [ ] `make check`, unpiped: every stage passes. CI green on both required legs. *(not done: the gate passed at be763ec; CI runs on this commit's push and the pull request's Verified reads it)*
+- [x] `make check`, unpiped: every stage passes. CI green on both required legs. *(the gate at `3c37a8a`, clean: 5870 passed, 9 of 9 stages; CI at `3c37a8a`: all 18 checks green)*
 - [x] This plan's steps ticked, each with what it ran; *Built* filled in; the spec amended with anything the build found.
 - [x] The ticket's `State` says landed, naming the pull request; the handoff's ports row says the port spec landed and
   the Rust plan is next; the journal.
-- [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It adds a tool, so
-  `tools/review_policy.py tier` will likely say `significant`: Copilot, then the deliberate review if it refuses. *(not done: opened as a draft, PR #95; the significant tier's review comes before it is marked ready)*
-- [ ] Message the coordinator session with the pull request's link. The builder does not merge. *(not done: after the review, with CI green)*
+- [x] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It adds a tool, so
+  `tools/review_policy.py tier` will likely say `significant`: Copilot, then the deliberate review if it refuses. *(PR #95: a draft, the deliberate review's eleven findings answered; Copilot refused, `NO_QUOTA_REMAINING`)*
+- [ ] Message the coordinator session with the pull request's link. The builder does not merge. *(not done: sent once this commit's CI is green)*
 
 ## Built
 
