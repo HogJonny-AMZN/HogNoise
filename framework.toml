@@ -12,8 +12,6 @@ hygiene = "on"
 graph = "on"
 harness-adapters = "on"
 specimens = "off"
-lanes = "off"
-branch-ownership = "off"
 devblog = "off"
 
 [harnesses]
