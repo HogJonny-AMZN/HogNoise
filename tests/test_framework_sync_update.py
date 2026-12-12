@@ -1309,7 +1309,7 @@ def _toml(base: str = TOML, modules: str = 'core = "on"') -> str:
     import framework_config as fc
 
     states = "\n".join(f'{name} = "{"on" if name in ("core", "python-uv") else "planned"}"' for name in fc.MODULES)
-    return base.replace(modules, states.replace('lanes = "planned"', 'lanes = "off"'))
+    return base.replace(modules, states.replace('devblog = "planned"', 'devblog = "off"'))
 
 
 def test_the_version_line_changes_and_every_comment_stays() -> None:

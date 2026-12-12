@@ -7,7 +7,8 @@ Three commands, each printing one line per outcome:
 
 * ``tier [--base REF]``: the pull request's review tier from its diff, ``none``, ``ordinary`` or ``significant``,
   and the reason. What a person did not write by hand is set aside first: documents, tests, the locks, dependency
-  tables, what a template update brings, and the template's own mirror and version lines. Of what is left, 200 or
+  tables, what a template update brings, the template's own mirror and version lines, and, in the template or a fork
+  of it, what a release whose tag the head has taken brings (a file equal to the tag's copy). Of what is left, 200 or
   more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is ``none``.
 * ``request NUMBER``: asks the forge for its automated review of the pull request, once, after its checks pass.
   A forge write, as opening a pull request is. Nothing waits for the review.
@@ -78,6 +79,8 @@ REFUSAL_KEY = "failure_reason"
 PASSING = ("success", "skipped", "neutral")
 
 _HEX_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+#: A release's number, as its tag ``v<number>`` is named (issue 505).
+_RELEASE_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _STATUS_RE = re.compile(r"^HTTP/\S+ (\d{3})")
 _COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _TIER_RE = re.compile(r"Tier:\s*(\S+)")
@@ -318,6 +321,45 @@ class Context:
     lock_mb: dict[str, str]
     lock_head: dict[str, str] | None
     manifest: tuple[init.Rule, ...]
+    #: The commit of the release the template, or a fork of it, takes here: its tag merged in by this pull request.
+    release: str | None = None
+    #: The commit of the release it had before, when that tag is here.
+    previous: str | None = None
+
+
+def _tagged(at: Commits, version: object) -> str | None:
+    """The commit the tag ``v<version>`` names, when ``version`` is a release number and the tag is here; else
+    ``None``, and the files it would have set aside are counted. A lookup git cannot answer is could-not-tell."""
+    if not isinstance(version, str) or not _RELEASE_RE.fullmatch(version):
+        return None
+    ref = f"refs/tags/v{version}^{{commit}}"
+    found = _git(at.run, at.root, f"the tag v{version}", "rev-parse", "--verify", "--quiet", ref, ok=(0, 1))
+    if found.returncode:
+        _LOGGER.info(f"the tag v{version} is not here; what it brings is counted")
+        return None
+    commit = found.stdout.decode().strip()
+    if not _HEX_RE.fullmatch(commit):
+        raise _unsure(f"git's answer for the tag v{version} is not a commit hash: {commit[:80]!r}")
+    return commit
+
+
+def _taken(at: Commits, commit: str, version: str) -> bool:
+    """Whether the pull request takes the release at ``commit``: it is in the head's history, not in the merge base's
+    (a release already taken, or a move back to one, is not taken again), and not a commit on the pull request's own
+    first-parent line (a tag on its own work is not a release it takes)."""
+    what = f"whether v{version} is taken"
+    if _git(at.run, at.root, what, "merge-base", "--is-ancestor", commit, at.head, ok=(0, 1)).returncode:
+        _LOGGER.info(f"v{version} is not in the head's history; what it brings is counted")
+        return False
+    if not _git(at.run, at.root, what, "merge-base", "--is-ancestor", commit, at.mb, ok=(0, 1)).returncode:
+        _LOGGER.info(f"v{version} was taken before this pull request; nothing is set aside as its")
+        return False
+    own = _git(at.run, at.root, what, "rev-list", "--first-parent", f"{at.mb}..{at.head}").stdout.decode().split()
+    if commit in own:
+        _LOGGER.info(f"v{version} names a commit of this pull request's own; it is not a release taken")
+        return False
+    _LOGGER.info(f"v{version} at {commit[:12]} is taken here; a file equal to its copy is the release's")
+    return True
 
 
 def _lock(at: Commits, commit: str) -> dict[str, str] | None:
@@ -347,7 +389,14 @@ def context(at: Commits) -> Context:
                 except (init.ManifestError, UnicodeDecodeError) as e:
                     raise _unsure(f"{init.MANIFEST_NAME} at the head cannot be parsed ({e})") from e
     template = at.bytes_at(at.head, TEMPLATE_MANIFEST) is not None
-    return Context(update, template, lock_mb, lock_head, manifest)
+    release = previous = None
+    if template and update:
+        release = _tagged(at, after)
+        if release is not None and not _taken(at, release, str(after)):
+            release = None
+        if release is not None:
+            previous = _tagged(at, before)
+    return Context(update, template, lock_mb, lock_head, manifest, release, previous)
 
 
 def set_aside(at: Commits, change: Change, ctx: Context) -> str | None:
@@ -376,6 +425,17 @@ def set_aside(at: Commits, change: Change, ctx: Context) -> str | None:
             rule = init.classify(ctx.manifest, path)
             if rule is not None and rule.kind == "project-owned":
                 return "a seed the update writes"
+    if ctx.release is not None:
+        if change.status != "D":
+            mine = at.bytes_at(at.head, path)
+            if mine is not None and mine == at.bytes_at(ctx.release, path):
+                return "what the release brings"
+        elif (
+            ctx.previous is not None
+            and at.bytes_at(ctx.release, path) is None
+            and at.bytes_at(ctx.previous, path) is not None
+        ):
+            return "what the release removes"
     if ctx.template:
         if not path.startswith("payload/") and change.status != "D":
             mine = at.bytes_at(at.head, path)
@@ -603,7 +663,9 @@ def _review_section(text: str) -> str | None:
 
 def _review_findings(text: str) -> list[str]:
     section = _review_section(text)
-    lines = [line.strip() for line in (section or "").split("\n") if line.strip()]
+    # Code formatting is read through (issue 510): the template shows the Tier: line in code, so it is copied that way.
+    plain = (line.replace("`", "").strip() for line in (section or "").split("\n"))
+    lines = [line for line in plain if line]
     match = _TIER_RE.match(lines[0]) if lines else None
     name = match.group(1).strip(".,;:") if match else None
     if name not in TIERS:

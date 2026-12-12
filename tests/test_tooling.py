@@ -512,6 +512,20 @@ def _job(text: str, name: str) -> str:
     return "\n".join(body)
 
 
+def _step(job: str, name: str) -> str:
+    """The text of one step of a job, from its ``- name:`` line to the next step or the end of the job."""
+    lines = job.splitlines()
+    starts = [i for i, line in enumerate(lines) if line.strip() == f"- name: {name}"]
+    assert len(starts) == 1, f"no single step {name!r} in the job"
+    indent = len(lines[starts[0]]) - len(lines[starts[0]].lstrip())
+    body = [lines[starts[0]]]
+    for line in lines[starts[0] + 1 :]:
+        if line.strip() and len(line) - len(line.lstrip()) <= indent:
+            break  # the next step
+        body.append(line)
+    return "\n".join(body)
+
+
 #: The one condition a stage step may carry, and only the tests stage: a pull request that changes only records
 #: skips the suite (Docs/standards/ci.md, tools/records_only.py; #295).
 RECORDS_ONLY_IF = "steps.changes.outputs.records_only != 'true'"
@@ -779,10 +793,116 @@ def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     assert "OPENED_BY: ${{ github.event.pull_request.user.login }}" in job  # GitHub's record, not the commit's text
     commands = workflow_commands(job)
     assert "PR_BODY: ${{ github.event.pull_request.body }}" in job  # through the environment, never the script (#302)
-    assert 'printf \'%s\' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"' in commands
+    assert 'printf \'%s\' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"' in commands  # where the forge cannot be read
+    # The description as the forge holds it when the job runs, so a re-run after correcting it sees the correction
+    # (#489): the event's copy is the description as it was when the event fired, and a re-run replays the event.
+    assert "pull-requests: read" in job and "contents: read" in job  # the job's own token, and no more
+    read = _step(job, "Read the description")
+    assert "PR_NUMBER: ${{ github.event.pull_request.number }}" in read
+    assert "GH_TOKEN: ${{ github.token }}" in read
+    assert "GH_TOKEN" not in _step(job, "Commit messages")  # the step that runs the pull request's code has no token
+    url = '"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"'  # the forge's own API, an enterprise one too
+    assert f"url={url}" in workflow_commands(read)
+    assert """jq -r '.body // ""'""" in read  # an empty description is null on the forge; the stub does not read it
     want = (
         'uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY" '
         '--pr-body "$RUNNER_TEMP/pr-body.md"'
     )
     assert want in commands
     assert not [c for c in commands if "${{" in c], "an expression in a run line runs text an author controls"
+
+
+def _posix_bash() -> str | None:
+    """A bash that runs a POSIX script with POSIX paths: Git's own on Windows (never WSL's, which runs in another
+    system), else the system's. ``None`` when there is none."""
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git is None:
+        return None
+    for top in Path(git).resolve().parents[:3]:
+        for candidate in (top / "bin" / "bash.exe", top / "usr" / "bin" / "bash.exe"):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+#: Stand-ins for the runner's curl and jq. curl records its arguments and answers as the case says: a description, a
+#: null one, a page that is not JSON (a proxy's), or a refusal (-f turns an HTTP error into exit 22).
+_CURL_STUB = """#!/bin/bash
+printf '%s\\n' "$@" > "$CALLS"
+out=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "-o" ]; then out="$2"; shift; fi
+  shift
+done
+case "$CASE" in
+  body) printf '{"body":"the corrected description"}' > "$out" ;;
+  null) printf '{"body":null}' > "$out" ;;
+  garbage) printf '<html>a proxy page</html>' > "$out" ;;
+  refused) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
+esac
+"""
+_JQ_STUB = '#!/bin/bash\nexec "$PY" "$JQ_PY" "${@: -1}"\n'
+_JQ_PY = """import json
+import sys
+
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        data = json.load(f)
+except ValueError as e:
+    sys.exit(f"jq: error: {e}")
+body = data.get("body")
+print("" if body is None else body)
+"""
+
+
+@pytest.mark.parametrize(
+    ("case", "body", "warned"),
+    [
+        ("body", "the corrected description\n", False),
+        ("null", "\n", False),
+        ("garbage", "the event's copy", True),
+        ("refused", "the event's copy", True),
+    ],
+)
+def test_the_description_is_the_forges_and_the_events_copy_only_where_the_forge_cannot_be_read(
+    tmp_path: Path, case: str, body: str, warned: bool
+) -> None:
+    bash = _posix_bash()
+    if bash is None:
+        pytest.skip("needs a POSIX bash: Git's own on Windows, the system's elsewhere")
+    read = _step(_job(WORKFLOW.read_text(encoding="utf-8"), "commits"), "Read the description")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for name, text in (("curl", _CURL_STUB), ("jq", _JQ_STUB)):
+        (bin_dir / name).write_text(text, encoding="utf-8", newline="\n")
+        (bin_dir / name).chmod(0o755)
+    (tmp_path / "jq.py").write_text(_JQ_PY, encoding="utf-8")
+    (tmp_path / "step.sh").write_text("\n".join(workflow_commands(read)) + "\n", encoding="utf-8", newline="\n")
+    runner = 'PATH="$(cd "$(dirname "$0")" && pwd)/bin:$PATH"\n. "$(dirname "$0")/step.sh"\n'
+    (tmp_path / "run.sh").write_text(runner, encoding="utf-8", newline="\n")
+    env = {
+        **os.environ,
+        "CASE": case,
+        "CALLS": (tmp_path / "calls.txt").as_posix(),
+        "PY": Path(sys.executable).as_posix(),
+        "JQ_PY": (tmp_path / "jq.py").as_posix(),
+        "RUNNER_TEMP": tmp_path.as_posix(),
+        "GITHUB_API_URL": "https://forge.example/api/v3",
+        "GITHUB_REPOSITORY": "owner/name",
+        "PR_NUMBER": "7",
+        "GH_TOKEN": "the-token",
+        "PR_BODY": "the event's copy",
+    }
+    result = subprocess.run(
+        [bash, "-e", (tmp_path / "run.sh").as_posix()], env=env, capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "pr-body.md").read_text(encoding="utf-8") == body
+    assert ("::warning::" in result.stdout) is warned
+    calls = (tmp_path / "calls.txt").read_text(encoding="utf-8").splitlines()
+    assert calls[-1] == "https://forge.example/api/v3/repos/owner/name/pulls/7"
+    assert "Authorization: Bearer the-token" in calls and "-fsS" in calls  # a refusal is a failure, not a page
+    assert calls[calls.index("--max-time") + 1] == "20"  # a forge that hangs is a failure, not the job's 5 minutes
+    assert calls[calls.index("--retry") + 1] == "3" and "--retry-all-errors" in calls  # one blip is not the stale copy

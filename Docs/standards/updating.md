@@ -56,10 +56,19 @@ issue carries the label `release: patch` or `release: minor` by this table
 - The working tree has no modified or staged path and is on a branch (an untracked file may stay where the
   update does not write: *With `--update`*): by hand, a branch of its own (`git switch -c chore/template-X.Y.Z`);
   with `--update`, the branch it should start from: the default branch, a worktree on a local branch at it, or a
-  branch holding only the commits the update needs first (the removal of a copy, below). `--update` makes
+  branch holding only the commits the update needs first (the removal of a copy, or a restored locked copy, below). `--update` makes
   `template-update/vB` from there itself, so a branch made only to hold it is left unused.
 - `uv run python tools/framework_sync.py --check` is clean. An edit that is already there would be mixed into the update's
   diff and hidden by the new lock.
+- When `--check` names an `edited` file that is already on the default branch (an accepted suggestion on an earlier pull
+  request, say), decide it before the update
+  ([#489](https://github.com/HogJonny-AMZN/ai-first-template/issues/489)). Where the release you take fixes what the edit
+  repaired, or the edit was not meant, restore the locked copy in a commit of its own on the branch you start from:
+  `git log --oneline -- <path>` lists the file's commits, and `git checkout <edit-commit>^ -- <path>` brings back its
+  copy from just before the edit. Where the edit came in the same commit as a template update, no commit holds the
+  locked copy: take it from the template, `git show vA:payload/<path>` in a clone at the locked release. `--check` is
+  then clean. Where the edit must stay, give the file an override in `framework.toml` with its reason, and it is kept
+  past the update; from then on the release's changes to that file are yours to merge by hand.
 - Start the findings log (below). It is kept as the work goes, not written from memory at the end.
 - Take the template's releases at most weekly, unless one fixes what blocks the repository: each update is a pull
   request, and a pull request is the unit of review cost.
@@ -124,7 +133,10 @@ the same trust as step 3's render, which runs the release's code too.
   without a finding too: sync inexact there (`uv sync --inexact`, with the groups and extras CI names), or
   put them back afterwards, and say which in the pull request ([#348](https://github.com/HogJonny-AMZN/ai-first-template/issues/348)). Also yours:
   a journal entry staged on the branch before `make check`, whose one commit brings none (`journal-branch` counts
-  a staged session file), and committed with the hand steps' repairs, since the hook runs the whole docs check; and
+  a staged session file), and committed with the hand steps' repairs, since the hook runs the whole docs check. When
+  the day's session file is open on another branch, write a second session file for the same day, with its own
+  intent lines, so the two branches do not conflict in one file
+  ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509)); and
   step 7: push the branch and open one pull request with *Template findings*. It pushes nothing.
 - **What it does not take.** A release whose plan refuses this repository, a path the repository's `.gitignore`
   ignores, a `framework.toml` it cannot edit by plain lines (an override in an inline table), and a message the
@@ -1398,9 +1410,12 @@ has no file of that name, and names it in its report.
    journal_rules_from = "2026-12-10"   # a quoted day, or "off"
    ```
 
-   Write a day on or after the day this pull request will merge, in UTC: tomorrow's, as `init new` would, or
-   later. From that day every new session file, on every branch, opens with the five lines (copy them from
-   `journal.md`, *A session file*) and has the new name form. Write `"off"` to keep the rules silent for good. A
+   Write the day after the update's commit, in UTC, as `init new` and a later `--update` would; you need not know
+   when the pull request will merge ([#489](https://github.com/HogJonny-AMZN/ai-first-template/issues/489)). From that
+   day every new session file, on every branch, opens with the five lines (copy them from `journal.md`, *A session
+   file*) and has the new name form. A session file dated from that day on a branch that does not yet hold this
+   line fails the docs check when it meets the default branch: add the five lines to it then. Where other branches are in
+   flight, a later day (a week out) leaves them the time to merge first. Write `"off"` to keep the rules silent for good. A
    repository that adds neither is given the day after its next update, in that update's `note:` line.
 3. **Read the ruleset file against your own workflow.** `uv run python tools/required_checks.py --print` shows
    it. Each `context` must be a name your pull requests report: `gh pr checks <number>` on a recent pull request
@@ -1546,7 +1561,10 @@ releases' hand steps too, by *Several releases at once*.
   other folder: one that still holds a file of yours, an empty folder of your own, and a link or junction to a
   folder all stay. 0.15.2 left the old review skill's folders on disk, where a harness that lists skill folders could
   still show the old name. Taking 0.15.3 does not remove those, since the update that emptied them has already
-  run: delete an empty `local-review` folder that 0.15.2 left, if you have one.
+  run: delete an empty `local-review` folder that 0.15.2 left, if you have one. The tidying is in the tool that
+  runs, which is your own copy, so a repository whose own tool is older than 0.15.3 has the four empty folders after
+  the update whichever release it lands on (`.agents/skills/local-review`, its `references`, and the same two in each
+  harness adapter's skills mirror): delete them by hand ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509)).
 - **A tag that is not `vX.Y.Z` is named** ([PR #468](https://github.com/HogJonny-AMZN/ai-first-template/pull/468), [#454](https://github.com/HogJonny-AMZN/ai-first-template/issues/454), its option 3): `--upstream` and `--update` give
   a `note:` line naming every `v` tag they did not read as a release, such as a fork's `v0.15.1-fork.1`, the first
   five and a count of the rest. Before, those tags were dropped without a word.
@@ -1587,7 +1605,7 @@ releases' hand steps too, by *Several releases at once*.
 
 ## 0.15.4: an AI review is asked for by tier
 
-0.15.4 is a patch on the owner's word, though it asks three things by hand and two checks now name what they passed
+0.15.4 is a patch on the owner's word, though it asks six things by hand and two checks now name what they passed
 before: `required_checks.py` refuses an automated-review rule, and the sync check gains the finding `module-absent`.
 Each is below with what to do. A pull request earns a review tier, which `tools/review_policy.py tier` names from its
 diff; the review the tier asks for is posted on the pull request and every finding remedied, whoever gave it
@@ -1628,6 +1646,19 @@ review*, says where each setting is):
    now exit 1: remove it from `.github/rulesets/default-branch.json`, and from the forge's ruleset by editing it there
    (a person's step, as `--apply` is).
 
+**By hand, once, for the repository.** No check finds these; each was found by a repository taking 0.15.4:
+
+- **Its own rule for which review runs.** Search the handoff, the project extensions (`*-project.md`) and the skills'
+  `project.md` files for a rule about AI review, such as the automated review first and a fresh-eyes review only as
+  the fallback, perhaps written for the gap before 0.15.4. Bring it into line with the tiers, or ask the owner which
+  stands, and record the answer where the rule was ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509)).
+- **A pull request template you keep as your own.** If `framework.toml` overrides `.github/pull_request_template.md`,
+  take the release's *Review* text into it: `Tier:` on the section's first line, where `remedied` reads it, the
+  comment that the section is never deleted, and the checklist's `review_policy.py remedied` line.
+- **The renamed heading.** *When the deliberate review runs* is now *Which review runs*. The `links` check follows a
+  link to its file and not to its section, so run `git grep -n "When the deliberate review runs"` and rename what
+  your own files cite, an overridden `AGENTS.md` or a `definition-of-done-project.md` among them.
+
 **If the gate names something it passed before.** The `sync` stage is stricter in two ways:
 
 - *`module-absent` on `framework.toml`.* A module is `on` in `framework.toml`, the manifest gives it at least one rule
@@ -1647,7 +1678,68 @@ review*, says where each setting is):
 
 1. **Take 0.15.4.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
    from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
-2. **Do the three steps by hand** above, once for each person.
+2. **Do the steps by hand** above: three once for each person, and three once for the repository.
 3. **If the gate names something it passed before**, follow the paragraph above.
 4. **Port the seeds** above if you keep them as the template does.
 5. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.4 locked`.
+
+## 0.15.5: the findings from taking 0.15.3 and 0.15.4, and two modules retired
+
+0.15.5 is a patch on the owner's word: it fixes what repositories found taking 0.15.3 and 0.15.4, and retires the
+`lanes` and `branch-ownership` modules, which never had files. No check is stricter, so the gate names nothing it
+passed before; it adds no stage, no finding name and no framework ledger entry. It asks one thing by hand, after the
+update has merged, and has one seed to port. A repository on 0.15.3 or older takes the earlier releases' hand steps
+too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update.
+
+- **A redirected update report is UTF-8** ([PR #502](https://github.com/HogJonny-AMZN/ai-first-template/pull/502), [#489](https://github.com/HogJonny-AMZN/ai-first-template/issues/489)): `framework_sync.py` writes UTF-8 when its output is
+  not a terminal, so `--update > report.txt` on Windows keeps a `·`; a terminal keeps its own encoding, and
+  `PYTHONIOENCODING` wins when set. This guide's *Before you start* says what to do with an edited managed file
+  already on the default branch, and 0.15.0's step 2 which day its journal lines are dated.
+- **The commits job reads the description when it runs** ([PR #503](https://github.com/HogJonny-AMZN/ai-first-template/pull/503), [#489](https://github.com/HogJonny-AMZN/ai-first-template/issues/489)), so a corrected description
+  clears a re-run of the failed job; where the forge cannot be read it warns and checks the event's copy. `ci.md`
+  says so. The workflow is a seed: port it (below).
+- **A fork's take of a release is the release's** ([PR #506](https://github.com/HogJonny-AMZN/ai-first-template/pull/506), [#505](https://github.com/HogJonny-AMZN/ai-first-template/issues/505)): `review_policy.py tier` sets aside a file whose
+  bytes are a release's that the branch takes, or that a release removes, when the release's commit is reached
+  through a merge and not written on the branch. The definition of done's `none` row says so.
+- **The checklist stays and is read again** ([PR #506](https://github.com/HogJonny-AMZN/ai-first-template/pull/506), [#504](https://github.com/HogJonny-AMZN/ai-first-template/issues/504)): the pull request template says its checklist is never
+  deleted, a box is ticked only against the head commit, and the boxes are read again after a push; review-and-pr
+  step 6 follows, and leaves a refuted or deferred finding's thread open for the person who merges
+  ([#471](https://github.com/HogJonny-AMZN/ai-first-template/issues/471)).
+- **`init new` names the launchers' executable bit** ([PR #506](https://github.com/HogJonny-AMZN/ai-first-template/pull/506), [#474](https://github.com/HogJonny-AMZN/ai-first-template/issues/474)): its closing steps add
+  `git add --chmod=+x -- "launchers/*.sh"` when there are launchers, since Windows records no executable bit.
+- **A journal entry's By line needs no Agent part** ([PR #507](https://github.com/HogJonny-AMZN/ai-first-template/pull/507), [#479](https://github.com/HogJonny-AMZN/ai-first-template/issues/479)): `**By:** @login` alone is
+  accepted when a person wrote the entry, and a refused By line is named by its faulty part. `journal.md` follows.
+- **`lanes` and `branch-ownership` are retired** ([PR #508](https://github.com/HogJonny-AMZN/ai-first-template/pull/508), [#484](https://github.com/HogJonny-AMZN/ai-first-template/issues/484)): neither is offered or checked as a
+  module, and `framework.toml` still accepts either line, in any module state, so nothing has to change on the day of
+  the update. Coordinating parallel work is designed afresh as work streams
+  ([#480](https://github.com/HogJonny-AMZN/ai-first-template/issues/480)).
+- **Wording, from repositories' updates** ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509), and the template findings of three updates to 0.15.4): 0.15.3's
+  note on the empty `local-review` folders covers a repository whose own tool is older than 0.15.3; 0.15.4 gains
+  three steps by hand for the repository (its own rule on which review runs, a pull request template it keeps as
+  its own, and its own files citing the renamed heading); *With `--update`* says to write a second session file
+  when the day's is open on another branch.
+
+**By hand, once, after the update has merged: delete the two retired lines.** Remove `lanes = ...` and
+`branch-ownership = ...` from `[modules]` in `framework.toml`, in a later pull request. Not before: `--update` plans
+with the code of the release you are on, and before 0.15.5 that code requires both lines, as does every branch that
+has not yet merged the update. Leaving them costs nothing; the line is accepted and ignored.
+
+**If the gate names something it passed before.** It should not: no check is stricter. If one does, it is a fault
+of the release; open an issue with the finding.
+
+**Seeds it fixed.** An update never rewrites a seed, so these reach you only if you port them:
+
+- `.github/workflows/ci.yml`: in the `commits` job, a `permissions:` block (`contents: read`, `pull-requests: read`);
+  a new step before *Commit messages*, *Read the description*, which reads the body from
+  `$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER` into `$RUNNER_TEMP/pr-body.md`, falling back to the
+  event's copy with a `::warning::`; and *Commit messages* loses its `PR_BODY` and the `printf` that wrote the file.
+  Take the job from the release's copy under `payload/` at the tag `v0.15.5`.
+- `framework.toml`: the two retired lines, by the step above.
+
+1. **Take 0.15.5.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **Port the workflow** above if you keep it as the template does.
+3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.5 locked`.
+4. **After it merges**, delete the two retired lines in a later pull request.

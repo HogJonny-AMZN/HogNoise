@@ -63,6 +63,12 @@ session ends): name its number.
 
 ---
 
+<!--
+This checklist stays in the description and is never deleted. Tick a box only after checking it against the head commit.
+A box that cannot be true in this repository (no CI run here, say) stays unticked, with the reason on its line:
+"(not run: no CI for this repository)". Read the boxes again after every push that changes the head.
+-->
+
 - [ ] `make check` passes locally, **run unpiped** and its verdict read: the commit it names is this pull request's
       head and its tree was clean, or *Verified* says what changed since and why that cannot matter
 - [ ] CI green on every leg, read with the forge's checks command, not assumed

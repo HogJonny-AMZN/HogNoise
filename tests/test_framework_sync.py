@@ -9,6 +9,7 @@ initialiser cannot disagree about what "as locked" means.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import subprocess
@@ -34,7 +35,7 @@ FILES = {
 
 def _framework(version: str = "0.1.0", overrides: tuple[tuple[str, str], ...] = ()) -> str:
     modules = {name: "planned" for name in fc.MODULES}
-    modules.update({"core": "on", "python-uv": "on", "lanes": "off"})
+    modules.update({"core": "on", "python-uv": "on", "devblog": "off"})
     data = {
         "framework": {"template_version": version},
         "modules": modules,
@@ -605,11 +606,11 @@ def test_a_locked_file_counts_for_the_first_rule_that_matches_it_as_init_classif
 
 
 def test_each_module_on_without_its_files_is_its_own_finding(tmp_path: Path) -> None:
-    manifest = MANIFEST + '\n[[rule]]\npattern = "lanes/*"\nmodule = "lanes"\nkind = "managed"\n'
-    root = _with_modules(_locked_manifest(tmp_path, manifest=manifest), ("process-map", "lanes"))
+    manifest = MANIFEST + '\n[[rule]]\npattern = "devblog/*"\nmodule = "devblog"\nkind = "managed"\n'
+    root = _with_modules(_locked_manifest(tmp_path, manifest=manifest), ("process-map", "devblog"))
     found = fs.check(root)
     assert [(f.rule, f.path) for f in found] == [("module-absent", "framework.toml")] * 2
-    assert "lanes" in found[0].detail and "process-map" in found[1].detail
+    assert "devblog" in found[0].detail and "process-map" in found[1].detail
 
 
 def test_a_locked_manifest_that_cannot_be_read_as_one_is_a_finding_never_a_pass(tmp_path: Path) -> None:
@@ -668,12 +669,12 @@ def test_a_pattern_with_the_day_token_matches_the_rendered_file_it_locked(tmp_pa
 def test_a_pattern_with_the_slug_placeholders_matches_the_rendered_file_it_locked(tmp_path: Path) -> None:
     manifest = (
         '[[rule]]\npattern = "notes/your-project-name.md"\nmodule = "process-map"\nkind = "parametrised"\n\n'
-        '[[rule]]\npattern = "lanes/your_project_name.md"\nmodule = "lanes"\nkind = "parametrised"\n\n' + MANIFEST
+        '[[rule]]\npattern = "devblog/your_project_name.md"\nmodule = "devblog"\nkind = "parametrised"\n\n' + MANIFEST
     )
-    files = {"notes/example-project.md": "# notes\n", "lanes/example_project.md": "# lanes\n"}
+    files = {"notes/example-project.md": "# notes\n", "devblog/example_project.md": "# lanes\n"}
     root = _locked_manifest(tmp_path, files, manifest)
     (root / "project.json").write_text(json.dumps(PROJECT), encoding="utf-8")
-    assert _check(_with_modules(root, ("process-map", "lanes"))) == []
+    assert _check(_with_modules(root, ("process-map", "devblog"))) == []
 
 
 def test_without_a_readable_project_json_the_placeholders_are_matched_as_written(tmp_path: Path) -> None:
@@ -707,3 +708,77 @@ def test_a_named_pipe_in_place_of_the_manifest_is_unreadable_and_never_waited_on
             pass
         pytest.fail("the check waited on a named pipe in place of the manifest")
     assert [(f.rule, f.path) for f in result[0]] == [("unreadable", ini.MANIFEST_NAME)]
+
+
+class _Stream(io.TextIOWrapper):
+    """A text stream over bytes in a legacy code page, a terminal or not, as a console or a redirect gives."""
+
+    def __init__(self, *, tty: bool, encoding: str = "cp1252") -> None:
+        super().__init__(io.BytesIO(), encoding=encoding, errors="strict", newline="\n")
+        self._tty = tty
+
+    def isatty(self) -> bool:
+        return self._tty
+
+    def written(self) -> bytes:
+        self.flush()
+        return self.buffer.getvalue()  # type: ignore[attr-defined]
+
+
+class _ClosedTty(_Stream):
+    def isatty(self) -> bool:
+        raise ValueError("I/O operation on closed file")
+
+
+def test_a_report_redirected_to_a_file_is_written_as_utf8_whatever_the_code_page() -> None:
+    stream = _Stream(tty=False)
+    fs.set_up_stream(stream)
+    stream.write("### <PREFIX>-<n> \u00b7 <title>\n")
+    assert stream.written() == "### <PREFIX>-<n> \u00b7 <title>\n".encode("utf-8")  # issue 489, finding 2
+
+
+def test_a_report_to_a_terminal_keeps_the_terminals_encoding() -> None:
+    stream = _Stream(tty=True)
+    fs.set_up_stream(stream)
+    stream.write("\u00b7\u2192\n")  # the arrow has no cp1252 byte, so it is escaped, never a crash
+    assert stream.written() == b"\xb7\\u2192\n"
+
+
+def test_a_stream_that_cannot_say_whether_it_is_a_terminal_is_left_as_it_is() -> None:
+    stream = _ClosedTty(tty=False)
+    fs.set_up_stream(stream)
+    assert stream.encoding == "cp1252"
+    fs.set_up_stream(io.StringIO())  # no reconfigure at all: nothing to do, and no error
+
+
+def test_main_sets_up_both_streams_before_it_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    out, err = _Stream(tty=False), _Stream(tty=False)
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    assert fs.main(["--check", "--root", str(tmp_path / "nowhere")]) == 2
+    assert (out.encoding, err.encoding) == ("utf-8", "utf-8")
+
+
+def test_an_encoding_the_person_set_is_kept_on_a_redirect(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PYTHONIOENCODING", "cp1252")
+    stream = _Stream(tty=False)
+    fs.set_up_stream(stream)
+    assert stream.encoding == "cp1252"  # PYTHONIOENCODING is the person's own choice, and wins
+    stream.write("\u2192\n")
+    assert stream.written() == b"\\u2192\n"  # still escaped, never a crash
+
+
+def test_the_script_redirected_to_a_file_writes_utf8(tmp_path: Path) -> None:
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    missing = tmp_path / "nowhere\u00b7x"
+    report = tmp_path / "report.txt"
+    with report.open("wb") as out:
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "framework_sync.py"), "--check", "--root", str(missing)],
+            stdout=out,
+            stderr=subprocess.STDOUT,
+            env=env,
+            check=False,
+        )
+    assert result.returncode == 2
+    assert "nowhere\u00b7x".encode("utf-8") in report.read_bytes()  # issue 489: not one code-page byte

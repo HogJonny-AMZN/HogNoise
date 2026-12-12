@@ -991,6 +991,10 @@ def closing_lines(target: Path, branch: str, said: dict[str, str]) -> list[str]:
     steps += [
         "make hooks   (once per clone; without make: uv run python tools/install_hooks.py)",
         "git add -A",
+    ]
+    if any((target / "launchers").glob("*.sh")):
+        steps.append('git add --chmod=+x -- "launchers/*.sh"   (Windows records no executable bit; elsewhere a no-op)')
+    steps += [
         "git commit -s   (as the owner; no attribution line for an AI)",
     ]
     if state == "empty" and current != branch:

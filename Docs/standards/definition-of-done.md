@@ -234,7 +234,7 @@ is treated as `significant`.
 
 | Tier | The review |
 | --- | --- |
-| `none` | No AI review: only documents, tests, the locks, dependency tables, what a template update brings, or the template's own mirror and version lines changed. *Review* says `Tier: none` and the tool's reason |
+| `none` | No AI review: only documents, tests, the locks, dependency tables, what a template update brings, the template's own mirror and version lines, or, in the template or a fork of it, what a release whose tag this pull request merges in brings changed. *Review* says `Tier: none` and the tool's reason |
 | `ordinary` | The deliberate review, by a fresh reviewer, of what the pull request changes by hand |
 | `significant` | The deliberate review, and a second AI reviewer encouraged: the automated review asked for once with `tools/review_policy.py request`, after CI is green and the deliberate review's fixes are pushed, or another model, a local one included. Nothing waits for the second reviewer |
 
@@ -271,7 +271,7 @@ production code, and excluded from lint. It is held to this definition and not t
 | The first code | Tests first, tests passing, lint clean, the deliberate review before merge when the increment is significant |
 | The standards pass | These standards, the first ADRs, a status line on every governed document, the ledger |
 | A second contributor | Required reviews |
-| Several sessions at once | Lane-prefixed board ids, the pending-review queue, the branch-ownership tool (the `lanes` and `branch-ownership` modules) |
+| Several sessions at once | Nothing new: each ticket's `Owner` line says who holds it, each ticket is its own file so two sessions never edit one row, and each per-login handoff says where that login's session stopped |
 | A user-facing surface | A UX standard and a smoke gate that launches and drives each app (the `ux` module); the mock pass itself is already a stage in the workflow |
 | A second repository on the same framework | The sync check, so an improvement made once reaches all of them |
 

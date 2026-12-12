@@ -69,8 +69,6 @@ MODULES = (
     "graph",
     "harness-adapters",
     "specimens",
-    "lanes",
-    "branch-ownership",
     "devblog",
     "process-map",
     "payload-suite",
@@ -79,6 +77,9 @@ MODULES = (
 #: ``process-map`` came after 0.4.0, so an older file does not name it; ``payload-suite`` is the template's own, and
 #: a repository made from it never names it. The modules of 0.4.0 stay required.
 OPTIONAL_MODULES = ("process-map", "payload-suite")
+#: Modules retired with no files ever behind them (issue 484). A ``framework.toml`` that still names one is read: its
+#: state is validated like a module's, then left out, and a rewrite of the file drops the line.
+RETIRED_MODULES = ("lanes", "branch-ownership")
 MODULE_STATES = ("on", "off", "planned")
 HARNESSES = ("claude", "gemini", "copilot", "codex", "cursor")
 DEFAULT_HANDOFF_MAX_LINES = 150
@@ -898,11 +899,17 @@ def parse_framework(data: Any) -> FrameworkConfig:
         raise ConfigError("framework.max_age_days", f"must be a whole number of days from {age_low} to {age_high}")
 
     required_modules = tuple(name for name in MODULES if name not in OPTIONAL_MODULES)
-    raw_modules = dict(_table(data["modules"], "modules", MODULES, required_modules))
+    table = data["modules"]
+    retired = {k: v for k, v in table.items() if k in RETIRED_MODULES} if isinstance(table, dict) else {}
+    current = {k: v for k, v in table.items() if k not in retired} if isinstance(table, dict) else table
+    raw_modules = dict(_table(current, "modules", MODULES, required_modules))
     for name in MODULES:
         state = raw_modules.setdefault(name, "off")
         if not isinstance(state, str) or state not in MODULE_STATES:
             raise ConfigError(f"modules.{name}", f"must be one of {', '.join(MODULE_STATES)}")
+    for name, state in retired.items():  # after the modules in use, so their faults are named first
+        if not isinstance(state, str) or state not in MODULE_STATES:
+            raise ConfigError(f"modules.{name}", f"must be one of {', '.join(MODULE_STATES)} (a retired module)")
     if raw_modules["core"] != "on":
         raise ConfigError("modules.core", "must be on: the core is not optional")
     modules = MappingProxyType({name: raw_modules[name] for name in MODULES})

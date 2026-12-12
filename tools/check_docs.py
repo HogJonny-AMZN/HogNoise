@@ -1626,16 +1626,37 @@ def _after(prefix: str, line: str) -> str | None:
     return bare[len(prefix) :].strip() if bare.startswith(prefix) else None
 
 
-def _by_line(line: str) -> tuple[str, str] | None:
-    """The logins text and the agent text of a ``**By:** @login[, @login] · **Agent:** ...`` line, else ``None``."""
+def _read_by(line: str) -> tuple[tuple[str, str], None] | tuple[None, str]:
+    """``line`` read as a ``**By:** @login[, @login][ \u00b7 **Agent:** ...]`` line: ``((logins, agent), None)``, the
+    agent ``""`` when there is no agent part, or ``(None, detail)`` saying which part is wrong, worded to follow
+    ``entry '<title>'``.
+
+    The ``\u00b7 **Agent:** ...`` part is left off when a person wrote the entry alone (issue 479); a ``\u00b7`` that is
+    there still needs agent text after it, so a half-written line is a finding."""
     rest = _after(_BY_PREFIX, line)
-    if rest is None or len(rest) > _LINE_MAX:
-        return None
+    if rest is None:
+        return None, " has no **By:** @login line as its first line"
+    if len(rest) > _LINE_MAX:
+        return None, f": its **By:** line is longer than {_LINE_MAX} characters"
     by, dot, tail = rest.partition("\u00b7")
-    agent = _after(_AGENT_PREFIX, tail)
-    if not dot or agent is None or not agent or not _BY_LOGINS_RE.fullmatch(by.strip()):
-        return None
-    return by.strip(), agent
+    if not dot and _AGENT_PREFIX in by:
+        return None, ": its **By:** line has **Agent:** with no \u00b7 before it"
+    if not _BY_LOGINS_RE.fullmatch(by.strip()):
+        return None, ": its **By:** line's logins are not @login[, @login]"
+    agent = _after(_AGENT_PREFIX, tail) if dot else ""
+    if not dot:
+        return (by.strip(), ""), None
+    if not agent:
+        return None, (
+            ": its **By:** line has a \u00b7 with no **Agent:** text after it"
+            " (leave both off when a person wrote the entry alone)"
+        )
+    return (by.strip(), agent), None
+
+
+def _by_line(line: str) -> tuple[str, str] | None:
+    """The logins text and the agent text of a well-formed By line, else ``None`` (``_read_by`` says why)."""
+    return _read_by(line)[0]
 
 
 def session_summary(text: str) -> str | None:
@@ -1807,9 +1828,9 @@ def _journal_author_findings(rel: str, text: str, roster: frozenset[str]) -> lis
                 first_two.append(line)
                 if len(first_two) == 2:
                     break
-        by = _by_line(first_two[0]) if first_two else None
+        by, fault = _read_by(first_two[0] if first_two else "")
         if by is None:
-            problems.append(f"entry '{title}' has no **By:** @login · **Agent:** ... line as its first line")
+            problems.append(f"entry '{title}'{fault}")
             continue
         named = _AT_LOGIN_RE.findall(by[0])
         said = _after(_SAID_BY_PREFIX, first_two[1]) if len(first_two) > 1 else None

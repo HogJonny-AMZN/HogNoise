@@ -44,7 +44,7 @@ THE_TWO = ("tests/test_framework_sync_update.py", "tests/test_framework_sync_ups
 
 def _framework(version: str, overrides: tuple[str, ...]) -> str:
     modules = {name: "planned" for name in fc.MODULES}
-    modules.update({"core": "on", "python-uv": "on", "lanes": "off"})
+    modules.update({"core": "on", "python-uv": "on", "devblog": "off"})
     data = {
         "framework": {"template_version": version},
         "modules": modules,

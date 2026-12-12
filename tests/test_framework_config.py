@@ -85,7 +85,7 @@ def _refused(parse, data: dict, field: str) -> fc.ConfigError:
 def test_a_valid_framework_file_round_trips(framework_data: dict) -> None:
     config = fc.parse_framework(framework_data)
     assert config.template_version == "0.1.0"
-    assert config.modules["core"] == "on" and config.modules["ux"] == "planned" and config.modules["lanes"] == "off"
+    assert config.modules["core"] == "on" and config.modules["ux"] == "planned" and config.modules["devblog"] == "off"
     assert config.harnesses == ("claude",)
     assert config.handoff_max_lines == 150
     text = fc.dump_framework(config)
@@ -194,6 +194,53 @@ def test_only_the_modules_newer_than_0_4_0_and_the_template_s_own_are_optional()
             data["modules"].setdefault(name, "off")
             del data["modules"][name]
             _refused(fc.parse_framework, data, f"modules.{name}")
+
+
+def test_the_retired_modules_are_no_longer_modules() -> None:
+    # Issue 484: lanes and branch-ownership never had files; a repository may still name them.
+    assert fc.RETIRED_MODULES == ("lanes", "branch-ownership")
+    assert not set(fc.RETIRED_MODULES) & set(fc.MODULES)
+
+
+@pytest.mark.parametrize("state", ["off", "planned", "on"])
+def test_a_retired_module_still_named_is_read_and_left_out(framework_data: dict, state: str) -> None:
+    data = copy.deepcopy(framework_data)
+    data["modules"] |= {name: state for name in fc.RETIRED_MODULES}
+    config = fc.parse_framework(data)
+    assert not set(fc.RETIRED_MODULES) & set(config.modules)
+    written = fc.dump_framework(config)
+    assert "lanes" not in written and "branch-ownership" not in written
+
+
+def test_a_retired_module_with_a_bad_state_is_still_refused(framework_data: dict) -> None:
+    for name in fc.RETIRED_MODULES:
+        data = copy.deepcopy(framework_data)
+        data["modules"][name] = "maybe"
+        _refused(fc.parse_framework, data, f"modules.{name}")
+
+
+def test_an_unknown_module_key_is_not_told_the_retired_names_are_allowed(framework_data: dict) -> None:
+    data = copy.deepcopy(framework_data)
+    data["modules"]["lane"] = "off"  # a near miss
+    with pytest.raises(fc.ConfigError) as refused:
+        fc.parse_framework(data)
+    assert "modules.lane" in str(refused.value)
+    assert not any(name in str(refused.value) for name in fc.RETIRED_MODULES)
+
+
+def test_a_module_in_use_is_named_before_a_retired_line(framework_data: dict) -> None:
+    data = copy.deepcopy(framework_data)
+    data["modules"] |= {"devblog": "maybe", "lanes": "maybe"}
+    _refused(fc.parse_framework, data, "modules.devblog")
+
+
+def test_a_repository_s_framework_toml_from_before_the_retirement_parses() -> None:
+    text = (
+        '[framework]\ntemplate_version = "0.15.4"\n\n[modules]\n'
+        + "".join(f'{name} = "{"on" if name == "core" else "off"}"\n' for name in (*fc.MODULES, *fc.RETIRED_MODULES))
+        + "\n[harnesses]\nenabled = []\n\n[checks]\nhandoff_max_lines = 150\n"
+    )
+    assert fc.parse_framework_text(text).modules["core"] == "on"
 
 
 def test_the_core_cannot_be_off_or_planned(framework_data: dict) -> None:

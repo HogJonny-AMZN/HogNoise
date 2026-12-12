@@ -486,6 +486,120 @@ def test_a_release_s_version_lines_are_none(template: Path) -> None:
     assert tier(template) == (0, "none: no code changed by hand")
 
 
+# --------------------------------------------------------------------------- a fork takes a release (issue 505)
+def _versions(repo: Path, version: str) -> None:
+    for path in ("payload/framework.toml", "framework.toml"):
+        write(repo, path, f'[framework]\ntemplate_version = "{version}"\n')
+    write(repo, "pyproject.toml", f'[project]\nname = "t"\nversion = "{version}"\n')
+
+
+@pytest.fixture
+def fork(template: Path) -> Path:
+    """A fork of the template at v1.0.0, with a file of its own; upstream, v1.1.0 adds a tool, changes one and
+    removes one. The fork's branch has not taken v1.1.0 yet."""
+    git(template, "switch", "-q", "main")
+    write(template, "payload/tools/kept.py", lines(5))
+    write(template, "payload/tools/old.py", lines(5))
+    commit(template, "v1.0.0")
+    git(template, "tag", "v1.0.0")
+    git(template, "switch", "-q", "-c", "upstream")
+    write(template, "payload/tools/new.py", lines(300))
+    write(template, "payload/tools/kept.py", lines(6))
+    (template / "payload/tools/old.py").unlink()
+    _versions(template, "1.1.0")
+    commit(template, "v1.1.0")
+    git(template, "tag", "v1.1.0")
+    git(template, "switch", "-q", "main")
+    write(template, "payload/src/mine.py", lines(3))
+    commit(template, "the fork's own file")
+    git(template, "switch", "-q", "work")
+    git(template, "merge", "-q", "main")
+    return template
+
+
+def take(fork: Path, tag: str = "v1.1.0") -> None:
+    git(fork, "merge", "-q", "--no-ff", "--no-edit", tag)
+
+
+def test_a_fork_s_take_of_a_release_is_none(fork: Path) -> None:
+    take(fork)
+    assert tier(fork) == (0, "none: no code changed by hand")
+
+
+def test_an_annotated_release_tag_is_taken_as_its_commit(fork: Path) -> None:
+    git(fork, "tag", "-f", "-a", "-m", "the release", "v1.1.0", "v1.1.0^{commit}")  # as releasing.md makes them
+    take(fork)
+    assert tier(fork) == (0, "none: no code changed by hand")
+
+
+def test_a_tag_on_the_pull_request_s_own_commit_is_not_a_release_taken(fork: Path) -> None:
+    write(fork, "payload/tools/handmade.py", lines(300))
+    _versions(fork, "1.2.0")
+    commit(fork)
+    git(fork, "tag", "v1.2.0")
+    assert tier(fork) == (
+        0,
+        "significant: 300 changed lines of code outside tests; a new tool: payload/tools/handmade.py",
+    )
+
+
+def test_a_move_back_to_a_release_already_taken_counts_its_reverts(fork: Path) -> None:
+    take(fork)
+    git(fork, "switch", "-q", "main")
+    git(fork, "merge", "-q", "work")
+    git(fork, "switch", "-q", "work")
+    write(fork, "payload/tools/kept.py", lines(5))
+    write(fork, "payload/tools/old.py", lines(5))
+    (fork / "payload/tools/new.py").unlink()
+    _versions(fork, "1.0.0")
+    commit(fork)
+    assert tier(fork) == (
+        0,
+        "significant: 306 changed lines of code outside tests; a new tool: payload/tools/old.py",
+    )
+
+
+def test_a_fork_s_hand_edits_in_its_take_are_counted(fork: Path) -> None:
+    take(fork)
+    write(fork, "payload/tools/kept.py", lines(8))  # a conflict resolved by hand: not the release's copy
+    (fork / "payload/src/mine.py").unlink()  # the fork's own file, never in a release
+    commit(fork)
+    assert tier(fork) == (0, "ordinary: 6 changed lines of code")
+
+
+def test_a_take_whose_tag_is_not_here_counts_everything(fork: Path) -> None:
+    take(fork)
+    git(fork, "tag", "-d", "v1.1.0")
+    assert tier(fork) == (
+        0,
+        "significant: 306 changed lines of code outside tests; a new tool: payload/tools/new.py",
+    )
+
+
+def test_a_removal_is_the_release_s_only_when_the_last_release_had_the_file(fork: Path) -> None:
+    take(fork)
+    git(fork, "tag", "-d", "v1.0.0")
+    assert tier(fork) == (0, "ordinary: 5 changed lines of code")
+
+
+def test_the_release_s_content_without_its_tag_in_the_history_is_counted(fork: Path) -> None:
+    write(fork, "payload/tools/new.py", lines(300))  # the release's bytes, copied, not taken
+    _versions(fork, "1.1.0")
+    commit(fork)
+    assert tier(fork) == (0, "significant: 300 changed lines of code outside tests; a new tool: payload/tools/new.py")
+
+
+@pytest.mark.parametrize("version", ["1.1", "1.1.0-rc1", "-1.1.0", "1.1.0\n", "../1.1.0", "1.1.0 ", "01.1.0x"])
+def test_a_version_that_is_not_a_release_number_names_no_tag(fork: Path, version: str) -> None:
+    if not any(c in version for c in "\n /"):
+        git(fork, "tag", f"v{version}", "v1.1.0")  # a tag of that name exists, and is still not read
+    take(fork)
+    write(fork, "framework.toml", f"[framework]\ntemplate_version = {json.dumps(version)}\n")
+    commit(fork)
+    code, said = tier(fork)
+    assert code == 0 and said.startswith("significant: "), said
+
+
 # --------------------------------------------------------------------------- the forge, as recorded answers
 REPO = "repos/acme/widget"
 SHA = "c" * 40
@@ -748,6 +862,47 @@ def test_the_none_tier_needs_nothing_more(tmp_path: Path) -> None:
     assert remedied(tmp_path, "Tier: none (no code changed by hand)\nReviewers: no AI review") == (0, ["remedied"])
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Tier: `none` (no code changed by hand)",
+        "`Tier: none` (no code changed by hand)",
+        "`Tier: none (no code changed by hand)`",
+        "Tier: ``none``",
+    ],
+)
+def test_a_tier_written_in_code_is_read(tmp_path: Path, line: str) -> None:
+    # Issue 510: the template's comment shows the line in code, which invites a backticked tier.
+    assert remedied(tmp_path, f"{TEMPLATE_COMMENT}\n{line}\nReviewers: no AI review") == (0, ["remedied"])
+
+
+def test_a_backticked_ordinary_tier_is_still_held_to_a_posted_review(tmp_path: Path) -> None:
+    review = "`Tier: ordinary` (5 changed lines of code)\n`Reviewers:` deliberate review\n"
+    assert remedied(tmp_path, review) == (1, ["not posted: *Review* has no review in it"])
+
+
+@pytest.mark.parametrize("who", ["Reviewers: `owed`", "Reviewers: `no AI review`", "`Reviewers: owed`"])
+def test_an_owed_review_in_code_is_not_posted(tmp_path: Path, who: str) -> None:
+    # Before issue 510 a backticked "owed" was read as a reviewer's name, and the review counted as posted.
+    review = f"Tier: ordinary (x)\n{who}\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+
+
+def test_a_reviewers_label_in_code_with_a_review_is_posted(tmp_path: Path) -> None:
+    review = "`Tier: significant` (x)\n`Reviewers:` deliberate review\n\n"
+    review += "| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    assert remedied(tmp_path, review) == (0, ["remedied"])
+
+
+def test_a_raised_label_in_code_is_not_a_review(tmp_path: Path) -> None:
+    review = "Tier: ordinary (x)\n`raised:` the owner asked\nReviewers: deliberate review\n"
+    assert remedied(tmp_path, review) == (1, ["not posted: *Review* has no review in it"])
+
+
+def test_a_word_in_backticks_that_is_not_a_tier_is_still_no_tier(tmp_path: Path) -> None:
+    assert remedied(tmp_path, "Tier: `big` (x)") == (1, ["no tier: *Review* names no tier"])
+
+
 def test_a_thread_with_no_reply_is_named(tmp_path: Path) -> None:
     assert remedied(tmp_path, "Tier: none (x)", page([ANSWERED, UNANSWERED])) == (
         1,
@@ -822,6 +977,22 @@ def twisted_tier(repo: Path, run: Twisted) -> tuple[int, str]:
     out: list[str] = []
     code = rp.main(["tier", "--base", "main", "--root", str(repo)], run=run, environ={}, say=out.append)
     return code, "\n".join(out)
+
+
+@pytest.mark.parametrize(
+    ("marker", "out", "code"),
+    [
+        ("--quiet", b"", 128),  # the tag's lookup fails
+        ("--quiet", b"", 0),  # it succeeds with no answer
+        ("--quiet", b"not a hash\n", 0),
+        ("--is-ancestor", b"", 128),  # whether it is taken cannot be read
+        ("--first-parent", b"", 128),  # nor whether the pull request made it
+    ],
+)
+def test_a_release_tag_that_cannot_be_read_is_could_not_tell(fork: Path, marker: str, out: bytes, code: int) -> None:
+    git(fork, "merge", "-q", "--no-ff", "--no-edit", "v1.1.0")
+    said_code, said = twisted_tier(fork, Twisted(marker, out=out, code=code))
+    assert said_code == 2 and said.startswith("could not tell: "), said
 
 
 def test_cat_file_failing_on_a_path_that_exists_is_could_not_tell(template: Path) -> None:
