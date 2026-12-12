@@ -17,6 +17,7 @@
 | [superpowers/plans/2026-11-23-the-emitted-hlsl-on-warp.md](superpowers/plans/2026-11-23-the-emitted-hlsl-on-warp.md) | the CI proof's second pull request: `noise.hlsl` through FXC on D3D11 and DXC on D3D12, on WARP, in a C++ harness; eight tasks, trial-run before it was proposed (Accepted 2026-11-23) |
 | [superpowers/specs/2026-11-14-gpu-port.md](superpowers/specs/2026-11-14-gpu-port.md) | the GPU port spec: the `wgpu` rung, the WGSL shader, the tolerance file, CI on software adapters, the acceptance checks (Accepted 2026-11-14) |
 | [../vectors/README.md](../vectors/README.md) | the reference vectors' format, for a reader with no Python: files, manifest, case ids, comparisons, bounds |
+| [../spec/PORTING.md](../spec/PORTING.md) | writing a port: what it reads in `spec/` and `vectors/`, the contracts, what its tests must cover, where it lives |
 | [findability.md](findability.md) | who searches for HogNoise and why, and the surfaces (README, topics, metadata, llms.txt) that must say so |
 | [noise/GALLERY.md](noise/GALLERY.md) | every noise type rendered, generated from the enums |
 | [decisions/ADR-007-noise-kernels-port.md](decisions/ADR-007-noise-kernels-port.md) | why a port rather than a binding, with the measurements |

@@ -107,9 +107,9 @@ Answers *Kept true* and S5; acceptance 8's half that is the gate.
 
 Answers the spec's *`PORTING.md`* and *The documents*, S8.
 
-- [ ] `spec/PORTING.md`, about a page, with exactly the six parts the spec lists, each linking its source (the glossary,
+- [x] `spec/PORTING.md`, about a page, with exactly the six parts the spec lists, each linking its source (the glossary,
   `vectors/README.md`, `scalar.py`, the layout ADR, `NOTICE`). No numeric rule that is not a link to the code.
-- [ ] `NOTICE`, `vectors/README.md`, `README.md` and `Docs/README.md` as the spec says.
+- [x] `NOTICE`, `vectors/README.md`, `README.md` and `Docs/README.md` as the spec says.
 - [ ] `uv run python tools/check.py --only docs` passes.
 
 ### Task 6: close-out
@@ -144,6 +144,10 @@ Built on `feat/port-spec` from `61a99eb`, by the builder session, each test seen
   `AssertionError: spec/ is out of date ... Left contains 3 more items, first extra item: 'params.schema.json:
   differs from what hog-noise-spec writes'`, and `--check` named `params.schema.json`, `params.cases.json` and
   `manifest.json`. Reverted; `--check` exits 0.
+- **Task 5.** `spec/PORTING.md` in the six parts, each linking its source; `NOTICE` names `hog_noise/tables.py` and
+  `spec/tables/` under FastNoiseLite; the vectors' README, the root README's *How it's checked* and the docs map link
+  `PORTING.md`. The docs stage read every new link without a finding; its one finding, `journal-branch`, was this
+  branch's missing session file, which the close-out commits.
 
 ## The trial
 
