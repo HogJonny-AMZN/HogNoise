@@ -139,6 +139,7 @@ holds. A person's session truth (their branch, what is mid-build, what their nex
 - **The outcome the work is for** (2026-11-13): "the outcome driven value stream is the most modern and every
   language version of fastnoise". A change earns its place by moving toward that: a more modern FastNoise, in more
   of its languages, each checked against the same vectors.
+- **Clean up always** (2026-12-12): after a merge, the worktree, the local branch and the remote branch go, and the clone is pruned.
 - No publishing, pushing, repository creation or PyPI registration without the owner's explicit go; the owner merges.
 
 ## Open, and waiting on a person
