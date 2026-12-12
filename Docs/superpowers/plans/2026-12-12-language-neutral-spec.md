@@ -1,7 +1,7 @@
 # The port spec: `spec/` written from the Python package, and kept true
 
-**Status:** Proposed 2026-12-12. Written from [the spec](../specs/2026-12-12-language-neutral-spec.md), proposed in the
-same pull request; a merge accepts both, with P1 to P4 as recommended. The trial was a probe, not a branch (P1, *The
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #93](https://github.com/HogJonny-AMZN/HogNoise/pull/93) (`61a99eb`, 06:51 UTC), P1 to P4 as
+recommended. Written from [the spec](../specs/2026-12-12-language-neutral-spec.md), accepted in the same merge. The trial was a probe, not a branch (P1, *The
 trial*). The build ticks each step as it lands.
 **Board:** [`2026-12-11-a-language-neutral-spec`](../../plan/board/2026-12-11-a-language-neutral-spec.md)
 
@@ -52,54 +52,54 @@ plan's merge.
 
 Answers the spec's *`tables/` and `manifest.json`*, *Kept true*, S6 and S9; acceptance 1, 2, 6, 7.
 
-- [ ] Tests first, in `test_gen_spec.py`: `build()` twice gives equal bytes; each table file's bytes equal its array's
+- [x] Tests first, in `test_gen_spec.py`: `build()` twice gives equal bytes; each table file's bytes equal its array's
   `astype("<f4").tobytes()`; the four in `binding_order` equal `hog_noise/shaders/tables.f32`'s bytes; every sha256 in
   the manifest is its file's; `check()` on a `tmp_path` copy reports, naming the file, one byte changed in a table, a
   deleted file, a stray `extra.json`, and a directory where a file should be (unreadable is not missing: the line says
   which); `check()` on an untouched copy is empty. Run: `uv run pytest apps/hog-noise-tools/tests/test_gen_spec.py`;
   they fail on the missing module.
-- [ ] `.gitattributes`: the S9 line beside the shaders' block, with a one-line comment.
-- [ ] `gen_spec.py` with `TABLES`, `build()` (tables and manifest only for now), `check()`, `write()` (every file to a
+- [x] `.gitattributes`: the S9 line beside the shaders' block, with a one-line comment.
+- [x] `gen_spec.py` with `TABLES`, `build()` (tables and manifest only for now), `check()`, `write()` (every file to a
   temporary name in the same folder, then `os.replace`, the manifest last, as `emit_shaders.install` does) and
   `main()` (no option: write; `--check`: check, print each problem, exit 1 if any). The script line and the Makefile
   target.
-- [ ] `uv run hog-noise-spec` writes `spec/`; `uv run hog-noise-spec --check` prints nothing and exits 0; the tests pass.
+- [x] `uv run hog-noise-spec` writes `spec/`; `uv run hog-noise-spec --check` prints nothing and exits 0; the tests pass.
 
 ### Task 2: `params.schema.json`
 
 Answers the spec's *`params.schema.json`*; acceptance 5.
 
-- [ ] Tests first: the schema's `properties` keys are `dataclasses.fields(NoiseParams)` in order; each `default` equals
+- [x] Tests first: the schema's `properties` keys are `dataclasses.fields(NoiseParams)` in order; each `default` equals
   `NoiseParams().to_dict()`'s value; each enum field is a `$ref` into `$defs`; each of the eight enums' `x-values`
   equals `{m.name: m.value}` and its `enum` lists the names in value order; `x-aliases` equals the `*_NAMES` dict
   (alias to member name) where one exists; `slope_damping` has `minimum: 0`; every field has a non-empty `description`;
   `additionalProperties` is false.
-- [ ] Build it in `build()`. Descriptions come from the `:param <name>:` entries of `NoiseParams.__doc__`, joined onto
+- [x] Build it in `build()`. Descriptions come from the `:param <name>:` entries of `NoiseParams.__doc__`, joined onto
   one line; a field with no entry is a `SpecError` naming it, so a new field without a docstring line cannot ship.
-- [ ] `uv run hog-noise-spec`, then the tests pass and `--check` exits 0.
+- [x] `uv run hog-noise-spec`, then the tests pass and `--check` exits 0.
 
 ### Task 3: `params.cases.json`
 
 Answers the spec's *`params.cases.json`*, S3, S4 and S7; acceptance 3 and 4.
 
-- [ ] Tests first, reading the **committed** file: for each accepted case, `NoiseParams.from_dict(input)` (non-finite
+- [x] Tests first, reading the **committed** file: for each accepted case, `NoiseParams.from_dict(input)` (non-finite
   strings decoded first) gives `to_dict() == normalised` and the six `derived` values; for each refused case,
   `ValueError` for `invalid` and `NotImplementedError` for `unsupported`, and no other exception; every member of the
   seven field enums appears in some `normalised`, every `Transform3D` member in some `derived`; every refusal the
   spec's *Facts* lists appears once. And on the generator: a `Case` whose expected kind is wrong (monkeypatched)
   makes `build()` raise `SpecError` naming its `id`, and `main()` exits 1 with nothing in `spec/` changed.
-- [ ] `ACCEPTED` and `REFUSED` in `gen_spec.py`. The probe's 14 and 14 are the core (*The trial* lists their ids and
+- [x] `ACCEPTED` and `REFUSED` in `gen_spec.py`. The probe's 14 and 14 are the core (*The trial* lists their ids and
   inputs); add one accepted case per enum member not yet covered, at its field with the rest default, so acceptance 4
   holds. `kernel_args` written with enums as their integers, as `kernel_args()` gives them.
-- [ ] Build it in `build()`: run each input through `from_dict`, compare the outcome with the case's `kind` and refuse
+- [x] Build it in `build()`: run each input through `from_dict`, compare the outcome with the case's `kind` and refuse
   on a mismatch before anything is written.
-- [ ] `uv run hog-noise-spec`, then the tests pass and `--check` exits 0.
+- [x] `uv run hog-noise-spec`, then the tests pass and `--check` exits 0.
 
 ### Task 4: the drift test
 
 Answers *Kept true* and S5; acceptance 8's half that is the gate.
 
-- [ ] `test_committed_spec_is_current`: `check(SPEC_DIR) == []`. Show it bites once, by hand: change a default in
+- [x] `test_committed_spec_is_current`: `check(SPEC_DIR) == []`. Show it bites once, by hand: change a default in
   `params.py` (say `gain = 0.6`), run `uv run pytest apps/hog-noise-tools/tests/test_gen_spec.py -k current`, see it
   fail naming `params.schema.json` and `params.cases.json`; revert. Paste the failing line into the pull request.
 
@@ -124,7 +124,26 @@ Answers the spec's *`PORTING.md`* and *The documents*, S8.
 
 ## Built
 
-*(Filled in by the build.)*
+Built on `feat/port-spec` from `61a99eb`, by the builder session, each test seen to fail before its code.
+
+- **Task 1.** The 15 tests failed on the missing module (`ImportError` at collection), then passed. `uv run
+  hog-noise-spec` wrote 5 files; `--check` exited 0. The tests set `SPEC_DIR` with `monkeypatch` rather than
+  giving `main()` a folder option the plan does not have.
+- **Task 2.** The schema tests failed on the missing file and the docstring refusal did not raise; then 22 passed.
+  **Two differences from the plan.** The spec asks for `properties` in the dataclass's order and for every JSON
+  file with `sort_keys=True`, which sorts them; the order is kept as `x-field-order`, an annotation beside
+  `properties` (a two-way door, in the pull request's *Decisions*). And on its first run the docstring rule refused
+  the build: `NoiseParams` had no `:param` entry for `perturb_lacunarity` or `perturb_gain`, so the two entries were
+  added to `params.py`'s docstring, no behaviour changed. A `--check` that crashed on a refusal was found the same
+  run; its test failed first, then `main()` reported it and exited 1.
+- **Task 3.** Six tests failed (no file, no `Case`, no `REFUSED`), then 28 passed. The 15 core accepted cases are
+  the trial's 14 and `transform_xy`, which the `Transform3D` coverage needs; 26 more are written by `_coverage()`,
+  one per enum member no core case has, at its enum's first field: 41 accepted. 15 refused: the trial's 14 and
+  `enum_alias_not_a_name` (`"simplex"`, an alias `from_dict` refuses since it reads member names only).
+- **Task 4.** `test_committed_spec_is_current` passed on the tree; with `gain: float = 0.6` in `params.py` it failed:
+  `AssertionError: spec/ is out of date ... Left contains 3 more items, first extra item: 'params.schema.json:
+  differs from what hog-noise-spec writes'`, and `--check` named `params.schema.json`, `params.cases.json` and
+  `manifest.json`. Reverted; `--check` exits 0.
 
 ## The trial
 

@@ -1,8 +1,8 @@
 # Spec: the port spec, a language-neutral `spec/` beside the vectors
 
-**Status:** Proposed 2026-12-12. Written from [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md),
-Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92), its L1. S1 to S8
-and S9 are recommendations; a merge of this spec's pull request accepts them as written.
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #93](https://github.com/HogJonny-AMZN/HogNoise/pull/93) (`61a99eb`, 06:51 UTC), S1 to S9 as
+recommended. Written from [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md),
+Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92), its L1.
 **Board:** [`2026-12-11-a-language-neutral-spec`](../../plan/board/2026-12-11-a-language-neutral-spec.md)
 
 What gets built, exactly enough that a plan is a list of tasks and a reviewer can check the result against this page.
