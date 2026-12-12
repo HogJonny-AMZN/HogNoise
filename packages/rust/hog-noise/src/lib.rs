@@ -5,4 +5,10 @@
 
 #![forbid(unsafe_code)]
 
+pub mod params;
 pub mod tables;
+
+pub use params::{
+    CellularDistance, CellularReturn, DomainWarpType, ErrorKind, FractalType, NoiseParams,
+    NoiseType, Number, ParamValue, ParamsError, PerturbType, Rotation3D, Transform3D,
+};

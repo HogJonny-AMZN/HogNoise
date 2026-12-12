@@ -86,11 +86,11 @@ Answers *The crate* (`src/tables.rs`) and R2; part of acceptance 1.
 
 Answers *The interface* (enums, `NoiseParams`, `ParamValue`, `ParamsError`, the derived values) and R4; acceptance 3.
 
-- [ ] Test first, `tests/record_cases.rs`: every `accepted` record case (its `nonfinite` fields decoded first) gives
+- [x] *(Against a stub of the shapes with every behaviour wrong: `5 failed`, `15 mismatches` among the refused; then `5 passed`. Added: a refused case's `field` is checked as well as its `kind`, and `to_fields`, the inverse of `from_fields` (Python's `to_dict`), reads the record back. `serde_json` takes `float_roundtrip`, without which a float the cases hold could parse a bit off.)* Test first, `tests/record_cases.rs`: every `accepted` record case (its `nonfinite` fields decoded first) gives
   `normalised` and `derived`, `kernel_args` compared element by element as `Number`s (an `Int` to an integer, a `Float`
   bit for bit); every `refused` case gives its `kind`; `NoiseParams::default()` equals the schema's defaults; every
   enum's `value` equals `x-values`, and `from_alias` agrees with `x-aliases`. All 56 cases run, not some.
-- [ ] `src/params.rs`. Port `__post_init__`'s order exactly. The refusals come in the spec's *Facts* order, and
+- [x] *(clippy clean with `-D warnings`.)* `src/params.rs`. Port `__post_init__`'s order exactly. The refusals come in the spec's *Facts* order, and
   `from_fields`' type refusals come before construction. `fractal_bounding` is ported from `params.py` 432-440,
   in `f64`.
 
