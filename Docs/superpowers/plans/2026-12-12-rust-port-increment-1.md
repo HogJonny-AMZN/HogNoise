@@ -170,11 +170,16 @@ Answers acceptance 7 and *The documents*.
 
 ### Task 9: close-out
 
-- [ ] `make check`, unpiped: every stage passes, `test_rust_crate.py` passed and not skipped. CI is green on every leg,
-  and both required legs' logs show the Rust tests ran.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the spec amended with what the build found; the
+- [x] `make check`, unpiped: every stage passes, `test_rust_crate.py` passed and not skipped. CI is green on every leg,
+  and both required legs' logs show the Rust tests ran. *Ran at `76227b1`, clean: `All 9 stages passed at 76227b1
+  (clean)`, `5951 passed, 504 skipped`, no skip naming the Rust test; the tests stage took 156 s, against 150 s at
+  Task 1 (the crate then had no noise). CI run 49019480059: all 18 checks pass; `ubuntu-latest` and `windows-latest`
+  each installed `cargo 1.98.1` and ran the tests with `HOG_NOISE_REQUIRE_CARGO: 1`, with no skip of it. The full
+  gate waited out a GPU hold of HogShade's; CI at `257e392`, pushed meanwhile, caught a third `NOTICE` copy the gate
+  would have.*
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the spec amended with what the build found; the
   increment-2 plan is noted in the ticket as next.
-- [ ] The ticket's `State`; the handoff's ports row; the journal.
+- [x] The ticket's `State`; the handoff's ports row; the journal.
 - [ ] The pull request, out of draft, with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It is
   `significant`: Copilot, else the deliberate review. Message the coordinator with its link, and anything the spec got
   wrong. Never merge. After the merge, clean up (the worktree, the local and remote branch).
