@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Started 2026-12-11: [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md) Proposed (its L1); first of the ports' work
+**State:** Started 2026-12-11: [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md) Accepted 2026-12-12 in [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92) (its L1); [the spec](../../superpowers/specs/2026-12-12-language-neutral-spec.md) and [the plan](../../superpowers/plans/2026-12-12-language-neutral-spec.md) Proposed
 **Cost:** 1 to 1.5 d
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"the layout needs to be designed to support more languages"*
 

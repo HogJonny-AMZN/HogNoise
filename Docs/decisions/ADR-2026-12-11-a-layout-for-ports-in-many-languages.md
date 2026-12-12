@@ -1,6 +1,6 @@
 # ADR-2026-12-11: A layout for ports in many languages
 
-**Status:** Proposed 2026-12-11, with L1 to L4 as recommended; accepted by the owner's merge of its pull request. The owner
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92) (`77a522a`, 05:55 UTC), with L1 to L4 as recommended. Proposed 2026-12-11. The owner
 asked for it: *"the layout needs to be designed to support more languages"*, then boarded a port per language.
 
 ## Context
