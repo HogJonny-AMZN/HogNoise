@@ -2,11 +2,10 @@
 
 **Section:** next
 **Owner:** @HogJonny-AMZN
-**State:** Pulled forward 2026-12-11 by the owner; starts when the spec lands
+**State:** Pulled forward 2026-12-11 by the owner; the spec it waited on lands in [PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95), so it starts when that merges and its own spec and plan are written
 **Cost:** 3 to 5 d
 **Verdict:** Good: Arnold, RenderMan, Cycles and 3Delight shade in OSL, and the MaterialX survey's goal 1 needs it
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"what about OSL?"*, then *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
-**Waits on:** [the language-neutral spec](2026-12-11-a-language-neutral-spec.md)
 
 HogNoise's noises as OSL functions and shaders, a hand port (naga does not emit OSL), at `shaders/osl/` under the layout
 ADR's L2. Checked against the hog set through OSL's `testshade`, run locally against a recorded OSL version as

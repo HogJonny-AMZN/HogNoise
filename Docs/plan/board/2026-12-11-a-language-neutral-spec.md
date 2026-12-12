@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Started 2026-12-11: [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md) Accepted 2026-12-12 in [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92) (its L1); [the spec](../../superpowers/specs/2026-12-12-language-neutral-spec.md) and [the plan](../../superpowers/plans/2026-12-12-language-neutral-spec.md) Proposed
+**State:** Landed 2026-12-12 in [PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95): `spec/` written from `hog_noise` by `hog-noise-spec`, its drift failing the gate's tests stage (the spec's S5, not the docs stage this row first said), built from [the plan](../../superpowers/plans/2026-12-12-language-neutral-spec.md) on [the spec](../../superpowers/specs/2026-12-12-language-neutral-spec.md), both Accepted in [PR #93](https://github.com/HogJonny-AMZN/HogNoise/pull/93)
 **Cost:** 1 to 1.5 d
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"the layout needs to be designed to support more languages"*
 

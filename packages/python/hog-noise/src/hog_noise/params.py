@@ -361,6 +361,9 @@ class NoiseParams:
     :param perturb_amp: Its amplitude, in frequency-scaled units (1.0 is one lattice cell of the noise).
     :param perturb_frequency: The perturb lattice's frequency relative to the noise's; 0.5 is FNS's default.
     :param perturb_octaves: Octaves for the fractal perturb modes; with `perturb_lacunarity` and `perturb_gain`.
+        Never below 1.
+    :param perturb_lacunarity: The fractal perturb's frequency multiplier per octave.
+    :param perturb_gain: The fractal perturb's amplitude multiplier per octave.
     :param perturb_normalise_length: For the normalise modes, the point's length in coordinate units after.
     :param slope_damping: The slope-damped fractal's strength ``k`` in ``amp * n / (1 + k |d|^2)``, where ``d`` is the
         sum of the octaves' own gradients so far; 0 is FBm. Read only by that fractal; see

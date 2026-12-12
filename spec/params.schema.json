@@ -1,0 +1,390 @@
+{
+  "$defs": {
+    "CellularDistance": {
+      "enum": [
+        "EUCLIDEAN",
+        "EUCLIDEAN_SQ",
+        "MANHATTAN",
+        "HYBRID",
+        "NATURAL"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "euclidean": "EUCLIDEAN",
+        "euclidean_sq": "EUCLIDEAN_SQ",
+        "euclideansq": "EUCLIDEAN_SQ",
+        "hybrid": "HYBRID",
+        "manhattan": "MANHATTAN",
+        "natural": "NATURAL"
+      },
+      "x-values": {
+        "EUCLIDEAN": 0,
+        "EUCLIDEAN_SQ": 1,
+        "HYBRID": 3,
+        "MANHATTAN": 2,
+        "NATURAL": 4
+      }
+    },
+    "CellularReturn": {
+      "enum": [
+        "CELL_VALUE",
+        "DISTANCE",
+        "DISTANCE2",
+        "DISTANCE2_ADD",
+        "DISTANCE2_SUB",
+        "DISTANCE2_MUL",
+        "DISTANCE2_DIV",
+        "NOISE_LOOKUP",
+        "DISTANCE2_CAVE"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "cell_value": "CELL_VALUE",
+        "cellvalue": "CELL_VALUE",
+        "distance": "DISTANCE",
+        "distance2": "DISTANCE2",
+        "distance2add": "DISTANCE2_ADD",
+        "distance2cave": "DISTANCE2_CAVE",
+        "distance2div": "DISTANCE2_DIV",
+        "distance2mul": "DISTANCE2_MUL",
+        "distance2sub": "DISTANCE2_SUB",
+        "noise_lookup": "NOISE_LOOKUP",
+        "noiselookup": "NOISE_LOOKUP"
+      },
+      "x-values": {
+        "CELL_VALUE": 0,
+        "DISTANCE": 1,
+        "DISTANCE2": 2,
+        "DISTANCE2_ADD": 3,
+        "DISTANCE2_CAVE": 8,
+        "DISTANCE2_DIV": 6,
+        "DISTANCE2_MUL": 5,
+        "DISTANCE2_SUB": 4,
+        "NOISE_LOOKUP": 7
+      }
+    },
+    "DomainWarpType": {
+      "enum": [
+        "NONE",
+        "OPEN_SIMPLEX2",
+        "OPEN_SIMPLEX2_REDUCED",
+        "BASIC_GRID"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "basic_grid": "BASIC_GRID",
+        "basicgrid": "BASIC_GRID",
+        "none": "NONE",
+        "off": "NONE",
+        "opensimplex2": "OPEN_SIMPLEX2",
+        "opensimplex2_reduced": "OPEN_SIMPLEX2_REDUCED",
+        "opensimplex2reduced": "OPEN_SIMPLEX2_REDUCED",
+        "simplex": "OPEN_SIMPLEX2",
+        "simplex_reduced": "OPEN_SIMPLEX2_REDUCED"
+      },
+      "x-values": {
+        "BASIC_GRID": 3,
+        "NONE": 0,
+        "OPEN_SIMPLEX2": 1,
+        "OPEN_SIMPLEX2_REDUCED": 2
+      }
+    },
+    "FractalType": {
+      "enum": [
+        "NONE",
+        "FBM",
+        "RIDGED",
+        "PING_PONG",
+        "DOMAIN_WARP_PROGRESSIVE",
+        "DOMAIN_WARP_INDEPENDENT",
+        "BILLOW",
+        "RIGID_MULTI",
+        "SLOPE_DAMPED"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "billow": "BILLOW",
+        "domain_warp_independent": "DOMAIN_WARP_INDEPENDENT",
+        "domain_warp_progressive": "DOMAIN_WARP_PROGRESSIVE",
+        "fbm": "FBM",
+        "none": "NONE",
+        "ping_pong": "PING_PONG",
+        "pingpong": "PING_PONG",
+        "ridged": "RIDGED",
+        "rigid_multi": "RIGID_MULTI",
+        "rigidmulti": "RIGID_MULTI",
+        "slope_damped": "SLOPE_DAMPED",
+        "slopedamped": "SLOPE_DAMPED"
+      },
+      "x-values": {
+        "BILLOW": 6,
+        "DOMAIN_WARP_INDEPENDENT": 5,
+        "DOMAIN_WARP_PROGRESSIVE": 4,
+        "FBM": 1,
+        "NONE": 0,
+        "PING_PONG": 3,
+        "RIDGED": 2,
+        "RIGID_MULTI": 7,
+        "SLOPE_DAMPED": 8
+      }
+    },
+    "NoiseType": {
+      "enum": [
+        "OPEN_SIMPLEX2",
+        "OPEN_SIMPLEX2S",
+        "CELLULAR",
+        "PERLIN",
+        "VALUE_CUBIC",
+        "VALUE",
+        "WHITE_NOISE",
+        "SIMPLEX_CLASSIC"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "cellular": "CELLULAR",
+        "classic_simplex": "SIMPLEX_CLASSIC",
+        "cubic": "VALUE_CUBIC",
+        "fns_simplex": "SIMPLEX_CLASSIC",
+        "opensimplex2": "OPEN_SIMPLEX2",
+        "opensimplex2s": "OPEN_SIMPLEX2S",
+        "perlin": "PERLIN",
+        "simplex": "OPEN_SIMPLEX2",
+        "simplex_classic": "SIMPLEX_CLASSIC",
+        "simplex_smooth": "OPEN_SIMPLEX2S",
+        "value": "VALUE",
+        "value_cubic": "VALUE_CUBIC",
+        "white_noise": "WHITE_NOISE",
+        "whitenoise": "WHITE_NOISE"
+      },
+      "x-values": {
+        "CELLULAR": 2,
+        "OPEN_SIMPLEX2": 0,
+        "OPEN_SIMPLEX2S": 1,
+        "PERLIN": 3,
+        "SIMPLEX_CLASSIC": 7,
+        "VALUE": 5,
+        "VALUE_CUBIC": 4,
+        "WHITE_NOISE": 6
+      }
+    },
+    "PerturbType": {
+      "enum": [
+        "NONE",
+        "GRADIENT",
+        "GRADIENT_FRACTAL",
+        "NORMALISE",
+        "GRADIENT_NORMALISE",
+        "GRADIENT_FRACTAL_NORMALISE"
+      ],
+      "type": "string",
+      "x-aliases": {
+        "gradient": "GRADIENT",
+        "gradient_fractal": "GRADIENT_FRACTAL",
+        "gradient_fractal_normalise": "GRADIENT_FRACTAL_NORMALISE",
+        "gradient_normalise": "GRADIENT_NORMALISE",
+        "gradientfractal": "GRADIENT_FRACTAL",
+        "gradientfractal_normalise": "GRADIENT_FRACTAL_NORMALISE",
+        "none": "NONE",
+        "normalise": "NORMALISE",
+        "normalize": "NORMALISE",
+        "off": "NONE"
+      },
+      "x-values": {
+        "GRADIENT": 1,
+        "GRADIENT_FRACTAL": 2,
+        "GRADIENT_FRACTAL_NORMALISE": 5,
+        "GRADIENT_NORMALISE": 4,
+        "NONE": 0,
+        "NORMALISE": 3
+      }
+    },
+    "Rotation3D": {
+      "enum": [
+        "NONE",
+        "IMPROVE_XY_PLANES",
+        "IMPROVE_XZ_PLANES"
+      ],
+      "type": "string",
+      "x-values": {
+        "IMPROVE_XY_PLANES": 1,
+        "IMPROVE_XZ_PLANES": 2,
+        "NONE": 0
+      }
+    },
+    "Transform3D": {
+      "enum": [
+        "NONE",
+        "IMPROVE_XY_PLANES",
+        "IMPROVE_XZ_PLANES",
+        "DEFAULT_OPEN_SIMPLEX2"
+      ],
+      "type": "string",
+      "x-values": {
+        "DEFAULT_OPEN_SIMPLEX2": 3,
+        "IMPROVE_XY_PLANES": 1,
+        "IMPROVE_XZ_PLANES": 2,
+        "NONE": 0
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "A NoiseParams record in the manifest's form (NoiseParams.to_dict); a missing field takes its default. The refusals JSON Schema cannot say are in params.cases.json.",
+  "properties": {
+    "cellular_distance": {
+      "$ref": "#/$defs/CellularDistance",
+      "default": "EUCLIDEAN_SQ",
+      "description": "Metric for ``CELLULAR``; the reference default is ``EUCLIDEAN_SQ``."
+    },
+    "cellular_jitter": {
+      "default": 1.0,
+      "description": "Cell point jitter for ``CELLULAR``, 1.0 is the reference default.",
+      "type": "number"
+    },
+    "cellular_lookup_frequency": {
+      "default": 0.2,
+      "description": "That lookup's frequency over the cell point; 0.2 is FastNoiseSIMD's default.",
+      "type": "number"
+    },
+    "cellular_lookup_type": {
+      "$ref": "#/$defs/NoiseType",
+      "default": "OPEN_SIMPLEX2",
+      "description": "For the ``NOISE_LOOKUP`` return: the noise sampled at the nearest cell point (any type but cellular). FastNoiseSIMD's, Phase C."
+    },
+    "cellular_return": {
+      "$ref": "#/$defs/CellularReturn",
+      "default": "DISTANCE",
+      "description": "What ``CELLULAR`` returns; the reference default is ``DISTANCE``."
+    },
+    "domain_warp": {
+      "$ref": "#/$defs/DomainWarpType",
+      "default": "NONE",
+      "description": "Warp the raw coordinates before the noise (the reference's ``DomainWarp`` then ``GetNoise``); ``NONE`` is off. Frequency, seed, octaves, gain and lacunarity are shared with the noise, as in the reference. With ``fractal_type`` ``DOMAIN_WARP_PROGRESSIVE`` or ``DOMAIN_WARP_INDEPENDENT`` the warp runs its octaves and the noise samples once, exactly the reference's split; with any other fractal the warp is a single step and the noise keeps its octaves."
+    },
+    "domain_warp_amp": {
+      "default": 1.0,
+      "description": "Warp amplitude in coordinate units, scaled by `fractal_bounding` like the reference.",
+      "type": "number"
+    },
+    "fractal_type": {
+      "$ref": "#/$defs/FractalType",
+      "default": "NONE",
+      "description": "Octave accumulation. ``NONE`` samples once."
+    },
+    "frequency": {
+      "default": 0.01,
+      "description": "Coordinate scale applied before everything else.",
+      "type": "number"
+    },
+    "gain": {
+      "default": 0.5,
+      "description": "Amplitude multiplier per octave.",
+      "type": "number"
+    },
+    "lacunarity": {
+      "default": 2.0,
+      "description": "Frequency multiplier per octave.",
+      "type": "number"
+    },
+    "noise_type": {
+      "$ref": "#/$defs/NoiseType",
+      "default": "OPEN_SIMPLEX2",
+      "description": "Base noise function."
+    },
+    "octaves": {
+      "default": 3,
+      "description": "Octave count; ignored when ``fractal_type`` is ``NONE``. Never below 1.",
+      "type": "integer"
+    },
+    "perturb": {
+      "$ref": "#/$defs/PerturbType",
+      "default": "NONE",
+      "description": "FastNoiseSIMD's gradient perturb on the frequency-scaled point (Phase C); ``NONE`` is off."
+    },
+    "perturb_amp": {
+      "default": 1.0,
+      "description": "Its amplitude, in frequency-scaled units (1.0 is one lattice cell of the noise).",
+      "type": "number"
+    },
+    "perturb_frequency": {
+      "default": 0.5,
+      "description": "The perturb lattice's frequency relative to the noise's; 0.5 is FNS's default.",
+      "type": "number"
+    },
+    "perturb_gain": {
+      "default": 0.5,
+      "description": "The fractal perturb's amplitude multiplier per octave.",
+      "type": "number"
+    },
+    "perturb_lacunarity": {
+      "default": 2.0,
+      "description": "The fractal perturb's frequency multiplier per octave.",
+      "type": "number"
+    },
+    "perturb_normalise_length": {
+      "default": 1.0,
+      "description": "For the normalise modes, the point's length in coordinate units after.",
+      "type": "number"
+    },
+    "perturb_octaves": {
+      "default": 3,
+      "description": "Octaves for the fractal perturb modes; with `perturb_lacunarity` and `perturb_gain`. Never below 1.",
+      "type": "integer"
+    },
+    "ping_pong_strength": {
+      "default": 2.0,
+      "description": "Fold strength for ``PING_PONG``.",
+      "type": "number"
+    },
+    "rotation_3d": {
+      "$ref": "#/$defs/Rotation3D",
+      "default": "NONE",
+      "description": "3D rotation choice; ``NONE`` lets the noise type pick its default."
+    },
+    "seed": {
+      "default": 1337,
+      "description": "Integer seed; wrapped to int32 by the kernels exactly as the reference does.",
+      "type": "integer"
+    },
+    "slope_damping": {
+      "default": 1.0,
+      "description": "The slope-damped fractal's strength ``k`` in ``amp * n / (1 + k |d|^2)``, where ``d`` is the sum of the octaves' own gradients so far; 0 is FBm. Read only by that fractal; see ``Docs/design/2026-11-30-slope-damped-fractal.md``. Finite and at least 0, whatever the fractal: a negative ``k`` would make an octave larger and NaN every value NaN, so either is refused with a ``ValueError``.",
+      "minimum": 0,
+      "type": "number"
+    },
+    "weighted_strength": {
+      "default": 0.0,
+      "description": "Octave weighting by the previous octave's value, 0 disables.",
+      "type": "number"
+    }
+  },
+  "title": "NoiseParams",
+  "type": "object",
+  "x-field-order": [
+    "seed",
+    "frequency",
+    "noise_type",
+    "fractal_type",
+    "octaves",
+    "lacunarity",
+    "gain",
+    "weighted_strength",
+    "ping_pong_strength",
+    "rotation_3d",
+    "cellular_distance",
+    "cellular_return",
+    "cellular_jitter",
+    "domain_warp",
+    "domain_warp_amp",
+    "perturb",
+    "perturb_amp",
+    "perturb_frequency",
+    "perturb_octaves",
+    "perturb_lacunarity",
+    "perturb_gain",
+    "perturb_normalise_length",
+    "cellular_lookup_type",
+    "cellular_lookup_frequency",
+    "slope_damping"
+  ]
+}

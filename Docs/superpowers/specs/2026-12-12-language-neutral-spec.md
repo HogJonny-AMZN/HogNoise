@@ -1,8 +1,8 @@
 # Spec: the port spec, a language-neutral `spec/` beside the vectors
 
-**Status:** Proposed 2026-12-12. Written from [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md),
-Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92), its L1. S1 to S8
-and S9 are recommendations; a merge of this spec's pull request accepts them as written.
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #93](https://github.com/HogJonny-AMZN/HogNoise/pull/93) (`61a99eb`, 06:51 UTC), S1 to S9 as
+recommended. Written from [the layout ADR](../../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md),
+Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92), its L1.
 **Board:** [`2026-12-11-a-language-neutral-spec`](../../plan/board/2026-12-11-a-language-neutral-spec.md)
 
 What gets built, exactly enough that a plan is a list of tasks and a reviewer can check the result against this page.
@@ -67,6 +67,8 @@ against:
 - Each field: `type` (`integer` for an `int` default, `number` for a `float`, `string` for an enum), `default` (the
   manifest's form: an enum by member name), and `description`, taken from the field's `:param` entry in the
   `NoiseParams` docstring. An enum field is a `$ref` to its enum under `$defs`.
+- *Amended by the build, 2026-12-12:* the file is written with sorted keys like every other, which puts `properties`
+  in name order; the dataclass's order is the list `x-field-order` beside it, an annotation JSON Schema ignores.
 - `slope_damping` carries `minimum: 0`. That is the only rule JSON Schema can say; the rest are in the cases.
 - `$defs` holds the eight enums, `Transform3D` included. Each: `type: string`, `enum` (member names in value order),
   and two annotations JSON Schema ignores: `x-values` (name to integer) and `x-aliases` (alias to member name, from
@@ -136,7 +138,8 @@ It states no numeric rule the code does not: for how each kernel computes, it po
 
 ## Acceptance
 
-1. `uv run hog-noise-spec` from a clean checkout writes the eight generated files; a second run leaves every byte as
+1. `uv run hog-noise-spec` from a clean checkout writes the seven generated files (*amended by the build*: the
+   listing above has eight with the hand-written `PORTING.md`); a second run leaves every byte as
    it was.
 2. `uv run hog-noise-spec --check` exits 0 on the committed files, and exits 1, naming the file, after: one byte of a
    table changed; `params.cases.json` deleted; a stray `spec/extra.json` added.
