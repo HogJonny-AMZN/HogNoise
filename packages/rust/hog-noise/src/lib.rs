@@ -5,9 +5,12 @@
 
 #![forbid(unsafe_code)]
 
+mod hash;
+mod noise;
 pub mod params;
 pub mod sampler;
 pub mod tables;
+mod transform;
 
 pub use sampler::{LengthError, Sampler};
 

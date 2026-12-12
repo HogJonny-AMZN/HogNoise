@@ -1,0 +1,160 @@
+//! The single-octave noises (`scalar.py`'s *single-octave noise* sections) and their dispatch.
+//!
+//! Each function takes the seed already wrapped and a point already scaled by the frequency and
+//! transformed, as `scalar.py`'s do, and follows its order of operations.
+
+#![allow(
+    clippy::excessive_precision,
+    reason = "the constants are scalar.py's, digit for digit"
+)]
+
+use crate::hash::{
+    PRIME_X, PRIME_Y, PRIME_Z, fast_floor, grad_coord2, grad_coord3, interp_hermite,
+    interp_quintic, lerp, val_coord2, val_coord3, wrap32,
+};
+use crate::params::NoiseType;
+
+/// scalar.py: `noise_single2`, for the noises this build has ported.
+pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
+    match noise {
+        NoiseType::Perlin => perlin2(seed, x, y),
+        NoiseType::Value => value2(seed, x, y),
+        _ => unreachable!("Sampler::new refuses {noise:?}"),
+    }
+}
+
+/// scalar.py: `noise_single3`, for the noises this build has ported.
+pub(crate) fn single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    match noise {
+        NoiseType::Perlin => perlin3(seed, x, y, z),
+        NoiseType::Value => value3(seed, x, y, z),
+        _ => unreachable!("Sampler::new refuses {noise:?}"),
+    }
+}
+
+/// scalar.py: `perlin2`.
+fn perlin2(seed: i64, x: f64, y: f64) -> f64 {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let xd0 = x - x0 as f64;
+    let yd0 = y - y0 as f64;
+    let xd1 = xd0 - 1.0;
+    let yd1 = yd0 - 1.0;
+    let xs = interp_quintic(xd0);
+    let ys = interp_quintic(yd0);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let xf0 = lerp(
+        grad_coord2(seed, x0, y0, xd0, yd0),
+        grad_coord2(seed, x1, y0, xd1, yd0),
+        xs,
+    );
+    let xf1 = lerp(
+        grad_coord2(seed, x0, y1, xd0, yd1),
+        grad_coord2(seed, x1, y1, xd1, yd1),
+        xs,
+    );
+    lerp(xf0, xf1, ys) * 1.4247691104677813
+}
+
+/// scalar.py: `perlin3`.
+fn perlin3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let z0 = fast_floor(z);
+    let xd0 = x - x0 as f64;
+    let yd0 = y - y0 as f64;
+    let zd0 = z - z0 as f64;
+    let xd1 = xd0 - 1.0;
+    let yd1 = yd0 - 1.0;
+    let zd1 = zd0 - 1.0;
+    let xs = interp_quintic(xd0);
+    let ys = interp_quintic(yd0);
+    let zs = interp_quintic(zd0);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let z0 = wrap32(z0.wrapping_mul(PRIME_Z));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let z1 = wrap32(z0 + PRIME_Z);
+    let g = |xp, yp, zp, xd, yd, zd| grad_coord3(seed, xp, yp, zp, xd, yd, zd);
+    let xf00 = lerp(
+        g(x0, y0, z0, xd0, yd0, zd0),
+        g(x1, y0, z0, xd1, yd0, zd0),
+        xs,
+    );
+    let xf10 = lerp(
+        g(x0, y1, z0, xd0, yd1, zd0),
+        g(x1, y1, z0, xd1, yd1, zd0),
+        xs,
+    );
+    let xf01 = lerp(
+        g(x0, y0, z1, xd0, yd0, zd1),
+        g(x1, y0, z1, xd1, yd0, zd1),
+        xs,
+    );
+    let xf11 = lerp(
+        g(x0, y1, z1, xd0, yd1, zd1),
+        g(x1, y1, z1, xd1, yd1, zd1),
+        xs,
+    );
+    let yf0 = lerp(xf00, xf10, ys);
+    let yf1 = lerp(xf01, xf11, ys);
+    lerp(yf0, yf1, zs) * 0.964921414852142333984375
+}
+
+/// scalar.py: `value2`.
+fn value2(seed: i64, x: f64, y: f64) -> f64 {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let xs = interp_hermite(x - x0 as f64);
+    let ys = interp_hermite(y - y0 as f64);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let xf0 = lerp(val_coord2(seed, x0, y0), val_coord2(seed, x1, y0), xs);
+    let xf1 = lerp(val_coord2(seed, x0, y1), val_coord2(seed, x1, y1), xs);
+    lerp(xf0, xf1, ys)
+}
+
+/// scalar.py: `value3`.
+fn value3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let z0 = fast_floor(z);
+    let xs = interp_hermite(x - x0 as f64);
+    let ys = interp_hermite(y - y0 as f64);
+    let zs = interp_hermite(z - z0 as f64);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let z0 = wrap32(z0.wrapping_mul(PRIME_Z));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let z1 = wrap32(z0 + PRIME_Z);
+    let xf00 = lerp(
+        val_coord3(seed, x0, y0, z0),
+        val_coord3(seed, x1, y0, z0),
+        xs,
+    );
+    let xf10 = lerp(
+        val_coord3(seed, x0, y1, z0),
+        val_coord3(seed, x1, y1, z0),
+        xs,
+    );
+    let xf01 = lerp(
+        val_coord3(seed, x0, y0, z1),
+        val_coord3(seed, x1, y0, z1),
+        xs,
+    );
+    let xf11 = lerp(
+        val_coord3(seed, x0, y1, z1),
+        val_coord3(seed, x1, y1, z1),
+        xs,
+    );
+    let yf0 = lerp(xf00, xf10, ys);
+    let yf1 = lerp(xf01, xf11, ys);
+    lerp(yf0, yf1, zs)
+}

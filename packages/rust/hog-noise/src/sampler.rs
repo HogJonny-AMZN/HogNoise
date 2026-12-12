@@ -5,12 +5,15 @@
 
 use std::fmt;
 
+use crate::hash::wrap32;
+use crate::noise::{single2, single3};
 use crate::params::{
     DomainWarpType, FractalType, NoiseParams, NoiseType, ParamsError, PerturbType,
 };
+use crate::transform::{transform2, transform3};
 
 /// The noise types this build has ported.
-const NOISES_PORTED: &[NoiseType] = &[];
+const NOISES_PORTED: &[NoiseType] = &[NoiseType::Perlin, NoiseType::Value];
 
 /// The fractal types this build has ported, beside `None`.
 const FRACTALS_PORTED: &[FractalType] = &[];
@@ -122,9 +125,10 @@ impl Sampler {
         &self.params
     }
 
-    /// The noise at one 3D point, as `f64`, unrounded.
-    pub fn sample(&self, _x: f64, _y: f64, _z: f64) -> f64 {
-        unreachable!("Sampler::new refuses every noise until one is ported")
+    /// The noise at one 3D point, as `f64`, unrounded: the point is rounded to `f32` first, as every
+    /// `hog_noise` driver's is.
+    pub fn sample(&self, x: f64, y: f64, z: f64) -> f64 {
+        self.point_3d(x as f32, y as f32, z as f32)
     }
 
     /// The noise at each 3D point, rounded to `f32` into `out`.
@@ -141,7 +145,10 @@ impl Sampler {
             ("zs", zs.len()),
             ("out", out.len()),
         ])?;
-        unreachable!("Sampler::new refuses every noise until one is ported")
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = self.point_3d(xs[i], ys[i], zs[i]) as f32;
+        }
+        Ok(())
     }
 
     /// The noise at each 2D point, rounded to `f32` into `out`.
@@ -152,11 +159,47 @@ impl Sampler {
         out: &mut [f32],
     ) -> Result<(), LengthError> {
         same_lengths(&[("xs", xs.len()), ("ys", ys.len()), ("out", out.len())])?;
-        unreachable!("Sampler::new refuses every noise until one is ported")
+        for (i, o) in out.iter_mut().enumerate() {
+            *o = self.point_2d(xs[i], ys[i]) as f32;
+        }
+        Ok(())
     }
 
     /// The noise on a grid, C order (`x` outermost): cell `[ix, iy, iz]` at `((start + i) as f64 * scale) as f32`.
-    pub fn sample_grid(&self, _start: [i64; 3], _shape: [usize; 3], _scales: [f64; 3]) -> Vec<f32> {
-        unreachable!("Sampler::new refuses every noise until one is ported")
+    pub fn sample_grid(&self, start: [i64; 3], shape: [usize; 3], scales: [f64; 3]) -> Vec<f32> {
+        let axis = |a: usize, i: usize| ((start[a] + i as i64) as f64 * scales[a]) as f32;
+        let mut out = Vec::with_capacity(shape[0] * shape[1] * shape[2]);
+        for ix in 0..shape[0] {
+            let x = axis(0, ix);
+            for iy in 0..shape[1] {
+                let y = axis(1, iy);
+                for iz in 0..shape[2] {
+                    out.push(self.point_3d(x, y, axis(2, iz)) as f32);
+                }
+            }
+        }
+        out
+    }
+
+    /// scalar.py: `sample_2d`'s body for one point, before its rounding to `f32`.
+    fn point_2d(&self, x: f32, y: f32) -> f64 {
+        let p = &self.params;
+        let frequency = p.frequency as f32;
+        let (x, y) = ((x * frequency) as f64, (y * frequency) as f64);
+        let (x, y) = transform2(p.noise_type, x, y);
+        single2(p.noise_type, wrap32(p.seed), x, y)
+    }
+
+    /// scalar.py: `sample_one_3d` (and `sample_3d`'s body for one point), before its rounding to `f32`.
+    fn point_3d(&self, x: f32, y: f32, z: f32) -> f64 {
+        let p = &self.params;
+        let frequency = p.frequency as f32;
+        let (x, y, z) = (
+            (x * frequency) as f64,
+            (y * frequency) as f64,
+            (z * frequency) as f64,
+        );
+        let (x, y, z) = transform3(p.transform_3d(), x, y, z);
+        single3(p.noise_type, wrap32(p.seed), x, y, z)
     }
 }

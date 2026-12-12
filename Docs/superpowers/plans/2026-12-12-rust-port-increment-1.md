@@ -112,12 +112,19 @@ Answers *The proof* and R3, R7.
 
 Answers *The arithmetic* and R6.
 
-- [ ] `src/hash.rs`, with unit tests for `wrap32` at ±2^31 and `fast_floor` at -1.0 (gives -2), -0.5 (-1), 0.0 and
-  1.5. Python's values: `_wrap32(2**31) == -2**31`, `_fast_floor(-1.0) == -2`.
-- [ ] `value2` and `value3` first, alone: remove `noise:VALUE` from `PENDING` and see the Value hog cases with fractal
+- [x] `src/hash.rs`, with unit tests for `wrap32` at ±2^31 and `fast_floor` at -1.0 (gives -2), -0.5 (-1), 0.0 and
+  1.5. Python's values: `_wrap32(2**31) == -2**31`, `_fast_floor(-1.0) == -2`. *Ran: 7 unit tests (also
+  `fast_round`, `ping_pong`, `py_min`/`py_max` on NaN, the interpolants' ends, two hashes worked by hand) failed
+  on `todo!` stubs, then passed. The helpers later tasks use carry a `dead_code` allow until Task 7.*
+- [x] `value2` and `value3` first, alone: remove `noise:VALUE` from `PENDING` and see the Value hog cases with fractal
   `NONE` fail (there is no fractal yet), then pass. Then `perlin2` and `perlin3`, `src/transform.rs`
-  (`_transform2`, `_transform3`) and `sample_points(_2d)`.
-- [ ] Every hog case with Value or Perlin and fractal `NONE` passes bit for bit in debug and release.
+  (`_transform2`, `_transform3`) and `sample_points(_2d)`. *Ran: with the noise returning 0.0, the 6 Value cases
+  failed ("4096 of 4096 values differ in their bits"), then passed; Perlin the same, 12 cases. The grid cases
+  (`grid_y0`) need `sample_grid`, so it landed here and not in Task 7, with `sample`, both on the one 3D point
+  path.*
+- [x] Every hog case with Value or Perlin and fractal `NONE` passes bit for bit in debug and release. *Ran:
+  `vectors: 782 cases: 18 pass, 0 fail, 16 advisory, 748 unsupported` in both profiles; the IMPROVE_XY and
+  IMPROVE_XZ rotations among them, first time.*
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S
 
