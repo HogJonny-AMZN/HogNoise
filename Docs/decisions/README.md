@@ -12,3 +12,4 @@ choose one name; the numbered ones stay as they are. Two ADRs with one id fail t
 | [ADR-008](ADR-008-numba-optional-and-benchmarked.md) | numba is optional, and used only where a benchmark says so (carried from the source project) | Accepted |
 | [ADR-009](ADR-009-backend-ladder.md) | One backend ladder per capability, with an override that never falls through (carried from the source project) | Accepted |
 | [ADR-2026-11-01](ADR-2026-11-01-the-binding-is-reference-only.md) | The FastNoiseLite binding is the reference, chosen only by name | Accepted |
+| [ADR-2026-12-11](ADR-2026-12-11-a-layout-for-ports-in-many-languages.md) | A layout for ports in many languages: a generated `spec/`, one `shaders/` tree, `packages/<language>/<name>/` | Proposed |
