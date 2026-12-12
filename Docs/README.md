@@ -18,6 +18,9 @@
 | [superpowers/specs/2026-11-14-gpu-port.md](superpowers/specs/2026-11-14-gpu-port.md) | the GPU port spec: the `wgpu` rung, the WGSL shader, the tolerance file, CI on software adapters, the acceptance checks (Accepted 2026-11-14) |
 | [../vectors/README.md](../vectors/README.md) | the reference vectors' format, for a reader with no Python: files, manifest, case ids, comparisons, bounds |
 | [../spec/PORTING.md](../spec/PORTING.md) | writing a port: what it reads in `spec/` and `vectors/`, the contracts, what its tests must cover, where it lives |
+| [../packages/rust/hog-noise/README.md](../packages/rust/hog-noise/README.md) | the Rust port: the crate, what it covers, its calls, how its tests run |
+| [superpowers/specs/2026-12-12-rust-port.md](superpowers/specs/2026-12-12-rust-port.md) | the Rust port's spec: the crate, its interface, the arithmetic, the proof, the three increments (Accepted 2026-12-12) |
+| [superpowers/plans/2026-12-12-rust-port-increment-1.md](superpowers/plans/2026-12-12-rust-port-increment-1.md) | the Rust port's first increment: the crate, its proof and the smooth noises, nine tasks (Accepted 2026-12-12; built) |
 | [findability.md](findability.md) | who searches for HogNoise and why, and the surfaces (README, topics, metadata, llms.txt) that must say so |
 | [noise/GALLERY.md](noise/GALLERY.md) | every noise type rendered, generated from the enums |
 | [decisions/ADR-007-noise-kernels-port.md](decisions/ADR-007-noise-kernels-port.md) | why a port rather than a binding, with the measurements |

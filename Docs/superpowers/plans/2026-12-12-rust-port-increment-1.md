@@ -156,10 +156,17 @@ Answers *The arithmetic* and R6.
 
 Answers acceptance 7 and *The documents*.
 
-- [ ] The mutation: change `HASH_MUL` by one bit, run `cargo test --release --test vectors`, see it fail naming
-  cases, then revert. Paste the summary line into the pull request.
-- [ ] The crate's `README.md` in full; the root `README.md`, `spec/PORTING.md`, `Docs/README.md` and both `NOTICE`s
-  as the spec says. `uv run python tools/check.py --only docs` passes.
+- [x] The mutation: change `HASH_MUL` by one bit, run `cargo test --release --test vectors`, see it fail naming
+  cases, then revert. Paste the summary line into the pull request. *Ran: `0x27D4_EB2D` to `0x27D4_EB2C` gave
+  `vectors: 782 cases: 0 pass, 85 fail, 87 advisory, 610 unsupported`, each `FAIL` line naming its case (the first
+  `hog/fnl/cubic_fbm/grid_y0: 16384 of 16384 values differ in their bits`); reverted by rewriting the file and
+  touching it, then 85 pass and the tree clean.*
+- [x] The crate's `README.md` in full; the root `README.md`, `spec/PORTING.md`, `Docs/README.md` and both `NOTICE`s
+  as the spec says. `uv run python tools/check.py --only docs` passes. *Ran: the README's example compiled and ran
+  as a throwaway test (then deleted); `--only docs`: 177 files, no drift; `test_rust_crate.py`: 13 passed, the
+  two `NOTICE`s byte-identical. A pitfall on the way: `[IO.File]` resolves a relative path against the process's
+  directory, not PowerShell's location, so the first attempt wrote these four edits into the main checkout. They
+  were the only change there and were restored; the edits were redone by absolute path.*
 
 ### Task 9: close-out
 
