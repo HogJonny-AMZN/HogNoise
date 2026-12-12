@@ -10,6 +10,8 @@ with the file on disk, offline, so CI can run it anywhere, and reports as ``[rul
 ``unreadable``      a locked file cannot be read, so it was not checked
 ``override-stale``  an override names a locked file that equals the lock: it can go
 ``override-unknown`` an override names neither a locked file nor a setting (a typo, or a file the lock never had)
+``module-absent``   a module is on in ``framework.toml`` and the lock holds none of its managed files: it was
+                    switched on without being installed (``updating.md``, *Turning a module on*)
 ``lock``            ``framework.lock`` cannot be read, or its template version disagrees with ``framework.toml``
 ``corpus``          there is no lock, or it lists no files: a check that could not see what it checks is not a pass
 
@@ -105,8 +107,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_sync"
-__version__ = "0.3.1"
-__updated__ = "2026-12-04"
+__version__ = "0.3.2"
+__updated__ = "2026-12-10"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,6 +181,7 @@ def report(root: Path) -> Report:
         findings += found
         if accepted is not None:
             honoured.append((rel, accepted))
+    findings += _modules_absent(root, config, files, overrides, {f.path for f in findings})
     for target in sorted(overrides):
         if target not in files and target != fc.HANDOFF_OVERRIDE_TARGET:
             findings.append(
@@ -189,6 +192,83 @@ def report(root: Path) -> Report:
         f"{len(honoured)} override(s) in force"
     )
     return Report(sorted(findings, key=lambda f: (f.path, f.rule, f.detail)), honoured)
+
+
+def _modules_absent(
+    root: Path,
+    config: fc.FrameworkConfig,
+    files: dict[str, str],
+    overrides: dict[str, str],
+    named: set[str],
+) -> list[Finding]:
+    """A ``module-absent`` finding for each module that is on with none of its managed files in the lock (#483).
+
+    A locked file belongs to the module of the first manifest rule that matches it, as ``init`` classifies it. A lock
+    key is a rendered path, so each pattern is matched as ``init`` renders a path (``_rendered_rules``). A module
+    whose rules are all project-owned has nothing in the lock to look for, so it is not checked. The manifest is read
+    only when the lock holds it: a lock without one (a fixture, or a template before it) has no record to compare
+    with. A locked manifest that is not a regular file is never opened (a named pipe would block the read), and one
+    that cannot be read as a manifest is an ``unreadable`` finding, unless a finding for it is already given
+    (``named``) or an override accepts its deletion: then no module is checked, and the log says so.
+    """
+    if ini.MANIFEST_NAME not in files:
+        _LOGGER.info(f"the lock holds no {ini.MANIFEST_NAME}, so no module is checked for its files")
+        return []
+    manifest = root / ini.MANIFEST_NAME
+    try:
+        kind = fc.path_kind(manifest)  # stat(), so a link is judged by what it leads to
+        if kind != "file":
+            what = {"dir": "a folder", "other": "a special file"}.get(kind, kind)
+            raise ini.ManifestError(f"{manifest}: is {what}, not a regular file")
+        rules = _rendered_rules(ini.load_manifest(manifest), root)
+    except (ini.ManifestError, OSError) as e:
+        if ini.MANIFEST_NAME in named or (ini.MANIFEST_NAME in overrides and not os.path.lexists(manifest)):
+            _LOGGER.warning(f"{manifest} cannot be read ({e}), so no module was checked for its files")
+            return []
+        return [
+            Finding("unreadable", ini.MANIFEST_NAME, f"cannot be read as a manifest, so no module was checked: {e}")
+        ]
+    owners = {ini.classify(rules, rel) for rel in files}
+    held = {rule.module for rule in owners if rule is not None}
+    locked_kinds = {rule.module for rule in rules if rule.kind != "project-owned"}
+    found = []
+    for module in sorted(name for name, state in config.modules.items() if state == "on"):
+        if module in locked_kinds and module not in held:
+            found.append(
+                Finding(
+                    "module-absent",
+                    "framework.toml",
+                    f"{module} is on, but the lock holds none of its managed files: it was switched on without "
+                    "being installed; install it by updating.md's 'Turning a module on', or set it off",
+                )
+            )
+    _LOGGER.info(f"modules checked for their files in {root}: {len(found)} on without them")
+    return found
+
+
+#: A day in a rendered file name, for a pattern's ``{{today}}``: ``init`` puts the repository's day there.
+_DAY_GLOB = "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+
+
+def _rendered_rules(rules: tuple[ini.Rule, ...], root: Path) -> tuple[ini.Rule, ...]:
+    """``rules`` with each pattern as ``init`` renders a path, so that it matches the rendered lock keys: ``{{today}}``
+    as any day, and the placeholders ``your-project-name`` and ``your_project_name`` as the slug and its import name
+    from ``project.json``. Without a readable ``project.json`` the placeholders stay as written, and the log says so.
+    """
+    values = {"{{today}}": _DAY_GLOB}
+    try:
+        slug = fc.load_project(root / "project.json").slug
+    except (fc.ConfigError, OSError) as e:
+        _LOGGER.warning(f"project.json cannot be read ({e}), so a pattern's placeholders are matched as written")
+    else:
+        values |= {"your-project-name": slug, "your_project_name": fc.import_name(slug)}
+
+    def rendered(pattern: str) -> str:
+        for token, value in values.items():
+            pattern = pattern.replace(token, value)
+        return pattern
+
+    return tuple(dataclasses.replace(rule, pattern=rendered(rule.pattern)) for rule in rules)
 
 
 def _file(root: Path, top: Path, rel: str, locked: str, reason: str | None) -> tuple[list[Finding], str | None]:

@@ -231,9 +231,9 @@ def test_review_and_pr_keeps_the_rules_the_ledger_and_the_definition_of_done_sta
         "decide valid or not from the code, not from the comment's confidence",
         "open a tracker issue before the pull request merges",
         "Look for the review without being asked.",
-        "resolve each answered one, without waiting to be told",
+        "resolve each handled one, without waiting to be told",
         "the reply does not wait",
-        "The only thread left open is one that asks a person a question",
+        "one that declines or defers stays open",
         "names the commit only after the commit exists",
         "suppressed comments",
         "--paginate",
@@ -272,7 +272,52 @@ def test_the_template_title_example_names_nothing_of_the_template_repository() -
     assert not re.search(r"\binit\b|framework|lock\b|payload|plan task 4", title, re.IGNORECASE)
 
 
-REVIEW_TRIGGER = "When the deliberate review runs"
+REVIEW_TRIGGER = "Which review runs"
+#: The heading before 0.15.4; no managed document cites it any more.
+OLD_REVIEW_TRIGGER = "When the deliberate review runs"
+REVIEW_TOOL = "review_policy.py"
+
+
+@pins("Docs/standards/definition-of-done.md")
+def test_items_9_and_10_of_the_definition_of_done_name_the_review_tool() -> None:
+    rows = {
+        row.split("|")[1].strip(): row
+        for row in DEFINITION_OF_DONE.read_text(encoding="utf-8").splitlines()
+        if row.startswith("| 9 |") or row.startswith("| 10 |")
+    }
+    assert REVIEW_TOOL in rows["9"] and "remedied" in rows["9"]
+    assert REVIEW_TOOL in rows["10"] and "tier" in rows["10"]
+
+
+@pins(".github/pull_request_template.md")
+def test_the_template_s_review_comment_names_the_tool_and_is_never_deleted() -> None:
+    text = TEMPLATE.read_text(encoding="utf-8")
+    review = text.split("## Review", 1)[1].split("## ", 1)[0]
+    assert REVIEW_TOOL in review and "Tier:" in review and "Never delete this section" in review
+    assert f"{REVIEW_TOOL} remedied" in text.split("- [ ] Review:", 1)[1].split("- [ ]", 1)[0]
+
+
+@pins(".agents/skills/review-and-pr/SKILL.md")
+def test_review_and_pr_names_tier_request_and_remedied() -> None:
+    text = _flat(SKILLS / "review-and-pr" / "SKILL.md")
+    for command in ("tier", "request", "remedied"):
+        assert f"{REVIEW_TOOL} {command}" in text, command
+
+
+@pins(
+    "Docs/standards/definition-of-done.md",
+    ".github/pull_request_template.md",
+    ".agents/skills/deliberate-review/SKILL.md",
+    ".agents/skills/review-and-pr/SKILL.md",
+)
+def test_the_documents_that_cited_the_old_review_heading_cite_the_new_one() -> None:
+    for path in (
+        DEFINITION_OF_DONE,
+        TEMPLATE,
+        SKILLS / "deliberate-review" / "SKILL.md",
+        SKILLS / "review-and-pr" / "SKILL.md",
+    ):
+        assert OLD_REVIEW_TRIGGER not in _flat(path), path.name
 
 
 @pins("Docs/standards/definition-of-done.md")

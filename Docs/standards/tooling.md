@@ -11,7 +11,7 @@ the rule.
 
 | Layer | Holds | Rule |
 | --- | --- | --- |
-| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`), the required checks' ruleset (`required_checks.py`) | Cross-platform by construction; tested |
+| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`), the required checks' ruleset (`required_checks.py`), a pull request's review tier and its review (`review_policy.py`) | Cross-platform by construction; tested |
 | `Makefile` | Dispatch only | **Every recipe is a single `uv` invocation** |
 | `.githooks/*` | The git hooks | One `exec uv run python tools/...` line each |
 
@@ -77,7 +77,7 @@ workflow checked out, which for a pull request is the forge's merge of it and no
 | `graph` | `uv run python tools/render_framework_graph.py --check` | graph | yes | The framework graph is malformed or its page is stale |
 | `process-map` | `uv run python tools/render_process_map.py --check` | process-map | yes | The process map's data is malformed or its page is stale |
 | `adapters` | `uv run python tools/sync_adapters.py --check` | harness-adapters | yes | An adapter or skills mirror is not the generated one, an enabled harness has no passing probe, or a managed document names a harness |
-| `sync` | `uv run python tools/framework_sync.py --check` | core | yes | A managed file differs from the lock without an override in `framework.toml`, or is missing, or the lock cannot be read |
+| `sync` | `uv run python tools/framework_sync.py --check` | core | yes | A managed file differs from the lock without an override in `framework.toml`, or is missing, or the lock cannot be read; or a module is on with none of its managed files in the lock (`module-absent`: it was switched on without being installed, [#483](https://github.com/HogJonny-AMZN/ai-first-template/issues/483)) |
 | `tests` | `uv run pytest -q` | python-uv | no | Behaviour is broken |
 | `payload` | `uv run python scripts/check_payload.py` | payload-suite | no | The template's own: the payload's lint or suite fails, for a change under `payload/` (nothing differing there is a skip, and says so) |
 
@@ -225,12 +225,26 @@ installed and signed in; it is no stage of the gate, since a stage that asks a f
 
 | Command | Does | Exit code |
 | --- | --- | --- |
-| `uv run python tools/required_checks.py` (`--check`) | Reads the file, finds the ruleset, compares them, and asks whether each required check has reported on the head of the branch's open pull request, or else of the default branch. Changes nothing | 0 in place; 1 absent or different, a required check has not reported on that commit, or there is no file; 2 could not tell, or `--root` is not the top of its repository |
-| `uv run python tools/required_checks.py --apply` | The same steps, then creates or updates the ruleset and reads it back. **A person, never an agent.** It asks for the repository's `owner/name` (`--yes` skips the question); `--force` goes past a required check not yet reported, or a commit with no CI run to compare | 0 in place; 1 not confirmed, stopped for a required check not reported or for no run, no file, or the forge gives back something else; 2 could not tell or the forge refused |
+| `uv run python tools/required_checks.py` (`--check`) | Reads the file, finds the ruleset, compares them, and asks whether each required check has reported on the head of the branch's open pull request, or else of the default branch. Changes nothing | 0 in place; 1 absent or different, a required check has not reported on that commit, an automated-review rule in the file or on the branch, or there is no file; 2 could not tell, or `--root` is not the top of its repository |
+| `uv run python tools/required_checks.py --apply` | The same steps, then creates or updates the ruleset and reads it back. **A person, never an agent.** It asks for the repository's `owner/name` (`--yes` skips the question); `--force` goes past a required check not yet reported, or a commit with no CI run to compare | 0 in place; 1 not confirmed, stopped for a required check not reported or for no run, an automated-review rule in the file, no file, or the forge gives back something else; 2 could not tell or the forge refused |
 | `uv run python tools/required_checks.py --print` | Prints the file and where the forge's settings import it. Calls neither `git` nor `gh` | 0 printed; 1 no file; 2 the file cannot be used |
 
 "Could not ask the forge" is always 2, with the forge's own words, and never "absent": a 404 is also a repository
 the sign-in cannot see.
+
+## Review policy
+
+`tools/review_policy.py` says which review a pull request earns and whether it is posted and remedied
+([the definition of done](definition-of-done.md), *Which review runs*). Like `required_checks.py` it is no stage of the
+gate: two of its commands ask the forge.
+
+| Command | Does | Exit code |
+| --- | --- | --- |
+| `uv run python tools/review_policy.py tier [--base REF]` | Names the review tier from the diff between the merge base and the head (`BASE` and `HEAD` from the environment, else `origin/<default branch>`) | 0 the tier and its reason; 2 could not tell |
+| `uv run python tools/review_policy.py request <n>` | Asks the forge's automated review once, after every check passed. A forge write | 0 `requested`, or `refused: <reason>`; 1 `waiting`, `failed` or `already`; 2 could not tell |
+| `uv run python tools/review_policy.py remedied <n>` | Reads *Review* in the pull request's body and its review threads. Changes nothing | 0 `remedied`; 1 a line for each thing missing (`no tier`, `not posted`, `no reply`); 2 could not tell |
+
+A forge read that fails is tried once more; a request is never sent twice. "Could not tell" is never an answer.
 
 ## Line endings
 

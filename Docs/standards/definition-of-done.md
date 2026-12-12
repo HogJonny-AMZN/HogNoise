@@ -41,8 +41,8 @@ green cannot drift apart. The stages, the git hooks and the Makefile rule are in
 | 6 | The handoff reflects the present state when work was interrupted, a decision changed, the state moved, or **the owner stated a preference, constraint or correction** (it has been the review finding on more than one pull request). A session rewrites its own file, `Docs/handoffs/people/<login>.md` (session truth: the branch, what is mid-build, what the next session picks up), and the shared `CURRENT.md` only when project truth changed (where the project is, the gates, what the owner said that holds). Its `**Last updated:**` lead changes with it and not otherwise: a documents-only or small pull request leaves the lead alone, so two open pull requests do not conflict on it for nothing ([#409](https://github.com/HogJonny-AMZN/ai-first-template/issues/409)) | The docs check (`handoff`, the line limit); judgment |
 | 7 | The board is updated when a ticket lands, a gate closes, or an idea is said out loud; a landed ticket keeps its pull request number and its `State:` starts with `Landed` (a ticket file) or its row is struck through (a hand-kept board), never deleted. A board in directory form is one file per ticket under `Docs/plan/board/`, rendered by `make board`; search the tickets before adding one. A landed ticket's `Section` is `now`; an idea pulled forward from the Icebox is its ticket moved, never copied; a wait on other work is a `Waits on` line linking that ticket. When work lands, every ticket and handoff it touches is updated, not only the ticket you came to fix | The docs check (`board`, `landed-rows` for landed tickets, `board-state`, `waits-on`); judgment (the framework ledger's entry 34, *Work lands and the rows it touched do not move*) |
 | 8 | The failure ledger is appended **in the same pull request** when the process failed | Judgment; the ledger's entry for the class |
-| 9 | The automated review is assessed: each finding fixed or refuted with evidence, answered on its thread | The `review-and-pr` skill |
-| 10 | A significant increment has had a deliberate review, its findings answered in the pull request's *Review* section | The pull request template's checkbox; the rule below |
+| 9 | Every review that came is assessed and remedied: each finding fixed, or declined with a reason; every thread replied to; a handled thread resolved, a declined or deferred one left open; `tools/review_policy.py remedied` passes | The `review-and-pr` skill; the tool |
+| 10 | The review tier's review ran and is posted on the pull request, and *Review* names the tier (`tools/review_policy.py tier`) and the reviewers | The pull request template's checkbox; the merge |
 | 11 | Landed through a pull request a person merges | Process: an agent never merges |
 
 **A session memory is not a record.** It helps only a session that recalls it, and the next session is a different one. If a
@@ -226,18 +226,34 @@ of the record, not an erasure.
 Continuous, see [the journal](../journal/README.md) and [its rules](journal.md): appended as work happens, in at least one file per calendar day and one
 per session: every meaningful exchange, each step that changed or taught something, and whenever a belief changes.
 
-## When the deliberate review runs
+## Which review runs
 
-Not on every change, but on **significant** ones: a new module or tool, a change to a contract between components,
-roughly 200 or more changed lines outside tests. **Not** documentation-only changes, dependency bumps, test-only changes or
-small fixes. A template update is significant only for what the repository changes by hand in it (its overrides,
+A pull request earns a **review tier**, which `uv run python tools/review_policy.py tier` names from its diff. A person
+may raise it, for a contract change or anything they judge significant, and never lowers it; the tool's could-not-tell
+is treated as `significant`.
+
+| Tier | The review |
+| --- | --- |
+| `none` | No AI review: only documents, tests, the locks, dependency tables, what a template update brings, or the template's own mirror and version lines changed. *Review* says `Tier: none` and the tool's reason |
+| `ordinary` | The deliberate review, by a fresh reviewer, of what the pull request changes by hand |
+| `significant` | The deliberate review, and a second AI reviewer encouraged: the automated review asked for once with `tools/review_policy.py request`, after CI is green and the deliberate review's fixes are pushed, or another model, a local one included. Nothing waits for the second reviewer |
+
+A template update is reviewed only for what the repository changes by hand in it (its overrides,
 the seeds it ports, its repairs): the managed files it takes were reviewed in the template's own pull requests and
 are not changed here, so a finding in one goes back to the template as an issue ([#465](https://github.com/HogJonny-AMZN/ai-first-template/issues/465)). The deliberate review is the `deliberate-review` skill: an isolated reviewer (a subagent, a second session or another
 model that has not seen the author's reasoning) against the repository's standards and a rubric of design, architecture,
 readability, maintainability, performance, security, error handling, logging, coding standards and, where it applies,
-layering, each scored out of ten with 7 as the baseline. Put its score table in the pull request's *Review* section with every finding fixed or declined with a reason. The
-trigger is the pull request template, not memory. The automated review on the pull request is the automatic one; this is the
-deliberate one, and they catch different things.
+layering, each scored out of ten with 7 as the baseline. Put its score table in the pull request's *Review* section.
+
+**Posted and remedied**, whichever reviewer gave the review. *Posted*, for `ordinary` and `significant`: the review is on
+the pull request, the deliberate review's score table in *Review*, and a reviewer that is not on the forge (a local
+model) with its findings under its name there, written by the session; a review that is owed, or did not run, is not
+posted. *Remedied*, for every tier, since a review that comes unasked is assessed too: every finding fixed, or declined
+with a reason, a defect deferred being a tracker issue named under *Not covered*; every review thread replied to; a
+thread whose finding is fixed or mitigated, with the fix pushed, resolved, and one that declines or defers left open for
+the person who merges. `uv run python tools/review_policy.py remedied <number>` checks what can be read of it, a filled
+*Review* and a reply on every thread, and the session runs it before it asks a person to merge; whether each finding was
+rightly fixed or declined is the merge's. The trigger is the pull request template, not memory.
 
 ## A spike's definition of done
 

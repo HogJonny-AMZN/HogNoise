@@ -33,10 +33,10 @@ finding makes the verdict `needs work`.** If the project has no gate yet, say so
 
 ## Output template
 
-Return exactly this shape (drop *Below baseline* if nothing is under 7):
+Return exactly this shape (drop *Below baseline* if nothing is under 7). Its headings start at level three, so the report pasted under a pull request's `## Review` stays inside that section:
 
 ```
-## Local Standards Review — <mode> (<target>)
+### Local Standards Review — <mode> (<target>)
 
 | Metric | Score | Notes |
 |--------|:-----:|-------|
@@ -51,10 +51,10 @@ Return exactly this shape (drop *Below baseline* if nothing is under 7):
 | Coding standards | 7/10 | <one line> |
 | Layering | n/a | <why not applicable> |
 
-### Hard findings
+#### Hard findings
 - <a hygiene match, a failing gate, a missing Terms introduced section, or "none">
 
-### Error paths
+#### Error paths
 <!-- Required whenever the change reads the filesystem, runs a subprocess, calls the network, or parses text it did
 not write; otherwise one line saying none does. For each such function, one row per case of the error-path checklist
 in Docs/standards/testing.md that applies to it: the test that covers it, or "missing" (a Hard finding), or
@@ -63,9 +63,9 @@ in Docs/standards/testing.md that applies to it: the test that covers it, or "mi
 |----------|------|------------|
 | `path/to/file.py:walk` | a folder it cannot list | `test_x` / missing / n/a: <why> |
 
-### Below baseline (< 7)
+#### Below baseline (< 7)
 - **Error handling** (`path/to/file.py:42`) — <what is wrong> → <concrete fix>
 
-### Verdict
+#### Verdict
 <pass | needs work> — <1–2 sentence summary>. Lowest applicable metric: <x>/10.
 ```

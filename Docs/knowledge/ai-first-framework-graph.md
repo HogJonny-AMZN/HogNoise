@@ -375,7 +375,7 @@ flowchart LR
 | **Decision backstop** (`decision-backstop`) | rule | HS | More than eight logged decisions means split the PR or stop for review. |
 | **Pending-review queue** (`pending-review`) | artifact | S | A queue of two-way decisions made outside a PR, failing the build above a threshold. |
 | **The merge is the review** (`owner-merges`) | rule | HLS | A person on the roster merges, their own work included, and reads the decisions table; the assistant never merges; a decision not in the table was not reviewed. |
-| **Significant increment** (`significant-increment`) | concept | HS | A change large or structural enough to earn the deliberate review (a new module or tool, a contract change, about 200 changed lines). |
+| **Significant increment** (`significant-increment`) | concept | HS | A pull request whose review tier is significant (200 or more changed lines by hand, a new tool, or raised by a person): the deliberate review, and a second AI reviewer encouraged. |
 
 ## Rule: The standing rules, the vocabulary and the failure ledger
 
@@ -738,4 +738,4 @@ flowchart LR
 | **PR template** (`pr-template`) | artifact | HS | The close-out record: board line, what changed, verified, decisions, wrong along the way, review, not covered, checklist. |
 | **Skill** (`skill`) | artifact | HS | A plain-markdown procedure done twice, which an agent invokes. |
 | **Deliberate review** (`deliberate-review`) | ritual | HS | A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar. |
-| **Automated review assessment** (`automated-review`) | ritual | HLS | Every automated review finding is verified against source, fixed or refuted with evidence, and answered on its thread. |
+| **Automated review assessment** (`automated-review`) | ritual | HLS | Every review that comes, asked for or not, is posted and remedied: each finding verified against source, fixed or declined with a reason, and every thread answered; the automated review is asked for once on a significant pull request. |

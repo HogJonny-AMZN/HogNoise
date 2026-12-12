@@ -58,6 +58,9 @@ RULESET = ".github/rulesets/default-branch.json"
 HOST = "github.com"
 #: Seconds ``git`` or ``gh`` may take before it counts as not answering; the limit holds for its child processes.
 TIMEOUT = 30
+#: A ruleset rule that asks the forge's automated review on every pull request; refused, since a review is asked for
+#: by ``review_policy.py request`` on a ``significant`` pull request only (0.15.4).
+AUTOMATED_REVIEW_RULE = "copilot_code_review"
 #: The parts of a ruleset that are compared.
 COMPARED = ("target", "enforcement", "conditions", "bypass_actors", "rules")
 #: The fields the forge adds at the top of a ruleset it is given (read back from a real one, 2026-12-06). None is
@@ -128,6 +131,8 @@ class Checked:
     differs: bool
     unreported: tuple[str, ...]
     uncompared: bool = False
+    #: An automated-review rule in the file or in force on the default branch (0.15.4): exit 1.
+    automated_review: bool = False
 
 
 # -------------------------------------------------------------------------
@@ -624,7 +629,49 @@ def check(run: Runner, root: Path, data: dict[str, Any], repo: str, say: Say, *,
                 f"{_quoted(context)} is required and {where} at {sha[:7]} has no check of that name: "
                 "with this ruleset on, such a commit cannot merge"
             )
-    return Checked(ruleset_id, differs, tuple(unreported), uncompared)
+    automated = review_rules(run, data, repo, say)
+    return Checked(ruleset_id, differs, tuple(unreported), uncompared, automated)
+
+
+def _review_rules_in(data: dict[str, Any]) -> list[dict[str, Any]]:
+    return [r for r in data.get("rules", []) if isinstance(r, dict) and r.get("type") == AUTOMATED_REVIEW_RULE]
+
+
+def review_rules(run: Runner, data: dict[str, Any], repo: str, say: Say) -> bool:
+    """Whether an automated-review rule is in the file or in force on the default branch, each one said.
+
+    :raises Stop: exit 2 when the forge cannot give the branch's rules."""
+    found = False
+    if _review_rules_in(data):
+        say(
+            f"{RULESET} has a rule of type {AUTOMATED_REVIEW_RULE}, which asks the automated review on every pull "
+            "request: remove it; a review is asked for by tools/review_policy.py request"
+        )
+        found = True
+    default = _one_line(_api(run, f"repos/{repo}", "--jq", ".default_branch"), "the default branch")
+    answer = _api(run, f"repos/{repo}/rules/branches/{quote(default, safe='')}", "--paginate")
+    pages, at, decoder = [], 0, json.JSONDecoder()  # --paginate prints one array a page, back to back
+    try:
+        while answer[at:].strip():
+            at += len(answer[at:]) - len(answer[at:].lstrip())
+            page, at = decoder.raw_decode(answer, at)
+            pages.append(page)
+    except ValueError as e:
+        raise _bad("its rules for the default branch are not JSON", answer) from e
+    if not pages:  # --paginate prints [] for no rules, so nothing at all is no answer
+        raise _bad("it gave no answer for the default branch's rules", answer)
+    rules = [r for page in pages for r in (page if isinstance(page, list) else [None])]
+    if not all(isinstance(r, dict) for r in rules):
+        raise _bad("its rules for the default branch are not a list of rules", answer)
+    for rule in rules:
+        if rule.get("type") == AUTOMATED_REVIEW_RULE:
+            say(
+                f"a rule of type {AUTOMATED_REVIEW_RULE} is in force on {_quoted(default)}: ruleset "
+                f"{_text(rule.get('ruleset_id'))} from {_text(rule.get('ruleset_source'))}; "
+                "remove it there (a person's step)"
+            )
+            found = True
+    return found
 
 
 def _confirmed(repo: str, stdin: TextIO | None, say: Say) -> bool:
@@ -663,6 +710,12 @@ def apply(
     """``--apply``: ``--check``'s steps, then the file sent to the forge and read back; the exit code.
 
     :raises Stop: exit 2 when a step could not tell, or the forge refused the write."""
+    if _review_rules_in(data):
+        say(
+            f"nothing was sent: {RULESET} has a rule of type {AUTOMATED_REVIEW_RULE}, which asks the automated review "
+            "on every pull request. Remove it from the file first"
+        )
+        return 1
     found = check(run, root, data, repo, say, hint=False)
     if (found.unreported or found.uncompared) and not force:
         say(
@@ -748,7 +801,7 @@ def main(
         if args.apply:
             return apply(run, args.root, text, data, repo, say, stdin=stdin, yes=args.yes, force=args.force)
         found = check(run, args.root, data, repo, say)
-        if found.differs or found.unreported:
+        if found.differs or found.unreported or found.automated_review:
             return 1
         say(f'the ruleset "{data["name"]}" is in place on {repo}')
         return 0

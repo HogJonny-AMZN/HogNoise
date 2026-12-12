@@ -41,10 +41,18 @@ ANSWERS = {
     "hygiene": [],
 }
 #: A small manifest: two managed tools (one in a module a repository may turn off), a dated parametrised note, a
-#: parametrised entry file, a hook without a suffix, and project-owned seeds.
+#: parametrised entry file, a hook without a suffix, and project-owned seeds. ``python-uv`` also holds
+#: ``tools/log_setup.py``, which every payload here has, so a release that drops ``tools/two.py`` leaves the module
+#: with a file, as a real payload's manifest must (a rule matching no file is refused, and the sync check reports a
+#: module that is on with none of its files, #483).
 MANIFEST = """
 [[rule]]
 pattern = "tools/two.py"
+module = "python-uv"
+kind = "managed"
+
+[[rule]]
+pattern = "tools/log_setup.py"
 module = "python-uv"
 kind = "managed"
 

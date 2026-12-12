@@ -1273,6 +1273,28 @@ def test_read_lock_refuses_one_it_cannot_read(tmp_path: Path) -> None:
         ini.read_lock(tmp_path)
 
 
+def test_parse_lock_reads_text_as_read_lock_reads_the_file(tmp_path: Path) -> None:
+    """A lock read from git, as ``review_policy.py`` reads it, gives what the file on disk gives."""
+    text = json.dumps({"template_version": "1.2.3", "files": {"a.md": ini.lock_hash(b"x")}})
+    (tmp_path / "framework.lock").write_text(text, encoding="utf-8")
+    assert ini.parse_lock(text, "HEAD:framework.lock") == ini.read_lock(tmp_path)
+    with pytest.raises(fc.ConfigError, match="HEAD:framework.lock"):
+        ini.parse_lock("{not json", "HEAD:framework.lock")
+    with pytest.raises(fc.ConfigError):
+        ini.parse_lock(json.dumps({"template_version": "1", "files": {"../a": "0" * 64}}), "x")
+
+
+def test_parse_manifest_reads_text_as_load_manifest_reads_the_file(tmp_path: Path) -> None:
+    text = '[[rule]]\npattern = "a/*.md"\nmodule = "core"\nkind = "project-owned"\n'
+    path = tmp_path / "m.toml"
+    path.write_text(text, encoding="utf-8")
+    assert ini.parse_manifest(text, "HEAD:m.toml") == ini.load_manifest(path)
+    with pytest.raises(ini.ManifestError, match="HEAD:m.toml"):
+        ini.parse_manifest(text.replace("project-owned", "weird"), "HEAD:m.toml")
+    with pytest.raises(ini.ManifestError):
+        ini.parse_manifest("not = [valid", "HEAD:m.toml")
+
+
 # ---- Copilot's review: create_only is one step, and a symlink is never replaced by it
 def test_create_only_writes_a_new_file_and_leaves_no_temporary(tmp_path: Path) -> None:
     dest = tmp_path / "sub" / "new.txt"

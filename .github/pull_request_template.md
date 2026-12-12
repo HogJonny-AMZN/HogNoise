@@ -1,7 +1,7 @@
 <!--
 Title: what is now true -- e.g. "Rate limiter: requests over the limit are refused with a retry hint (plan task 3)".
 Branch: type/<slug> (feat, fix, docs, chore). A person on the roster merges and deletes the branch.
-Delete any section that has nothing in it.
+Delete any section that has nothing in it, but never *Review*.
 Every pull request, issue and file mentioned here is a link that opens: a file by its address on this branch, never a
 relative path, which a description does not resolve (Docs/standards/workflow.md, "Every reference is a link that opens").
 -->
@@ -45,9 +45,12 @@ too big: split it. One-way doors do not belong here; they stop work and get aske
 ## Review
 
 <!--
-Significant increments only (Docs/standards/definition-of-done.md, "When the deliberate review runs"). Paste the score
-table from the deliberate-review skill, then each finding as fixed, or declined with the reason. The automated review runs on
-every push; this is the deliberate one.
+Never delete this section, whatever the tier (Docs/standards/definition-of-done.md, "Which review runs"). Start with
+`Tier: <tier> (<the reason tools/review_policy.py tier gives>)`, then `raised: <why>` when a person raised it, then
+`Reviewers:` and each that gave a review: deliberate review, automated review, another model by name; `no AI review` on
+the none tier; `owed` until the deliberate review is posted. Say in a few words when an automated review asked for
+refused or had not come by the merge. Then, for ordinary and significant, the deliberate-review skill's score table, each
+finding fixed or declined with the reason, and a reviewer not on the forge with its findings under its name.
 -->
 
 ## Not covered
@@ -67,8 +70,8 @@ session ends): name its number.
       row, and each new design, spec or plan ends with a `## Terms introduced` section (or says None)
 - [ ] Docs match reality, as the definition of done lists them: the board, the plan task, the spec, the journal, the handoff,
       the ledger if the process failed
-- [ ] Review: the deliberate review run and its findings answered above, **or** this increment is not significant under the
-      rule, and *Review* says why
+- [ ] Review: `tools/review_policy.py tier` run, its tier's review posted, every finding answered, and
+      `tools/review_policy.py remedied` passes
 - [ ] Error paths: code here that reads the filesystem, runs a subprocess, calls the network or parses text it did
       not write has a test for each case of `Docs/standards/testing.md`'s *Error paths* that applies, or *Verified*
       names the case and why not (the review's *Error paths* table, where it ran)

@@ -23,7 +23,7 @@ design is a hand-written lock of what was discussed and decided; the spec and th
 | 2 | **Spec** | One increment's exact deliverable, interfaces, acceptance gate, out of scope | `Docs/superpowers/specs/` | Accepted by a person on the roster |
 | 3 | **Plan** (the `write-a-plan` skill) | Ordered tasks with checkboxes, each small enough to verify | `Docs/superpowers/plans/` | Accepted by a person on the roster |
 | 4 | **Build** (the `build-test-first` skill) | Code and tests, test-first | A branch `type/<slug>` (a worktree is optional) | `make check` green on CI |
-| 5 | **Review** | The automated review on every push; the deliberate review on a significant increment | The pull request | Findings fixed or declined with a reason |
+| 5 | **Review** | The deliberate review on an `ordinary` or `significant` pull request, a second AI reviewer encouraged on a `significant` one, and every review posted and remedied | The pull request | Findings fixed or declined with a reason |
 | 6 | **Close out** | Plan task ticked with its verification, spec amended, journal, handoff, board | Per [definition-of-done.md](definition-of-done.md) | The docs check green |
 | 7 | **Merge** | The increment on the default branch | The forge | **A person on the roster merges and deletes the branch** (their own work included; with more than one person on the roster, ask another for a review first) |
 

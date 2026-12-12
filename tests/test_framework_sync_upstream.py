@@ -52,9 +52,16 @@ ANSWERS = {
     "signoff": True,
     "hygiene": [],
 }
+#: ``python-uv`` also holds ``tools/framework_config.py``, which every payload here has, so a release that drops
+#: ``tools/two.py`` leaves the module with a file, as a real payload's manifest must (#483).
 MANIFEST = """
 [[rule]]
 pattern = "tools/two.py"
+module = "python-uv"
+kind = "managed"
+
+[[rule]]
+pattern = "tools/framework_config.py"
 module = "python-uv"
 kind = "managed"
 

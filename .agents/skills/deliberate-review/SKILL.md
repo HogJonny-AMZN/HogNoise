@@ -19,7 +19,7 @@ It reviews against two inputs:
    cannot go stale here).
 2. **The rubric** in [`references/rubric.md`](references/rubric.md): ten metrics, 7/10 baseline.
 
-When it runs is process, not preference: `Docs/standards/definition-of-done.md`, "When the deliberate review runs". Its
+When it runs is process, not preference: `Docs/standards/definition-of-done.md`, "Which review runs". Its
 output goes in the pull request's *Review* section.
 
 ## 1. Parse the invocation
@@ -94,4 +94,5 @@ tested only on well-formed input* and *A check that reads the filesystem, tested
 Print the scored report. The author decides each finding: **fix it, or decline it with a reason**, and for a `diff` review
 before a pull request pastes the table into the pull request's *Review* section with each finding marked. When someone else
 asked for the review, offer the fixes and apply them only on their word. A defect deferred rather than fixed becomes a tracker
-issue named under *Not covered*.
+issue named under *Not covered*. A review owed is written `Reviewers: owed` in *Review* until it is posted, and
+`tools/review_policy.py remedied` reports it.
