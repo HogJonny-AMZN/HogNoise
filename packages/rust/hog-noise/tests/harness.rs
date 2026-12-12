@@ -1,0 +1,343 @@
+//! The proof's own harness, proven before it judges the crate (the plan's Task 4): the vectors reader's refusals, the
+//! capabilities a case needs, the comparisons, and the pending list's two failures.
+
+mod common;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use common::{Verdict, capabilities, judge, load, summarise};
+use hog_noise::NoiseParams;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+/// A fresh folder under the system's temporary one, removed when dropped.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Self {
+        let path =
+            std::env::temp_dir().join(format!("hog-noise-harness-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn bytes(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+fn sha(data: &[u8]) -> String {
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// A vectors folder of one 2D point set of two points and one hog case on it; `edit` changes the manifest first.
+fn fixture(name: &str, edit: impl FnOnce(&mut Value)) -> Folder {
+    let folder = Folder::new(name);
+    let files: [(&str, Vec<f32>); 3] = [
+        ("points/x.f32", vec![1.0, 2.0]),
+        ("points/y.f32", vec![3.0, 4.0]),
+        ("hog/a.f32", vec![0.25, -0.5]),
+    ];
+    let mut digests = serde_json::Map::new();
+    for (rel, values) in &files {
+        let path = folder.0.join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, bytes(values)).unwrap();
+        digests.insert((*rel).to_owned(), json!(sha(&bytes(values))));
+    }
+    let mut manifest = json!({
+        "format": 2,
+        "point_sets": {"two": {"dims": 2, "count": 2, "axes": ["points/x.f32", "points/y.f32"]}},
+        "cases": [{"id": "hog/x/a/two", "set": "hog", "params": {"noise_type": "VALUE"}, "point_set": "two",
+                   "output": "noise", "file": "hog/a.f32", "compare": {"kind": "points", "bound": {"scale": 0.0}}}],
+        "files": digests,
+    });
+    edit(&mut manifest);
+    fs::write(
+        folder.0.join("manifest.json"),
+        serde_json::to_string(&manifest).unwrap(),
+    )
+    .unwrap();
+    folder
+}
+
+fn refusal(folder: &Path) -> String {
+    match load(folder) {
+        Ok(_) => panic!("{}: loaded, expected a refusal", folder.display()),
+        Err(e) => e,
+    }
+}
+
+#[test]
+fn the_fixture_loads_so_each_refusal_below_is_its_one_change() {
+    let folder = fixture("good", |_| {});
+    let vectors = load(&folder.0).unwrap();
+    assert_eq!(vectors.cases.len(), 1);
+    assert_eq!(vectors.cases[0].values, vec![0.25, -0.5]);
+    assert_eq!(
+        vectors.point_sets["two"].axes,
+        vec![vec![1.0, 2.0], vec![3.0, 4.0]]
+    );
+}
+
+#[test]
+fn a_manifest_of_another_format_is_refused() {
+    let folder = fixture("format", |m| m["format"] = json!(1));
+    assert!(
+        refusal(&folder.0).contains("manifest format 1, this reads 2"),
+        "{}",
+        refusal(&folder.0)
+    );
+}
+
+#[test]
+fn a_file_whose_sha256_differs_is_refused_by_name() {
+    let folder = fixture("sha", |_| {});
+    fs::write(folder.0.join("hog/a.f32"), bytes(&[0.25, -0.75])).unwrap();
+    assert_eq!(
+        refusal(&folder.0),
+        "hog/x/a/two: hog/a.f32: its sha256 does not match the manifest"
+    );
+}
+
+#[test]
+fn a_missing_file_is_missing_not_a_mismatch() {
+    let folder = fixture("missing", |_| {});
+    fs::remove_file(folder.0.join("hog/a.f32")).unwrap();
+    assert_eq!(refusal(&folder.0), "hog/x/a/two: hog/a.f32: missing");
+}
+
+#[test]
+fn a_path_that_leaves_the_folder_is_refused_before_use() {
+    for rel in [
+        "../a.f32",
+        "hog/../../a.f32",
+        "/etc/a.f32",
+        "C:/a.f32",
+        "hog\\a.f32",
+        "",
+    ] {
+        let folder = fixture("leaves", |m| {
+            m["cases"][0]["file"] = json!(rel);
+            let digest = m["files"]["hog/a.f32"].clone();
+            m["files"][rel] = digest;
+        });
+        let e = refusal(&folder.0);
+        assert!(e.contains("stays inside the folder"), "{rel:?}: {e}");
+    }
+}
+
+#[test]
+fn a_file_with_no_digest_is_refused() {
+    let folder = fixture("nodigest", |m| {
+        m["files"].as_object_mut().unwrap().remove("hog/a.f32");
+    });
+    assert_eq!(
+        refusal(&folder.0),
+        "hog/x/a/two: hog/a.f32 is named in the manifest but has no digest in files"
+    );
+}
+
+fn case_with(params: &[(&str, &str)], output: &str) -> common::Case {
+    let fields: Vec<(&str, hog_noise::ParamValue)> = params
+        .iter()
+        .map(|(k, v)| (*k, hog_noise::ParamValue::Str((*v).to_owned())))
+        .collect();
+    common::Case {
+        id: "test".into(),
+        set: "hog".into(),
+        params: NoiseParams::from_fields(&fields).unwrap(),
+        point_set: "scatter_3d".into(),
+        output: output.into(),
+        file: "x.f32".into(),
+        compare: json!({"kind": "points", "bound": {"scale": 0.0}}),
+        values: Vec::new(),
+    }
+}
+
+#[test]
+fn capabilities_name_the_noise_and_each_feature_a_case_needs() {
+    assert_eq!(
+        capabilities(&case_with(&[("noise_type", "VALUE")], "noise")),
+        ["noise:VALUE"]
+    );
+    assert_eq!(
+        capabilities(&case_with(
+            &[("noise_type", "PERLIN"), ("fractal_type", "BILLOW")],
+            "noise"
+        )),
+        ["noise:PERLIN", "fractal:BILLOW"]
+    );
+    assert_eq!(
+        capabilities(&case_with(
+            &[("domain_warp", "BASIC_GRID"), ("perturb", "GRADIENT")],
+            "warp"
+        )),
+        ["noise:OPEN_SIMPLEX2", "warp", "perturb", "output:warp"]
+    );
+    assert_eq!(
+        capabilities(&case_with(&[("noise_type", "CELLULAR")], "gradient")),
+        ["noise:CELLULAR", "output:gradient"]
+    );
+}
+
+fn on_two(compare: Value, values: Vec<f32>) -> (common::Case, common::PointSet) {
+    let mut case = case_with(&[("noise_type", "VALUE")], "noise");
+    case.compare = compare;
+    case.values = values;
+    let ps = common::PointSet {
+        name: "two".into(),
+        dims: 2,
+        count: 2,
+        axes: vec![vec![100.0, 2.0], vec![3.0, 4.0]],
+        from: None,
+    };
+    (case, ps)
+}
+
+#[test]
+fn a_hog_case_passes_bit_for_bit_and_fails_on_one_bit() {
+    let (case, ps) = on_two(
+        json!({"kind": "points", "bound": {"scale": 0.0}}),
+        vec![0.25, -0.5],
+    );
+    assert_eq!(judge(&case, &ps, &[0.25, -0.5]), Verdict::Pass);
+    let off = f32::from_bits(0.25f32.to_bits() + 1);
+    assert!(matches!(judge(&case, &ps, &[off, -0.5]), Verdict::Fail(m) if m.contains("1 of 2")));
+    assert!(
+        matches!(judge(&case, &ps, &[0.25]), Verdict::Fail(m) if m.contains("1 values, expected 2"))
+    );
+}
+
+#[test]
+fn an_original_points_case_is_judged_by_its_bound_scaled_per_point_when_it_says() {
+    let plain = json!({"kind": "points", "bound": {"scale": 0.1}});
+    let (mut case, ps) = on_two(plain, vec![0.0, 0.0]);
+    case.set = "original".into();
+    // 0.1f32 widened is a hair above 0.1, as numpy holds it too: an exact value is within
+    assert!(matches!(judge(&case, &ps, &[0.2, 0.0]), Verdict::Fail(_)));
+    assert!(
+        matches!(judge(&case, &ps, &[f32::NAN, 0.0]), Verdict::Fail(_)),
+        "NaN is past any bound"
+    );
+    // frequency 0.01 at x = 100: the first point's allowance is 0.1 * max(1, 100 * 0.01) = 0.1; at 1000 it is 1.0
+    case.compare = json!({"kind": "points", "bound": {"scale": 0.1, "coordinate_scaled": true}});
+    let wide = common::PointSet {
+        axes: vec![vec![1000.0, 2.0], vec![3.0, 4.0]],
+        ..ps
+    };
+    assert_eq!(judge(&case, &wide, &[0.9, 0.0]), Verdict::Pass);
+    assert!(matches!(judge(&case, &wide, &[0.0, 0.2]), Verdict::Fail(_)));
+}
+
+#[test]
+fn within_and_min_correlation_each_fail_on_their_own() {
+    let rule = json!({"kind": "points", "bound": {"scale": 1.0}, "within": {"scale": 0.01, "fraction": 0.5}});
+    let (mut case, ps) = on_two(rule, vec![0.0, 1.0]);
+    case.set = "original".into();
+    assert_eq!(
+        judge(&case, &ps, &[0.0, 1.5]),
+        Verdict::Pass,
+        "one of two within 0.01"
+    );
+    assert!(
+        matches!(judge(&case, &ps, &[0.5, 1.5]), Verdict::Fail(m) if m.contains("tight bound"))
+    );
+    case.compare = json!({"kind": "points", "bound": {"scale": 1.0}, "min_correlation": 0.99});
+    assert_eq!(judge(&case, &ps, &[0.1, 1.1]), Verdict::Pass);
+    assert!(
+        matches!(judge(&case, &ps, &[1.0, 0.0]), Verdict::Fail(m) if m.contains("correlation"))
+    );
+}
+
+#[test]
+fn a_shape_case_fails_on_each_of_its_checks() {
+    let (mut case, ps) = on_two(
+        json!({"kind": "shape", "range": [-1.0, 1.0]}),
+        vec![0.0, 1.0],
+    );
+    case.set = "original".into();
+    assert_eq!(judge(&case, &ps, &[0.5, -0.5]), Verdict::Pass);
+    assert!(matches!(judge(&case, &ps, &[2.0, 0.0]), Verdict::Fail(m) if m.contains("range")));
+    case.compare = json!({"kind": "shape", "finite": true});
+    assert!(
+        matches!(judge(&case, &ps, &[f32::INFINITY, 0.0]), Verdict::Fail(m) if m.contains("not finite"))
+    );
+    case.compare = json!({"kind": "shape", "mean_within": 0.1, "std_within": 10.0});
+    assert!(matches!(judge(&case, &ps, &[5.0, 6.0]), Verdict::Fail(m) if m.contains("mean")));
+    case.compare = json!({"kind": "shape", "std_within": 0.1});
+    assert!(matches!(judge(&case, &ps, &[-5.0, 5.0]), Verdict::Fail(m) if m.contains("std")));
+    case.compare = json!({"kind": "shape", "std_ratio": [0.9, 1.1]});
+    assert!(matches!(judge(&case, &ps, &[0.0, 3.0]), Verdict::Fail(m) if m.contains("std ratio")));
+}
+
+#[test]
+fn an_advisory_case_never_fails_but_a_wrong_length_does() {
+    let (mut case, ps) = on_two(json!({"kind": "advisory"}), vec![0.0, 1.0]);
+    case.set = "original".into();
+    assert!(matches!(
+        judge(&case, &ps, &[100.0, -100.0]),
+        Verdict::Advisory(_)
+    ));
+    assert!(matches!(judge(&case, &ps, &[0.0]), Verdict::Fail(_)));
+}
+
+#[test]
+fn a_stale_pending_entry_fails() {
+    let results = vec![(
+        "a".to_owned(),
+        Verdict::Unsupported(vec!["noise:CELLULAR".into()]),
+    )];
+    let summary = summarise(&results, &["noise:CELLULAR", "perturb"]);
+    assert_eq!(
+        summary.failures,
+        ["pending.rs lists perturb, and no case is refused for it: remove it"]
+    );
+    assert!(summarise(&results, &["noise:CELLULAR"]).failures.is_empty());
+}
+
+#[test]
+fn an_unsupported_case_without_a_pending_capability_fails() {
+    let results = vec![
+        (
+            "a".to_owned(),
+            Verdict::Unsupported(vec!["noise:CELLULAR".into(), "warp".into()]),
+        ),
+        ("b".to_owned(), Verdict::Unsupported(Vec::new())),
+    ];
+    let summary = summarise(&results, &["noise:CELLULAR"]);
+    assert_eq!(
+        summary.failures,
+        [
+            "a: refused for warp, which pending.rs does not list",
+            "b: refused as unsupported, naming no capability",
+        ]
+    );
+}
+
+#[test]
+fn the_summary_counts_each_verdict_and_lists_each_failure() {
+    let results = vec![
+        ("a".to_owned(), Verdict::Pass),
+        ("b".to_owned(), Verdict::Fail("2 of 4 points".into())),
+        ("c".to_owned(), Verdict::Advisory("max abs 1e-3".into())),
+        (
+            "d".to_owned(),
+            Verdict::Unsupported(vec!["noise:CELLULAR".into()]),
+        ),
+    ];
+    let summary = summarise(&results, &["noise:CELLULAR"]);
+    assert_eq!(summary.line(), "1 pass, 1 fail, 1 advisory, 1 unsupported");
+    assert_eq!(summary.failures, ["b: 2 of 4 points"]);
+}

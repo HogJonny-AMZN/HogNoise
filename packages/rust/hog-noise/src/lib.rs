@@ -6,7 +6,10 @@
 #![forbid(unsafe_code)]
 
 pub mod params;
+pub mod sampler;
 pub mod tables;
+
+pub use sampler::{LengthError, Sampler};
 
 pub use params::{
     CellularDistance, CellularReturn, DomainWarpType, ErrorKind, FractalType, NoiseParams,

@@ -98,14 +98,14 @@ Answers *The interface* (enums, `NoiseParams`, `ParamValue`, `ParamsError`, the 
 
 Answers *The proof* and R3, R7.
 
-- [ ] Test first, in `tests/common/mod.rs`'s own `#[cfg(test)]` module or a `tests/harness.rs`: the reader refuses
+- [x] *(`tests/harness.rs`, 15 tests, against a stub of the shapes: `15 failed`; then four expectations corrected, three to the case id the message now leads with and one to an exactly representable value, since `0.1f32` widened is past a bound of 0.1, as numpy holds it too; then `15 passed`. A sampler test that passed at once was removed as proving nothing. Differs from the names above: `Verdict::Unsupported` carries the capabilities it was refused for, so the stale and unlisted checks can name them.)* Test first, in `tests/common/mod.rs`'s own `#[cfg(test)]` module or a `tests/harness.rs`: the reader refuses
   a manifest whose `format` is not 2, a file whose sha256 differs (naming it), a path that leaves `vectors/` (`..`, an
   absolute path), and a missing file (as missing, not as a mismatch); `capabilities` gives the right list for one case
   of each kind; a stale pending entry fails; a case that is `Unsupported` without a pending capability fails.
-- [ ] The reader, the three comparisons (`points` with `scale`, `coordinate_scaled`, `min_correlation` and `within`
+- [x] *(Each check's own branches are among the 15; NaN counts as past a bound, as in `conformance.py`.)* The reader, the three comparisons (`points` with `scale`, `coordinate_scaled`, `min_correlation` and `within`
   as `vectors/README.md` defines them; `shape`; `advisory`), grid cases through `sample_grid` with `from`'s `start`,
   `shape`, `scales` and `order`, and `tests/vectors.rs` printing a count per verdict.
-- [ ] `src/sampler.rs` with `Sampler::new` refusing every capability, and `PENDING` listing them all. `cargo test`
+- [x] *(`vectors: 782 cases: 0 pass, 0 fail, 0 advisory, 782 unsupported`, no entry stale, in debug and release; clippy clean.)* `src/sampler.rs` with `Sampler::new` refusing every capability, and `PENDING` listing them all. `cargo test`
   passes, with every case unsupported.
 
 ### Task 5: the hash, Value and Perlin, the 3D transforms: the first bits
