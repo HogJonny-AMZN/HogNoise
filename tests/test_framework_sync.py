@@ -10,8 +10,10 @@ initialiser cannot disagree about what "as locked" means.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -518,3 +520,190 @@ def test_a_value_error_from_any_read_of_a_locked_file_is_unreadable_and_the_othe
         monkeypatch.setattr(Path, "read_bytes", read_bytes)
     found = fs.check(root)
     assert [(f.rule, f.path) for f in found] == [("edited", "AGENTS.md"), ("unreadable", "tools/one.py")]
+
+
+# ---- a module that is on, with none of its managed files locked (#483)
+MANIFEST = """[[rule]]
+pattern = "tools/render_process_map.py"
+module = "process-map"
+kind = "managed"
+
+[[rule]]
+pattern = "Docs/knowledge/*"
+module = "process-map"
+kind = "project-owned"
+
+[[rule]]
+pattern = "apps/*"
+module = "specimens"
+kind = "project-owned"
+
+[[rule]]
+pattern = "*"
+module = "core"
+kind = "managed"
+"""
+
+
+def _with_modules(root: Path, on: tuple[str, ...], overrides: tuple[tuple[str, str], ...] = ()) -> Path:
+    """Rewrite ``framework.toml`` with ``on`` switched on, beside the fixture's own modules."""
+    modules = dict(fc.parse_framework(_toml(root)).modules)
+    modules.update({name: "on" for name in on})
+    text = fc.dump_framework(
+        fc.parse_framework(
+            {
+                "framework": {"template_version": "0.1.0"},
+                "modules": modules,
+                "harnesses": {"enabled": []},
+                "checks": {"handoff_max_lines": 150},
+                "overrides": [{"target": t, "reason": r} for t, r in overrides],
+            }
+        )
+    )
+    (root / "framework.toml").write_text(text, encoding="utf-8")
+    return root
+
+
+def _toml(root: Path) -> dict[str, object]:
+    import tomllib
+
+    return tomllib.loads((root / "framework.toml").read_text(encoding="utf-8"))
+
+
+def _locked_manifest(tmp_path: Path, extra: dict[str, str] | None = None, manifest: str = MANIFEST) -> Path:
+    return _repo(tmp_path, {**FILES, ini.MANIFEST_NAME: manifest, **(extra or {})})
+
+
+def test_a_module_on_with_none_of_its_managed_files_locked_is_found_and_names_the_procedure(tmp_path: Path) -> None:
+    root = _with_modules(_locked_manifest(tmp_path), ("process-map",))
+    (found,) = fs.check(root)
+    assert (found.rule, found.path) == ("module-absent", "framework.toml")
+    assert "process-map" in found.detail and "Turning a module on" in found.detail
+
+
+def test_a_module_on_with_one_of_its_managed_files_locked_is_not_found(tmp_path: Path) -> None:
+    root = _locked_manifest(tmp_path, {"tools/render_process_map.py": "print('map')\n"})
+    assert _check(_with_modules(root, ("process-map",))) == []
+
+
+def test_a_module_that_is_off_or_planned_needs_none_of_its_files(tmp_path: Path) -> None:
+    root = _locked_manifest(tmp_path)
+    assert fc.parse_framework(_toml(root)).modules.get("process-map") == "planned"
+    assert _check(root) == []
+
+
+def test_a_module_whose_rules_are_all_project_owned_is_not_checked(tmp_path: Path) -> None:
+    assert _check(_with_modules(_locked_manifest(tmp_path), ("specimens",))) == []
+
+
+def test_a_locked_file_counts_for_the_first_rule_that_matches_it_as_init_classifies(tmp_path: Path) -> None:
+    manifest = MANIFEST.replace('[[rule]]\npattern = "tools/render_process_map.py"', '[[rule]]\npattern = "tools/x.py"')
+    manifest = '[[rule]]\npattern = "tools/x.py"\nmodule = "core"\nkind = "managed"\n\n' + manifest
+    root = _locked_manifest(tmp_path, {"tools/x.py": "x = 1\n"}, manifest)
+    (found,) = fs.check(_with_modules(root, ("process-map",)))
+    assert found.rule == "module-absent"
+
+
+def test_each_module_on_without_its_files_is_its_own_finding(tmp_path: Path) -> None:
+    manifest = MANIFEST + '\n[[rule]]\npattern = "lanes/*"\nmodule = "lanes"\nkind = "managed"\n'
+    root = _with_modules(_locked_manifest(tmp_path, manifest=manifest), ("process-map", "lanes"))
+    found = fs.check(root)
+    assert [(f.rule, f.path) for f in found] == [("module-absent", "framework.toml")] * 2
+    assert "lanes" in found[0].detail and "process-map" in found[1].detail
+
+
+def test_a_locked_manifest_that_cannot_be_read_as_one_is_a_finding_never_a_pass(tmp_path: Path) -> None:
+    reason = "the project keeps its own manifest; rule: framework-manifest.toml is the template's"
+    root = _locked_manifest(tmp_path)
+    (root / ini.MANIFEST_NAME).write_text("[[rule]]\npattern = 1\n", encoding="utf-8")
+    found = fs.check(_with_modules(root, ("process-map",), ((ini.MANIFEST_NAME, reason),)))
+    assert [(f.rule, f.path) for f in found] == [("unreadable", ini.MANIFEST_NAME)]
+    assert "no module was checked" in found[0].detail
+
+
+def test_an_edited_manifest_that_cannot_be_read_is_one_finding_not_two(tmp_path: Path) -> None:
+    root = _with_modules(_locked_manifest(tmp_path), ("process-map",))
+    (root / ini.MANIFEST_NAME).write_text("not toml [", encoding="utf-8")
+    assert [(f.rule, f.path) for f in fs.check(root)] == [("edited", ini.MANIFEST_NAME)]
+
+
+def test_a_manifest_deleted_under_an_override_skips_the_module_check_without_a_finding(tmp_path: Path) -> None:
+    reason = "the project keeps no manifest; rule: framework-manifest.toml is the template's"
+    root = _locked_manifest(tmp_path)
+    (root / ini.MANIFEST_NAME).unlink()
+    assert _check(_with_modules(root, ("process-map",), ((ini.MANIFEST_NAME, reason),))) == []
+
+
+def test_a_lock_without_a_manifest_has_no_module_check(tmp_path: Path) -> None:
+    assert _check(_with_modules(_repo(tmp_path), ("process-map",))) == []
+
+
+def test_the_command_line_exits_one_on_a_module_without_its_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _with_modules(_locked_manifest(tmp_path), ("process-map",))
+    assert fs.main(["--check", "--root", str(root)]) == 1
+    assert "[module-absent] framework.toml" in capsys.readouterr().out
+
+
+PROJECT = {
+    "name": "Example Project",
+    "slug": "example-project",
+    "owner": {"name": "Ada Example", "email": "ada@example.org"},
+    "default_branch": "main",
+    "signoff": True,
+    "hygiene": [],
+}
+
+
+KEEP_MANIFEST = "the project keeps its own manifest; rule: framework-manifest.toml is the template's"
+
+
+def test_a_pattern_with_the_day_token_matches_the_rendered_file_it_locked(tmp_path: Path) -> None:
+    manifest = '[[rule]]\npattern = "notes/{{today}}.md"\nmodule = "process-map"\nkind = "parametrised"\n\n' + MANIFEST
+    root = _locked_manifest(tmp_path, {"notes/2026-10-15.md": "# notes\n"}, manifest)
+    assert _check(_with_modules(root, ("process-map",))) == []
+
+
+def test_a_pattern_with_the_slug_placeholders_matches_the_rendered_file_it_locked(tmp_path: Path) -> None:
+    manifest = (
+        '[[rule]]\npattern = "notes/your-project-name.md"\nmodule = "process-map"\nkind = "parametrised"\n\n'
+        '[[rule]]\npattern = "lanes/your_project_name.md"\nmodule = "lanes"\nkind = "parametrised"\n\n' + MANIFEST
+    )
+    files = {"notes/example-project.md": "# notes\n", "lanes/example_project.md": "# lanes\n"}
+    root = _locked_manifest(tmp_path, files, manifest)
+    (root / "project.json").write_text(json.dumps(PROJECT), encoding="utf-8")
+    assert _check(_with_modules(root, ("process-map", "lanes"))) == []
+
+
+def test_without_a_readable_project_json_the_placeholders_are_matched_as_written(tmp_path: Path) -> None:
+    manifest = '[[rule]]\npattern = "notes/your-project-name.md"\nmodule = "process-map"\nkind = "parametrised"\n\n'
+    root = _locked_manifest(tmp_path, {"notes/your-project-name.md": "# notes\n"}, manifest + MANIFEST)
+    (root / "project.json").write_text("{not json", encoding="utf-8")
+    assert _check(_with_modules(root, ("process-map",))) == []
+
+
+def test_a_folder_in_place_of_the_manifest_is_unreadable_not_read(tmp_path: Path) -> None:
+    root = _locked_manifest(tmp_path)
+    (root / ini.MANIFEST_NAME).unlink()
+    (root / ini.MANIFEST_NAME).mkdir()
+    found = fs.check(_with_modules(root, ("process-map",), ((ini.MANIFEST_NAME, KEEP_MANIFEST),)))
+    assert [(f.rule, f.path) for f in found] == [("unreadable", ini.MANIFEST_NAME)]
+    assert "not a regular file" in found[0].detail
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a named pipe needs os.mkfifo, which this system lacks")
+def test_a_named_pipe_in_place_of_the_manifest_is_unreadable_and_never_waited_on(tmp_path: Path) -> None:
+    root = _locked_manifest(tmp_path)
+    (root / ini.MANIFEST_NAME).unlink()
+    os.mkfifo(root / ini.MANIFEST_NAME)
+    _with_modules(root, ("process-map",), ((ini.MANIFEST_NAME, KEEP_MANIFEST),))
+    result: list[list[fs.Finding]] = []
+    worker = threading.Thread(target=lambda: result.append(fs.check(root)), daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    if worker.is_alive():  # unblock the reader so the daemon thread can end, then fail
+        with open(root / ini.MANIFEST_NAME, "w", encoding="utf-8"):
+            pass
+        pytest.fail("the check waited on a named pipe in place of the manifest")
+    assert [(f.rule, f.path) for f in result[0]] == [("unreadable", ini.MANIFEST_NAME)]

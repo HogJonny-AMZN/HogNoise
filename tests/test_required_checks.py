@@ -83,6 +83,7 @@ class Forge:
             "toplevel": None,  # None: the folder git was run in, as the top of its repository
             "post": LIVE_TEXT,
             "put": LIVE_TEXT,
+            "branch_rules": "[]\n",
         }
         self.answers.update(answers)
         self.calls: list[tuple[list[str], dict]] = []
@@ -102,6 +103,8 @@ class Forge:
             return "runs"
         if "/commits/" in path:
             return "commit"
+        if "/rules/branches/" in path:
+            return "branch_rules"
         if "/rulesets?" in path:
             return "list"
         if "/rulesets/" in path:
@@ -780,7 +783,8 @@ def test_a_file_that_requires_no_check_compares_no_legs(tmp_path: Path) -> None:
     data = {**FILE, "rules": FILE["rules"][:2]}
     forge = Forge(ruleset=changed(rules=LIVE["rules"][:2]))
     assert go(repo(tmp_path, json.dumps(data)), forge) == 0
-    assert forge.sent("runs") == [] and forge.sent("default") == []
+    # No commit is read to compare legs; the default branch is still read, for its rules in force (0.15.4).
+    assert forge.sent("runs") == [] and forge.sent("commit") == [] and forge.sent("pr") == []
 
 
 def test_every_step_runs_and_each_finding_is_printed(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -1196,3 +1200,69 @@ def test_git_is_run_without_an_inherited_git_dir_or_work_tree(tmp_path: Path, mo
     assert go(repo(tmp_path), forge) == 0
     gits = [kwargs["env"] for argv, kwargs in forge.calls if argv[0] == "git"]
     assert gits and all("GIT_DIR" not in env and "GIT_WORK_TREE" not in env for env in gits)
+
+
+# ---- an automated-review rule is refused, in the file and on the branch (0.15.4)
+#: A ruleset's automated-review rule, as Job_Orchestrator's ruleset holds it (read 2026-12-11), its parameters trimmed.
+REVIEW_RULE = {
+    "type": "copilot_code_review",
+    "parameters": {"review_on_push": False, "review_draft_pull_requests": False},
+}
+#: What the forge gives for a branch's rules in force, one of them that rule.
+BRANCH_RULES = json.dumps(
+    [{**REVIEW_RULE, "ruleset_source_type": "Repository", "ruleset_source": "acme/widget", "ruleset_id": 42}]
+)
+
+
+def with_review_rule() -> str:
+    data = copy.deepcopy(FILE)
+    data["rules"].append(REVIEW_RULE)
+    return json.dumps(data, indent=2) + "\n"
+
+
+def test_check_names_an_automated_review_rule_in_the_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert go(repo(tmp_path, with_review_rule()), Forge()) == 1
+    assert rc.AUTOMATED_REVIEW_RULE in capsys.readouterr().out
+
+
+def test_apply_refuses_an_automated_review_rule_and_sends_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = Forge()
+    assert go(repo(tmp_path, with_review_rule()), forge, "--apply", "--yes", "--force") == 1
+    assert forge.writes() == []
+    assert rc.AUTOMATED_REVIEW_RULE in capsys.readouterr().out
+
+
+def test_print_gives_a_file_with_the_rule_as_it_is(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    text = with_review_rule()
+    assert go(repo(tmp_path, text), Forge(), "--print") == 0
+    assert capsys.readouterr().out.startswith(text)
+
+
+def test_check_names_an_automated_review_rule_on_the_branch(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    forge = Forge(branch_rules=BRANCH_RULES)
+    assert go(repo(tmp_path), forge) == 1
+    out = capsys.readouterr().out
+    assert rc.AUTOMATED_REVIEW_RULE in out and "acme/widget" in out and "42" in out
+    (call,) = [argv for argv, _ in forge.sent("branch_rules")]
+    assert "repos/acme/widget/rules/branches/main" in call
+
+
+def test_the_branch_rules_are_read_on_every_page(tmp_path: Path) -> None:
+    forge = Forge(branch_rules=json.dumps([{"type": "pull_request", "ruleset_id": 7}]) + BRANCH_RULES)
+    assert go(repo(tmp_path), forge) == 1
+
+
+def test_a_branch_with_no_automated_review_rule_is_unchanged(tmp_path: Path) -> None:
+    forge = Forge(branch_rules=json.dumps([{"type": "pull_request", "ruleset_id": 7}]))
+    assert go(repo(tmp_path), forge) == 0
+
+
+def test_the_branch_rules_unreadable_is_could_not_tell(tmp_path: Path) -> None:
+    assert go(repo(tmp_path), Forge(branch_rules=http(500, "Server Error"))) == 2
+    assert go(repo(tmp_path), Forge(branch_rules="{not json")) == 2
+
+
+def test_an_empty_answer_for_the_branch_rules_is_could_not_tell(tmp_path: Path) -> None:
+    assert go(repo(tmp_path), Forge(branch_rules="")) == 2

@@ -80,7 +80,7 @@
     {"id": "decision-backstop", "kind": "rule", "layer": "decision", "label": "Decision backstop", "seen": "HS", "summary": "More than eight logged decisions means split the PR or stop for review."},
     {"id": "pending-review", "kind": "artifact", "layer": "decision", "label": "Pending-review queue", "seen": "S", "summary": "A queue of two-way decisions made outside a PR, failing the build above a threshold."},
     {"id": "owner-merges", "kind": "rule", "layer": "decision", "label": "The merge is the review", "seen": "HLS", "summary": "A person on the roster merges, their own work included, and reads the decisions table; the assistant never merges; a decision not in the table was not reviewed."},
-    {"id": "significant-increment", "kind": "concept", "layer": "decision", "label": "Significant increment", "seen": "HS", "summary": "A change large or structural enough to earn the deliberate review (a new module or tool, a contract change, about 200 changed lines)."},
+    {"id": "significant-increment", "kind": "concept", "layer": "decision", "label": "Significant increment", "seen": "HS", "summary": "A pull request whose review tier is significant (200 or more changed lines by hand, a new tool, or raised by a person): the deliberate review, and a second AI reviewer encouraged."},
 
     {"id": "standard", "kind": "artifact", "layer": "rule", "label": "Standard", "seen": "HLS", "summary": "A single-source topic file stating one family of rules, with the check that holds each."},
     {"id": "definition-of-done", "kind": "artifact", "layer": "rule", "label": "Definition of done", "seen": "HLS", "summary": "What ends an increment: the checks green and the repository's account of itself still true."},
@@ -137,7 +137,7 @@
     {"id": "pr-template", "kind": "artifact", "layer": "mechanics", "label": "PR template", "seen": "HS", "summary": "The close-out record: board line, what changed, verified, decisions, wrong along the way, review, not covered, checklist."},
     {"id": "skill", "kind": "artifact", "layer": "mechanics", "label": "Skill", "seen": "HS", "summary": "A plain-markdown procedure done twice, which an agent invokes."},
     {"id": "deliberate-review", "kind": "ritual", "layer": "mechanics", "label": "Deliberate review", "seen": "HS", "summary": "A fresh-eyes subagent scores the diff against the repository's standards and a rubric, 7 of 10 as the bar."},
-    {"id": "automated-review", "kind": "ritual", "layer": "mechanics", "label": "Automated review assessment", "seen": "HLS", "summary": "Every automated review finding is verified against source, fixed or refuted with evidence, and answered on its thread."}
+    {"id": "automated-review", "kind": "ritual", "layer": "mechanics", "label": "Automated review assessment", "seen": "HLS", "summary": "Every review that comes, asked for or not, is posted and remedied: each finding verified against source, fixed or declined with a reason, and every thread answered; the automated review is asked for once on a significant pull request."}
   ],
   "edges": [
     {"from": "entry-file", "to": "handoff", "relation": "reads"},

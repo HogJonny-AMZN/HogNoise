@@ -144,8 +144,17 @@ class Plan:
 def load_manifest(path: Path) -> tuple[Rule, ...]:
     """Read and validate a ``framework-manifest.toml``; raises ``ManifestError``."""
     try:
-        data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError, RecursionError) as e:
+        text = Path(path).read_text(encoding="utf-8")
+    except (OSError, ValueError) as e:
+        raise ManifestError(f"{path}: cannot be read: {e}") from e
+    return parse_manifest(text, str(path))
+
+
+def parse_manifest(text: str, path: str) -> tuple[Rule, ...]:
+    """Validate a manifest's text, read from disk or from git; ``path`` names it in errors. Raises ``ManifestError``."""
+    try:
+        data = tomllib.loads(text)
+    except (ValueError, RecursionError) as e:
         raise ManifestError(f"{path}: cannot be read: {e}") from e
     if set(data) - {"rule"} or not isinstance(data.get("rule"), list):
         raise ManifestError(f"{path}: must hold only [[rule]] tables")
@@ -323,7 +332,20 @@ def read_lock(target: Path) -> tuple[str, dict[str, str], str | None] | None:
     if not path.exists():
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))  # a directory here raises OSError: refused, not "absent"
+        text = path.read_text(encoding="utf-8")  # a directory here raises OSError: refused, not "absent"
+    except (OSError, ValueError) as e:
+        message = f"cannot be read ({e}); fix it, or delete it to start the lock afresh"
+        raise fc.ConfigError("<file>", message, str(path)) from e
+    return parse_lock(text, str(path))
+
+
+def parse_lock(text: str, path: str) -> tuple[str, dict[str, str], str | None]:
+    """``(template version, {path: hash}, day initialised)`` from a lock's text, read from disk or from git.
+
+    :raises fc.ConfigError: it cannot be parsed, or a key is not a normalised relative path; ``path`` names it.
+    """
+    try:
+        data = json.loads(text)
         version, files = data["template_version"], data["files"]
         if not isinstance(version, str) or not isinstance(files, dict):
             raise TypeError("wrong shape")

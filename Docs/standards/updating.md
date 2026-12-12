@@ -61,6 +61,8 @@ issue carries the label `release: patch` or `release: minor` by this table
 - `uv run python tools/framework_sync.py --check` is clean. An edit that is already there would be mixed into the update's
   diff and hidden by the new lock.
 - Start the findings log (below). It is kept as the work goes, not written from memory at the end.
+- Take the template's releases at most weekly, unless one fixes what blocks the repository: each update is a pull
+  request, and a pull request is the unit of review cost.
 
 ## Keep a findings log
 
@@ -227,7 +229,11 @@ still holds. A step that comes before *Take* (0.8.0's history fetch in CI) is do
 A module that is off (`process-map`, say) is turned on later by its own procedure, not by an update: `--upstream` says
 *current* whenever the versions are equal and lists no path, the lock lists managed files only, so a project-owned seed is in
 no list, and step 5 keeps the repository's own `framework.toml`, so a module set on only in the scratch copy is off again in
-the repository. The release locked must be one that ships the module; take that release first if it is not.
+the repository. The release locked must be one that ships the module; take that release first if it is not. A module
+set on with none of its managed files in the lock is the sync check's `module-absent` finding, from step 1 until
+step 5 records the lock, so a module switched on and never installed does not pass the gate
+([#483](https://github.com/HogJonny-AMZN/ai-first-template/issues/483)). A module whose files are all project-owned
+has nothing in the lock, so the check cannot see it: step 4 is the whole of it.
 
 1. **Set it on in the repository's own `framework.toml`** (`process-map = "on"` under `[modules]`). This is the choice that
    persists.
@@ -1578,3 +1584,70 @@ releases' hand steps too, by *Several releases at once*.
    from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
 2. **If the gate names something it passed before**, follow the paragraph above.
 3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.3 locked`.
+
+## 0.15.4: an AI review is asked for by tier
+
+0.15.4 is a patch on the owner's word, though it asks three things by hand and two checks now name what they passed
+before: `required_checks.py` refuses an automated-review rule, and the sync check gains the finding `module-absent`.
+Each is below with what to do. A pull request earns a review tier, which `tools/review_policy.py tier` names from its
+diff; the review the tier asks for is posted on the pull request and every finding remedied, whoever gave it
+([the definition of done](definition-of-done.md), *Which review runs*). It adds no stage and no framework ledger
+entry. A repository on 0.15.2 or older takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update.
+
+- **`tools/review_policy.py`, a new tool** ([PR #500](https://github.com/HogJonny-AMZN/ai-first-template/pull/500), [#491](https://github.com/HogJonny-AMZN/ai-first-template/issues/491), [#490](https://github.com/HogJonny-AMZN/ai-first-template/issues/490)), with three commands:
+  - `tier` names a pull request's review tier, `none`, `ordinary` or `significant`, from the branch against its merge
+    base. It sets aside documents, tests, the lock, dependencies, a template update's managed files, and the
+    template's own mirror copies; what is left is code written by hand.
+  - `request <number>` asks the forge's automated review once, and only when every check has passed and none was
+    asked for or given. A refusal, such as no quota, is `refused: <reason>`, exit 0.
+  - `remedied <number>` checks that the pull request's *Review* names a tier and a posted review, and that every
+    review thread has a reply. It does not judge the review; the merge does.
+- **The definition of done says which review runs** ([PR #500](https://github.com/HogJonny-AMZN/ai-first-template/pull/500)): *When the deliberate review runs* is now *Which review
+  runs*, with the tiers and items 9 and 10. The pull request template's *Review* starts with `Tier:` and `Reviewers:`
+  and is never deleted; the review-and-pr, batch and deliberate-review skills, `workflow.md`, `tooling.md` and the
+  compatibility matrix (a new section, *The forge's automated review*) follow. review-and-pr now says to resolve each
+  handled review thread without waiting to be told, and to leave a declined or deferred one open.
+- **The deliberate review's report headings start at level three** ([PR #500](https://github.com/HogJonny-AMZN/ai-first-template/pull/500)), so a report pasted under a pull
+  request's `## Review` stays in that section, where `remedied` reads it.
+- **`required_checks.py` refuses an automated-review rule** ([PR #500](https://github.com/HogJonny-AMZN/ai-first-template/pull/500)): an automated-review rule (the
+  compatibility matrix names its type) in `.github/rulesets/default-branch.json` or in force on the default branch is `--check` exit 1, and `--apply` refuses
+  before it writes anything.
+- **A module switched on without its files is a sync finding** ([PR #486](https://github.com/HogJonny-AMZN/ai-first-template/pull/486), [#483](https://github.com/HogJonny-AMZN/ai-first-template/issues/483)): `module-absent`, below.
+- **Take releases at most weekly**, unless one fixes what blocks the repository (*Before you start*): each update is
+  a pull request, and a pull request is the unit of review cost.
+
+**By hand, once, for each person** ([the compatibility matrix](compatibility-matrix.md), *The forge's automated
+review*, says where each setting is):
+
+1. **Turn off the forge's automatic review** in your account's settings, and your organisation's if it has one. A
+   review is asked for by `review_policy.py request` now, on a `significant` pull request only.
+2. **Set a budget** on the automated review's additional usage, so a month cannot run past it.
+3. **Run `uv run python tools/required_checks.py --check`.** An automated-review rule in the file or on the branch is
+   now exit 1: remove it from `.github/rulesets/default-branch.json`, and from the forge's ruleset by editing it there
+   (a person's step, as `--apply` is).
+
+**If the gate names something it passed before.** The `sync` stage is stricter in two ways:
+
+- *`module-absent` on `framework.toml`.* A module is `on` in `framework.toml`, the manifest gives it at least one rule
+  that is not project-owned, and no file in the lock is classified to it by the first manifest rule that matches. It
+  was switched on and never installed. Install it by *Turning a module on*, or set it off. A module whose rules are
+  all project-owned is not checked, and neither is any module when the lock holds no `framework-manifest.toml`.
+- *`unreadable` on `framework-manifest.toml`.* The locked manifest cannot be read as a manifest, so no module was
+  checked. It is a managed file: restore the release's copy (take the update again). When another finding for it
+  is already given, or an override accepts its deletion, this one is not added.
+
+**Seeds it fixed.** An update never rewrites a seed, so these reach you only if you port them:
+
+- `Docs/glossary.md`: two new rows in the *Process* table, *Review tier* and *Posted and remedied*, and new text for
+  *Deliberate review* and *Significant increment*, from the release's copy under `payload/` at the tag `v0.15.4`.
+- `Docs/README.md`: its *Finishing an increment* row says the definition of done gives *which review runs*, where it
+  said when the deliberate review runs.
+
+1. **Take 0.15.4.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, before `make check`.
+2. **Do the three steps by hand** above, once for each person.
+3. **If the gate names something it passed before**, follow the paragraph above.
+4. **Port the seeds** above if you keep them as the template does.
+5. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.4 locked`.

@@ -59,7 +59,7 @@ Open it as the `review-and-pr` skill says, with these differences:
 - ***Verified* quotes the one gate run** and says it covers every ticket.
 - ***Decisions* is one table**, each line naming its ticket.
 
-The automated review is assessed once, for the whole pull request, as `review-and-pr` says.
+The tier is the batch's, from the whole diff, and its review runs once, posted and remedied, as `review-and-pr` says.
 
 ## 5. When a person wants a ticket out
 

@@ -86,6 +86,23 @@ deliberate: a page that does not mention a path is not proof that the harness ig
   replaced on 2026-06-18) behaves the same, and what Codex and Cursor read beyond `AGENTS.md`. The rows say `not verified`
   until a probe says otherwise.
 
+## The forge's automated review
+
+The managed documents say "the automated review"; on GitHub it is Copilot code review. What `tools/review_policy.py` and
+`tools/required_checks.py` rely on, read from GitHub's documentation and its answers on 2026-12-11:
+
+- **Asking for it.** `POST repos/{owner}/{repo}/pulls/{number}/copilot-code-review` with the header
+  `X-GitHub-Api-Version: 2026-03-10`. It answers 201 when asked; 409 when a request is pending; 422 with a
+  `failure_reason` when it is refused (no quota, not eligible); 403 for a flagged account; 429 when rate limited; 503
+  when the service is unavailable.
+- **Its logins.** A request names `Copilot` in the pull request's timeline; a review comes from
+  `copilot-pull-request-reviewer[bot]` in the REST API and `copilot-pull-request-reviewer` in GraphQL.
+- **Turning automatic review off.** In a person's account settings (Copilot, code review), in an organisation's, and
+  by removing a ruleset's `copilot_code_review` rule, which `required_checks.py` refuses.
+- **Its budget.** A budget on additional usage is set in the billing settings of the account or organisation that pays.
+- **A refusal seen as a review.** Once, before the request endpoint was used, a refusal came as a review whose body
+  says it is "unable to review this pull request".
+
 ## Probe log
 
 Every probe run, passed or failed, newest last. One row per run: the date (`YYYY-MM-DD`), the harness key in backticks, the

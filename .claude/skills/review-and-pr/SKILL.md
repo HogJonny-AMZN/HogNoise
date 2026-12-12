@@ -33,8 +33,9 @@ reply that the checks and the reviews were not read, and read them from what the
    and `gh pr ready` after it. A later commit is staged and committed as step 5 says and pushed; the pull request
    already exists, so its description is brought up to date with `gh pr edit <n> --body-file <file>` rather than
    created again, and its checks are read (step 7) before `gh pr ready`.
-4. **The deliberate review** for a significant increment: run the `deliberate-review` skill and paste its table into the pull
-   request's *Review* section.
+4. **The tier.** Run `uv run python tools/review_policy.py tier`; could-not-tell is `significant`. Raise it, never lower
+   it, for a contract change or anything you judge significant. `ordinary` and `significant` get the `deliberate-review`
+   skill on the draft, before the pull request is marked ready, its table in *Review*.
 5. **Stage named paths**, not `git add -A`, and read `git status` first: a generated file or an unrelated reformat does not
    belong in the commit. **Commit with a person's identity, never an agent's**: `git commit -s` when `project.json` has `signoff` true, no
    attribution line for an AI. Write the commit message to a file in its own command, not chained to an assertion that could
@@ -55,10 +56,23 @@ reply that the checks and the reviews were not read, and read them from what the
    If the watch exits non-zero, read the checks once more without `--watch` before calling it a failure: the forge
    erroring mid-watch exits the same way as a failed check.
 
+## A second reviewer, and remedied
+
+For `significant`, once the deliberate review's fixes are pushed and CI is green, a second AI reviewer is encouraged:
+run `uv run python tools/review_policy.py request <n>` (`waiting` means run it again when CI is done, `failed` means fix
+CI first, `already` and `refused` mean nothing more is asked), or brief another model, a local one included, as the
+deliberate review is briefed, and put its findings in *Review* under its name. Nothing waits for the second reviewer.
+`request` writes to the forge, as opening a pull request does, and runs where the session may do that; nothing is asked
+for again after a push.
+
+For every tier, every review that comes before the merge, asked for or not, is assessed as the next section says, and
+*Review* updated. Before asking a person to merge, run `uv run python tools/review_policy.py remedied <n>` and answer each
+line it prints.
+
 ## Assessing an automated review
 
 **Look for the review without being asked.** After a push, and after marking a pull request ready, read the automated
-review's threads and its body; reply on every thread and resolve each answered one, without waiting to be told that a
+review's threads and its body; reply on every thread and resolve each handled one, without waiting to be told that a
 review has landed.
 
 ```bash
@@ -79,10 +93,11 @@ about most things and wrong about some; the one that is wrong is wrong with the 
 - **Wrong:** refute it with evidence (a test, a spec line, a measured number), never with an assertion.
 - **Valid but out of scope:** open a tracker issue before the pull request merges and put its number in the reply; never
   write "follow-up" with no number. When opening it waits on a person's go, the reply does not wait: give the
-  assessment and the evidence, say what waits on whom and where the pull request records it, and resolve the thread.
+  assessment and the evidence, say what waits on whom and where the pull request records it, and leave the thread open, with its reply, for the
+  person who merges.
   Add the issue's number in a further reply once it exists.
 
-Reply on the thread, then resolve it:
+Reply on the thread, then resolve it once its finding is fixed or mitigated and the fix pushed:
 
 ```bash
 gh api -X POST repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body="..."
@@ -93,8 +108,8 @@ A reply states what was done, or why not, and names the commit only after the co
 mentions the same way as the description does (*Before the pull request*, step 6). A claim in a reply is made after
 the evidence exists. **Every thread gets a reply before the merge**, a wrong finding as much as a valid one: list the
 threads again after the last push (`gh api graphql` with `reviewThreads { isResolved }`) and answer any left open. An
-unanswered thread is a finding nobody decided. **The only thread left open is one that asks a person a question**, and
-its reply says so: a decision that waits on a person is no reason to hold a thread open. Update the pull request body (the test count, the *Review* section, any decision you added), and wait for
+unanswered thread is a finding nobody decided. **A thread whose finding is fixed or mitigated, with the fix pushed, is resolved; one that
+declines or defers stays open**, its reply saying why, for the person who merges. Update the pull request body (the test count, the *Review* section, any decision you added), and wait for
 CI on the fix commit. A CI failure the reviewer did not mention is still yours.
 
 Before merging, or asking a person to merge, a pull request that others are stacked on, retarget the stack to the default

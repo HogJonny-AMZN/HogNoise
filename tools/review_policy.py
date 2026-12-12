@@ -1,0 +1,699 @@
+"""
+Framework: which AI review a pull request earns, asking the forge's automated review once, and whether a review is
+posted and remedied.
+Package: tools/review_policy
+
+Three commands, each printing one line per outcome:
+
+* ``tier [--base REF]``: the pull request's review tier from its diff, ``none``, ``ordinary`` or ``significant``,
+  and the reason. What a person did not write by hand is set aside first: documents, tests, the locks, dependency
+  tables, what a template update brings, and the template's own mirror and version lines. Of what is left, 200 or
+  more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is ``none``.
+* ``request NUMBER``: asks the forge for its automated review of the pull request, once, after its checks pass.
+  A forge write, as opening a pull request is. Nothing waits for the review.
+* ``remedied NUMBER``: whether the review is posted and remedied, as far as the forge shows it: *Review* in the
+  pull request's body names its tier and, for ``ordinary`` and ``significant``, holds a review; every review thread
+  has a reply. Whether a finding was answered well is the merge's. It changes nothing.
+
+The spec is ``Docs/superpowers/specs/an-ai-review-is-asked-for-by-tier.md`` in the template. Run standalone (exit
+code 0 an answer, 1 something to do first or something missing, 2 could not tell)::
+
+    uv run python tools/review_policy.py tier [--base REF] [-v] [--root PATH]
+    uv run python tools/review_policy.py request NUMBER [-v] [--root PATH]
+    uv run python tools/review_policy.py remedied NUMBER [-v] [--root PATH]
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import fnmatch
+import json
+import logging as _logging
+import os
+import re
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import framework_config as fc
+import init
+import log_setup
+import required_checks as rc
+
+# -------------------------------------------------------------------------
+# module global scope
+_MODULE_NAME = "tools.review_policy"
+__version__ = "0.1.0"
+__updated__ = "2026-12-11"
+_LOGGER = _logging.getLogger(_MODULE_NAME)
+
+ROOT = Path(__file__).resolve().parent.parent
+#: Seconds ``git`` or ``gh`` may take before it counts as not answering.
+TIMEOUT = 30
+#: The only forge the tool speaks to.
+HOST = "github.com"
+#: Changed lines of code, after what is set aside, that make a pull request ``significant``.
+SIGNIFICANT_LINES = 200
+TIERS = ("none", "ordinary", "significant")
+
+# The forge's own facts. The managed documents say "the automated review"; its names live here and in the
+# compatibility matrix, which the ``neutral`` check exempts.
+#: The login a review request is addressed to, in the pull request's timeline.
+TIMELINE_LOGIN = "Copilot"
+#: The login a review comes from, in the REST reviews list.
+REVIEW_LOGIN = "copilot-pull-request-reviewer[bot]"
+#: The same login as GraphQL gives it, with no ``[bot]``.
+GRAPHQL_LOGIN = "copilot-pull-request-reviewer"
+#: The endpoint that asks for the automated review; a request with no quota is refused there, as a 422.
+REQUEST_PATH = "repos/{repo}/pulls/{number}/copilot-code-review"
+API_VERSION = "2026-03-10"
+#: How a refused request answers: HTTP 422 with this key in its body.
+REFUSAL_KEY = "failure_reason"
+#: A check run's conclusions that do not block the request.
+PASSING = ("success", "skipped", "neutral")
+
+_HEX_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_STATUS_RE = re.compile(r"^HTTP/\S+ (\d{3})")
+_COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
+_TIER_RE = re.compile(r"Tier:\s*(\S+)")
+
+#: Tables whose change is a dependency bump, not code (rule 4).
+DEPENDENCY_KEYS = (
+    ("project", "dependencies"),
+    ("project", "optional-dependencies"),
+    ("dependency-groups",),
+    ("build-system", "requires"),
+    ("tool", "uv", "sources"),
+)
+#: The key a template update changes in ``framework.toml`` (rule 5).
+UPDATE_KEYS = (("framework", "template_version"),)
+#: The keys a release of the template changes (rule 6).
+VERSION_KEYS = (("framework", "template_version"), ("project", "version"))
+#: The folders a new tool is a direct child of.
+TOOL_FOLDERS = ("tools", "payload/tools")
+#: Where the template keeps its payload; its presence at the head marks the template itself (rule 6).
+TEMPLATE_MANIFEST = "payload/framework-manifest.toml"
+
+Runner = Callable[..., "subprocess.CompletedProcess[bytes]"]
+Say = Callable[[str], None]
+
+
+class Stop(Exception):
+    """The run ends here: ``code`` is the exit code and ``message`` the one line printed."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(code, message)
+        self.code = code
+        self.message = message
+
+
+def _unsure(why: str) -> Stop:
+    return Stop(2, f"could not tell: {why}")
+
+
+@dataclass(frozen=True)
+class Change:
+    """One path the diff changes: its ``git diff --name-status`` letter, and lines added and deleted."""
+
+    path: str
+    status: str
+    added: int
+    deleted: int
+
+
+# -------------------------------------------------------------------------
+# running git and gh
+def run_ended(argv: list[str], *, input: bytes | None = None, timeout: float, env: dict[str, str]) -> Any:
+    """Run ``argv`` in a process group of its own and give its exit code and its output as bytes.
+
+    :raises subprocess.TimeoutExpired: it did not finish in ``timeout`` seconds; its process tree was ended first.
+    :raises OSError: the program could not start (``FileNotFoundError`` when it is not installed)."""
+    group: dict[str, Any] = (
+        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+    )
+    process = subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=env,
+        **group,
+    )
+    try:
+        out, said = process.communicate(input, timeout=timeout)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        rc._end_tree(process)
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, said)
+
+
+def _call(run: Runner, argv: list[str]) -> subprocess.CompletedProcess[bytes]:
+    """``argv`` through ``run``, with the timeout, no inherited ``GIT_DIR``, and ``gh`` told never to ask."""
+    _LOGGER.info(f"running {' '.join(argv)}")
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    return run(argv, input=None, timeout=TIMEOUT, env={**env, "GH_PROMPT_DISABLED": "1"})
+
+
+def _said(done: subprocess.CompletedProcess[bytes]) -> str:
+    text = done.stderr.decode("utf-8", "replace").strip().splitlines()
+    return text[0] if text else f"it exited {done.returncode} and said nothing"
+
+
+def _git(
+    run: Runner, root: Path, what: str, *args: str, ok: tuple[int, ...] = (0,)
+) -> subprocess.CompletedProcess[bytes]:
+    """git under ``root``; could-not-tell when it cannot run, is slow, or exits with a code not in ``ok``."""
+    try:
+        done = _call(run, ["git", "-C", str(root), *args])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        raise _unsure(f"git could not read {what} ({e})") from e
+    if done.returncode not in ok:
+        raise _unsure(f"git could not read {what}: {_said(done)}")
+    return done
+
+
+def _text(run: Runner) -> Callable[..., subprocess.CompletedProcess[str]]:
+    """``run`` as ``required_checks`` calls a runner: text in and out."""
+
+    def call(argv: list[str], *, input: str | None, timeout: float, env: dict[str, str]) -> Any:
+        done = run(argv, input=None if input is None else input.encode(), timeout=timeout, env=env)
+        out = done.stdout.decode("utf-8", "replace")
+        return subprocess.CompletedProcess(argv, done.returncode, out, done.stderr.decode("utf-8", "replace"))
+
+    return call
+
+
+# -------------------------------------------------------------------------
+# tier: the two commits
+def commits(run: Runner, root: Path, base: str | None, environ: Mapping[str, str]) -> tuple[str, str]:
+    """``(merge base, head)``: the head is ``HEAD`` from the environment when it is a hash, else ``HEAD``; the base
+    is ``base``, else ``BASE`` from the environment, else ``origin/<default branch>``. Every base-side read is at the
+    merge base, so a base branch that moved since the fork changes nothing."""
+    head_env, base_env = environ.get("HEAD"), environ.get("BASE")
+    head = head_env if head_env is not None and _HEX_RE.fullmatch(head_env) else "HEAD"
+    if base is None:
+        if base_env is not None:
+            if not _HEX_RE.fullmatch(base_env) or head == "HEAD":
+                raise _unsure("BASE and HEAD must both be set, each a full commit hash")
+            base = base_env
+        elif head_env is not None:
+            raise _unsure("HEAD is set without BASE")
+        else:
+            try:
+                base = "origin/" + fc.load_project(root / "project.json").default_branch
+            except fc.ConfigError as e:
+                raise _unsure(f"project.json cannot say the default branch ({e})") from e
+    resolved = [
+        _git(run, root, f"the commit {ref!r}", "rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}")
+        .stdout.decode()
+        .strip()
+        for ref in (base, head)
+    ]
+    found = _git(run, root, "the merge base", "merge-base", *resolved, ok=(0, 1)).stdout.decode().strip()
+    if not found:
+        raise _unsure(f"{base} and {head} have no merge base")
+    return found, resolved[1]
+
+
+# -------------------------------------------------------------------------
+# tier: the changes
+def _records(out: bytes) -> list[str]:
+    return [part.decode("utf-8", "surrogateescape") for part in out.split(b"\0")]
+
+
+def changes(run: Runner, root: Path, mb: str, head: str) -> list[Change]:
+    """Every path changed between the merge base and the head, renames as a delete and an add."""
+    diff = ["-c", "core.quotepath=off", "diff", "--no-renames", "--ignore-submodules=none", "-z"]
+    numstat = _records(_git(run, root, "the diff", *diff, "--numstat", mb, head, "--").stdout)
+    names = _records(_git(run, root, "the diff", *diff, "--name-status", mb, head, "--").stdout)
+    counts: dict[str, tuple[int, int]] = {}
+    for record in numstat:
+        if not record:
+            continue
+        parts = record.split("\t", 2)
+        if len(parts) != 3:
+            raise _unsure(f"git's numstat is not three fields: {record!r}")
+        added, deleted, path = parts
+        try:
+            counts[path] = (0, 0) if (added, deleted) == ("-", "-") else (int(added), int(deleted))
+        except ValueError as e:
+            raise _unsure(f"git's numstat has a count that is not a number: {record!r}") from e
+    statuses = [n for n in names if n]
+    if len(statuses) % 2:
+        raise _unsure("git's name-status is not pairs of a letter and a path")
+    found = []
+    for letter, path in zip(statuses[::2], statuses[1::2], strict=True):
+        if path not in counts:
+            raise _unsure(f"git's numstat and name-status disagree about {path!r}")
+        found.append(Change(path, letter[:1], *counts[path]))
+    if len(found) != len(counts):
+        raise _unsure("git's numstat and name-status list different paths")
+    return found
+
+
+class Commits:
+    """Reads of files at the merge base and the head, each read once."""
+
+    def __init__(self, run: Runner, root: Path, mb: str, head: str) -> None:
+        self.run, self.root, self.mb, self.head = run, root, mb, head
+        self._read: dict[tuple[str, str], bytes | None] = {}
+
+    def bytes_at(self, commit: str, path: str) -> bytes | None:
+        """The blob at ``path`` in ``commit``; ``None`` when there is no blob there (absent, or a submodule)."""
+        key = (commit, path)
+        if key not in self._read:
+            listed = _git(self.run, self.root, f"{path} at {commit[:12]}", "ls-tree", "-z", commit, "--", path).stdout
+            entry = listed.split(b"\0")[0]
+            meta = entry.split(b"\t", 1)[0].split()
+            if len(meta) != 3 or meta[1] != b"blob":
+                self._read[key] = None
+            else:
+                sha = meta[2].decode()
+                self._read[key] = _git(self.run, self.root, f"{path} at {commit[:12]}", "cat-file", "blob", sha).stdout
+        return self._read[key]
+
+    def toml_at(self, commit: str, path: str) -> dict[str, Any] | None:
+        """``path``'s TOML at ``commit``; ``None`` when it is absent or does not parse."""
+        raw = self.bytes_at(commit, path)
+        if raw is None:
+            return None
+        try:
+            return tomllib.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+            return None
+
+
+def _without(data: dict[str, Any], keys: tuple[tuple[str, ...], ...]) -> dict[str, Any]:
+    left = copy.deepcopy(data)
+    for key in keys:
+        table: Any = left
+        for part in key[:-1]:
+            table = table.get(part) if isinstance(table, dict) else None
+        if isinstance(table, dict):
+            table.pop(key[-1], None)
+    return left
+
+
+def _differs_only_in(at: Commits, path: str, keys: tuple[tuple[str, ...], ...]) -> bool:
+    before, after = at.toml_at(at.mb, path), at.toml_at(at.head, path)
+    return before is not None and after is not None and _without(before, keys) == _without(after, keys)
+
+
+def _version(data: dict[str, Any] | None) -> object:
+    table = data.get("framework") if data else None
+    return table.get("template_version") if isinstance(table, dict) else None
+
+
+@dataclass
+class Context:
+    """What the set-aside rules need to know about the pull request as a whole."""
+
+    update: bool
+    template: bool
+    lock_mb: dict[str, str]
+    lock_head: dict[str, str] | None
+    manifest: tuple[init.Rule, ...]
+
+
+def _lock(at: Commits, commit: str) -> dict[str, str] | None:
+    raw = at.bytes_at(commit, "framework.lock")
+    if raw is None:
+        return None
+    try:
+        return init.parse_lock(raw.decode("utf-8"), f"framework.lock at {commit[:12]}")[1]
+    except (fc.ConfigError, UnicodeDecodeError) as e:
+        raise _unsure(f"framework.lock at {commit[:12]} cannot be parsed ({e})") from e
+
+
+def context(at: Commits) -> Context:
+    before, after = _version(at.toml_at(at.mb, "framework.toml")), _version(at.toml_at(at.head, "framework.toml"))
+    update = before is not None and after is not None and before != after
+    lock_mb, lock_head, manifest = {}, None, ()
+    if update:
+        lock_head = _lock(at, at.head)
+        if lock_head is not None:
+            lock_mb = _lock(at, at.mb) or {}
+            raw = at.bytes_at(at.head, init.MANIFEST_NAME)
+            if raw is None:  # a missing manifest, like a missing lock, sets nothing aside by rule 5
+                lock_mb, lock_head = {}, None
+            else:
+                try:
+                    manifest = init.parse_manifest(raw.decode("utf-8"), f"{init.MANIFEST_NAME} at the head")
+                except (init.ManifestError, UnicodeDecodeError) as e:
+                    raise _unsure(f"{init.MANIFEST_NAME} at the head cannot be parsed ({e})") from e
+    template = at.bytes_at(at.head, TEMPLATE_MANIFEST) is not None
+    return Context(update, template, lock_mb, lock_head, manifest)
+
+
+def set_aside(at: Commits, change: Change, ctx: Context) -> str | None:
+    """The rule that sets ``change`` aside as not written by hand, or ``None`` when it counts."""
+    path = change.path
+    parts = PurePosixPath(path).parts
+    name = parts[-1]
+    if path.endswith(".md"):
+        return "a document"
+    if "tests" in parts[:-1] or any(fnmatch.fnmatchcase(name, p) for p in ("test_*.py", "*_test.py", "conftest.py")):
+        return "a test"
+    if path == "framework.lock":
+        return "the lock"
+    if path == "uv.lock" or (name == "pyproject.toml" and _differs_only_in(at, path, DEPENDENCY_KEYS)):
+        return "dependencies"
+    if ctx.update and ctx.lock_head is not None:
+        if path == "framework.toml" and _differs_only_in(at, path, UPDATE_KEYS):
+            return "the update's version"
+        if change.status != "D" and path in ctx.lock_head:
+            raw = at.bytes_at(at.head, path)
+            if raw is not None and init.lock_hash(raw) == ctx.lock_head[path]:
+                return "what the update brings"
+        if change.status == "D" and path in ctx.lock_mb and path not in ctx.lock_head:
+            return "what the update removes"
+        if change.status == "A":
+            rule = init.classify(ctx.manifest, path)
+            if rule is not None and rule.kind == "project-owned":
+                return "a seed the update writes"
+    if ctx.template:
+        if not path.startswith("payload/") and change.status != "D":
+            mine = at.bytes_at(at.head, path)
+            if mine is not None and mine == at.bytes_at(at.head, f"payload/{path}"):
+                return "the payload's mirror"
+        if (path in ("framework.toml", "payload/framework.toml") or name == "pyproject.toml") and _differs_only_in(
+            at, path, VERSION_KEYS
+        ):
+            return "a release's version"
+    return None
+
+
+def decide(kept: list[Change]) -> tuple[str, str]:
+    """The tier and its reason, from what was not set aside."""
+    if not kept:
+        return "none", "no code changed by hand"
+    count = sum(c.added + c.deleted for c in kept)
+    tools = [
+        c.path
+        for c in kept
+        if c.status == "A" and c.path.endswith(".py") and str(PurePosixPath(c.path).parent) in TOOL_FOLDERS
+    ]
+    reasons = []
+    if count >= SIGNIFICANT_LINES:
+        reasons.append(f"{count} changed lines of code outside tests")
+    if tools:
+        reasons.append("a new tool: " + ", ".join(tools))
+    if reasons:
+        return "significant", "; ".join(reasons)
+    return "ordinary", f"{count} changed lines of code"
+
+
+def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], say: Say) -> int:
+    mb, head = commits(run, root, base, environ)
+    at = Commits(run, root, mb, head)
+    found = changes(run, root, mb, head)
+    ctx = context(at)
+    kept = []
+    for change in found:
+        why = set_aside(at, change, ctx)
+        _LOGGER.info(f"{change.path}: {why or 'counted'} ({change.added} and {change.deleted})")
+        if why is None:
+            kept.append(change)
+    name, reason = decide(kept)
+    say(f"{name}: {reason}")
+    return 0
+
+
+# -------------------------------------------------------------------------
+# request and remedied
+def _repository(run: Runner, root: Path) -> str:
+    """``owner/name`` of ``origin`` on github.com, read as ``required_checks`` reads it."""
+    try:
+        owner, name = rc.repository(_text(run), root)
+    except rc.Stop as e:
+        raise _unsure(e.message) from e
+    return f"{owner}/{name}"
+
+
+def _gh(run: Runner, args: list[str], what: str) -> str:
+    """A read from the forge, tried once more when it fails or times out; could-not-tell after the second."""
+    argv = ["gh", *args]
+    for attempt in (1, 2):
+        try:
+            done = _call(run, argv)
+        except subprocess.TimeoutExpired as e:
+            if attempt == 1:
+                continue
+            raise _unsure(f"the forge did not answer for {what} in {TIMEOUT} seconds") from e
+        except OSError as e:
+            raise _unsure(f"gh could not run ({e})") from e
+        if done.returncode == 0:
+            return done.stdout.decode("utf-8", "replace")
+        if attempt == 2:
+            raise _unsure(f"the forge could not give {what}: {_said(done)}")
+    raise AssertionError("unreachable: the second attempt returns or raises")
+
+
+def _documents(text: str, what: str) -> list[Any]:
+    """Every JSON document in ``text``: ``gh --paginate`` prints one per page, back to back, and at least one even
+    for an empty list, so an answer with none is could-not-tell, never "nothing there"."""
+    decoder, found, at = json.JSONDecoder(), [], 0
+    while True:
+        while at < len(text) and text[at].isspace():
+            at += 1
+        if at == len(text):
+            if not found:
+                raise _unsure(f"the forge gave no answer for {what}")
+            return found
+        try:
+            value, at = decoder.raw_decode(text, at)
+        except ValueError as e:
+            raise _unsure(f"the forge's answer for {what} is not JSON") from e
+        found.append(value)
+
+
+def _one(text: str, what: str) -> Any:
+    found = _documents(text, what)
+    if len(found) != 1:
+        raise _unsure(f"the forge's answer for {what} is not one JSON document")
+    return found[0]
+
+
+def _pages_of_lists(text: str, what: str) -> list[dict[str, Any]]:
+    items: list[dict[str, Any]] = []
+    for page in _documents(text, what):
+        if not isinstance(page, list) or not all(isinstance(i, dict) for i in page):
+            raise _unsure(f"the forge's answer for {what} is not a list of objects")
+        items.extend(page)
+    return items
+
+
+def _login(item: dict[str, Any], key: str) -> object:
+    who = item.get(key)
+    return who.get("login") if isinstance(who, dict) else None
+
+
+def _api(repo: str, path: str) -> list[str]:
+    return ["api", f"repos/{repo}/{path}", "--hostname", HOST]
+
+
+def _head(run: Runner, repo: str, number: int) -> dict[str, Any]:
+    pull = _one(_gh(run, _api(repo, f"pulls/{number}"), "the pull request"), "the pull request")
+    if not isinstance(pull, dict):
+        raise _unsure("the forge's answer for the pull request is not an object")
+    return pull
+
+
+def request(run: Runner, root: Path, number: int, say: Say) -> int:
+    """Ask the forge's automated review of pull request ``number``, once, after its checks pass."""
+    repo = _repository(run, root)
+    pull = _head(run, repo, number)
+    head = pull.get("head")
+    sha = head.get("sha") if isinstance(head, dict) else None
+    if not isinstance(sha, str) or not _HEX_RE.fullmatch(sha):
+        raise _unsure("the forge's answer for the pull request has no head commit")
+    runs: list[dict[str, Any]] = []
+    path = f"commits/{sha}/check-runs?filter=latest&per_page=100"
+    for page in _documents(_gh(run, [*_api(repo, path), "--paginate"], "the checks"), "the checks"):
+        found = page.get("check_runs") if isinstance(page, dict) else None
+        if not isinstance(found, list) or not all(isinstance(r, dict) for r in found):
+            raise _unsure("the forge's answer for the checks is not a list of check runs")
+        runs.extend(found)
+    if not runs:
+        say(f"waiting: no check has run on {sha[:12]}; run this again when CI is done")
+        return 1
+    running = [str(r.get("name")) for r in runs if r.get("status") != "completed"]
+    if running:
+        say(f"waiting: {', '.join(running)} not finished; run this again when CI is done")
+        return 1
+    failed = [str(r.get("name")) for r in runs if r.get("conclusion") not in PASSING]
+    if failed:
+        say(f"failed: {', '.join(failed)}")
+        return 1
+    reviews = _pages_of_lists(
+        _gh(run, [*_api(repo, f"pulls/{number}/reviews"), "--paginate"], "the reviews"), "the reviews"
+    )
+    if any(_login(r, "user") == REVIEW_LOGIN for r in reviews):
+        say("already: reviewed")
+        return 1
+    timeline = _pages_of_lists(
+        _gh(run, [*_api(repo, f"issues/{number}/timeline"), "--paginate"], "the timeline"), "the timeline"
+    )
+    if any(
+        e.get("event") == "review_requested" and _login(e, "requested_reviewer") == TIMELINE_LOGIN for e in timeline
+    ):
+        say("already: requested")
+        return 1
+    return _post(run, repo, number, say)
+
+
+def _post(run: Runner, repo: str, number: int, say: Say) -> int:
+    """The request itself: sent once, never again, whatever comes back."""
+    argv = ["gh", "api", "--method", "POST", "--include", "-H", f"X-GitHub-Api-Version: {API_VERSION}"]
+    argv += [REQUEST_PATH.format(repo=repo, number=number), "--hostname", HOST]
+    try:
+        done = _call(run, argv)
+    except subprocess.TimeoutExpired as e:
+        raise _unsure(f"the forge did not answer the request in {TIMEOUT} seconds; it was not sent again") from e
+    except OSError as e:
+        raise _unsure(f"gh could not run ({e})") from e
+    out = done.stdout.decode("utf-8", "replace")
+    status = _STATUS_RE.match(out)
+    if status is None:
+        raise _unsure(f"the forge's answer to the request has no status: {_said(done)}")
+    code = int(status.group(1))
+    if code == 201:
+        say("requested")
+        return 0
+    if code == 422:
+        reply = out.replace("\r\n", "\n").partition("\n\n")[2]
+        try:
+            reason = json.loads(reply).get(REFUSAL_KEY)
+        except (ValueError, AttributeError):
+            reason = None
+        if isinstance(reason, str) and reason:
+            say(f"refused: {reason}")
+            return 0
+        raise _unsure("the forge refused the request and gave no reason")
+    if code == 409:
+        raise _unsure("the forge says a request is already pending, though none was seen")
+    raise _unsure(f"the forge answered the request with HTTP {code}")
+
+
+#: The review threads of one pull request, paged by ``gh --paginate``, which follows only ``$endCursor``.
+THREADS_QUERY = (
+    "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name)"
+    "{pullRequest(number:$number){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}"
+    " nodes{path line comments(first:1){totalCount nodes{url}}}}}}}"
+)
+
+
+def _review_section(text: str) -> str | None:
+    """*Review* in a pull request's body, its HTML comments removed; ``None`` when it has no such heading."""
+    found, kept = False, []
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if found and line.startswith("## "):
+            break
+        if found:
+            kept.append(line)
+        elif line.rstrip() == "## Review":
+            found = True
+    return _COMMENT_RE.sub("", "\n".join(kept)) if found else None
+
+
+def _review_findings(text: str) -> list[str]:
+    section = _review_section(text)
+    lines = [line.strip() for line in (section or "").split("\n") if line.strip()]
+    match = _TIER_RE.match(lines[0]) if lines else None
+    name = match.group(1).strip(".,;:") if match else None
+    if name not in TIERS:
+        return ["no tier: *Review* names no tier"]
+    if name == "none":
+        return []
+    rest = [line for line in lines if not line.startswith(("Tier:", "raised:", "Reviewers:"))]
+    if not rest:
+        return ["not posted: *Review* has no review in it"]
+    reviewers = [line.removeprefix("Reviewers:").strip().lower() for line in lines if line.startswith("Reviewers:")]
+    if not reviewers or reviewers[0].startswith(("owed", "no ai review")):
+        return ["not posted: the review is owed"]
+    return []
+
+
+def _threads(run: Runner, repo: str, number: int) -> list[dict[str, Any]]:
+    owner, name = repo.split("/", 1)
+    args = ["api", "graphql", "--paginate", "--hostname", HOST, "-f", f"owner={owner}", "-f", f"name={name}"]
+    args += ["-F", f"number={number}", "-f", f"query={THREADS_QUERY}"]
+    found: list[dict[str, Any]] = []
+    for doc in _documents(_gh(run, args, "the review threads"), "the review threads"):
+        try:
+            nodes = doc["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        except (KeyError, TypeError) as e:
+            raise _unsure("the forge's answer for the review threads is not of the shape asked for") from e
+        if not isinstance(nodes, list) or not all(isinstance(n, dict) for n in nodes):
+            raise _unsure("the forge's answer for the review threads is not a list of threads")
+        found.extend(nodes)
+    return found
+
+
+def remedied(run: Runner, root: Path, number: int, say: Say) -> int:
+    """Whether pull request ``number``'s review is posted and remedied, as far as the forge shows it."""
+    repo = _repository(run, root)
+    body = _head(run, repo, number).get("body") or ""
+    if not isinstance(body, str):
+        raise _unsure("the pull request's body is not text")
+    missing = _review_findings(body)
+    for thread in _threads(run, repo, number):
+        comments = thread.get("comments")
+        count = comments.get("totalCount") if isinstance(comments, dict) else None
+        if not isinstance(count, int):
+            raise _unsure("a review thread has no comment count")
+        if count < 2:
+            nodes = comments.get("nodes") if isinstance(comments, dict) else None
+            url = nodes[0].get("url") if isinstance(nodes, list) and nodes and isinstance(nodes[0], dict) else "?"
+            line = thread.get("line")
+            where = f"{thread.get('path')}:{line}" if line is not None else f"{thread.get('path')}"
+            missing.append(f"no reply: {where} {url}")
+    for line in missing or ["remedied"]:
+        say(line)
+    return 1 if missing else 0
+
+
+# -------------------------------------------------------------------------
+# the command
+def main(
+    argv: list[str] | None = None,
+    run: Runner = run_ended,
+    *,
+    environ: Mapping[str, str] | None = None,
+    say: Say = print,
+) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="backslashreplace")
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    commands = parser.add_subparsers(dest="command", required=True)
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--root", type=Path, default=ROOT, help="the repository (default: this one)")
+    shared.add_argument("-v", "--verbose", action="store_true", help="log what was read")
+    named = commands.add_parser("tier", parents=[shared], help="the pull request's review tier")
+    named.add_argument("--base", default=None, help="the base ref (default: BASE, else origin/<default branch>)")
+    for name, text in (("request", "ask the automated review once"), ("remedied", "is the review posted and remedied")):
+        sub = commands.add_parser(name, parents=[shared], help=text)
+        sub.add_argument("number", type=int, help="the pull request's number")
+    args = parser.parse_args(argv)
+    log_setup.configure(args.verbose)
+    shown = say
+    say = lambda line: shown(rc._plain(line))  # noqa: E731  what git and the forge gave, safe to print
+    try:
+        if args.command == "tier":
+            return tier(run, args.root, args.base, os.environ if environ is None else environ, say)
+        if args.command == "request":
+            return request(run, args.root, args.number, say)
+        return remedied(run, args.root, args.number, say)
+    except Stop as e:
+        say(e.message)
+        return e.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
