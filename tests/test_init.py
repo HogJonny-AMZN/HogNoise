@@ -79,15 +79,15 @@ module = "ux"
 kind = "managed"
 
 [[rule]]
-pattern = "lanes/*"
-module = "lanes"
+pattern = "devblog/*"
+module = "devblog"
 kind = "managed"
 """
 
 
 def _framework_text(**states: str) -> str:
     modules = {name: "planned" for name in fc.MODULES}
-    modules.update({"core": "on", "python-uv": "on", "lanes": "off"})
+    modules.update({"core": "on", "python-uv": "on", "devblog": "off"})
     modules.update(states)
     data = {
         "framework": {"template_version": "0.1.0"},
@@ -117,7 +117,7 @@ def source(tmp_path: Path) -> Path:
     _write(src, "pyproject.toml", '[project]\nname = "your-project-name"\n')
     _write(src, "README.md", "# {{name}}\n\nBranch {{default_branch}}, slug {{slug}}.\n")
     _write(src, "ux/mock.md", "planned module file\n")
-    _write(src, "lanes/lane.md", "off module file\n")
+    _write(src, "devblog/lane.md", "off module file\n")
     return src
 
 
@@ -300,7 +300,7 @@ def test_a_real_run_leaves_a_record_saying_what_it_decided(source: Path, answers
     text = _last_record(target)
     assert "tools/one.py" in text and "create" in text and "example-project" in text
     assert "ux/mock.md" in text and "planned" in text  # skipped modules are recorded with the reason
-    assert "lanes/lane.md" in text and "off" in text
+    assert "devblog/lane.md" in text and "off" in text
     assert "wrote framework.lock" in text and text.rstrip().endswith("exit 0")
 
 
@@ -448,7 +448,7 @@ def test_modules_a_project_turned_on_arrive_and_off_ones_do_not(source: Path, an
     target = tmp_path / "proj"
     _write(target, "framework.toml", _framework_text(ux="on"))  # the project chose ux on before init
     assert _run(source, target, answers) == 0
-    assert (target / "ux" / "mock.md").exists() and not (target / "lanes").exists()
+    assert (target / "ux" / "mock.md").exists() and not (target / "devblog").exists()
 
 
 def test_a_module_turned_off_after_init_leaves_its_files_and_the_plan_says_so(
@@ -1633,6 +1633,23 @@ def test_a_new_repository_is_told_what_ran_and_the_git_steps_in_order(
         "git push -u origin main",
         "uv run python tools/required_checks.py --apply",
     ]
+
+
+def test_a_new_repository_with_a_launcher_is_told_to_record_it_executable(
+    source: Path, answers: Path, tmp_path: Path, capsys
+) -> None:
+    # Issue 474: Windows records no executable bit at `git add -A`, and the first gate fails on launcher-mode.
+    _write(source, "tools/check.py", "# the gate\n")
+    _write(
+        source,
+        "framework-manifest.toml",
+        MANIFEST + '\n[[rule]]\npattern = "launchers/*"\nmodule = "core"\nkind = "project-owned"\n',
+    )
+    _write(source, "launchers/your-project-name.sh", 'exec uv run your-project-name "$@"\n')
+    target = tmp_path / "proj"
+    assert ini.main(["new", "--answers", str(answers), "--target", str(target)], source=source, runner=_Runner()) == 0
+    steps = _steps(_closing(capsys))
+    assert steps[steps.index("git add -A") + 1] == 'git add --chmod=+x -- "launchers/*.sh"'
 
 
 def test_a_failed_sync_says_so_on_the_console_and_what_to_run_first(

@@ -99,7 +99,7 @@ kind = "managed"
 
 def _framework_text(version: str, **modules: str) -> str:
     states = {name: "planned" for name in fc.MODULES}
-    states.update({"core": "on", "python-uv": "on", "lanes": "off"})
+    states.update({"core": "on", "python-uv": "on", "devblog": "off"})
     states.update(modules)
     data = {
         "framework": {"template_version": version, "upstream": UPSTREAM},
@@ -1197,7 +1197,7 @@ def _made_with_choices(tmp_path: Path) -> Path:
         "framework": {"template_version": "0.1.0", "upstream": UPSTREAM},
         "modules": {
             **{name: "planned" for name in fc.MODULES},
-            **{"core": "on", "python-uv": "on", "lanes": "off", "specimens": "off"},
+            **{"core": "on", "python-uv": "on", "devblog": "off", "specimens": "off"},
         },
         "harnesses": {"enabled": []},
         "checks": {"handoff_max_lines": 150},

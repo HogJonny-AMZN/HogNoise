@@ -231,9 +231,13 @@ def test_review_and_pr_keeps_the_rules_the_ledger_and_the_definition_of_done_sta
         "decide valid or not from the code, not from the comment's confidence",
         "open a tracker issue before the pull request merges",
         "Look for the review without being asked.",
-        "resolve each handled one, without waiting to be told",
+        "resolve each one whose finding is fixed or mitigated, without waiting to be told",
+        "the fix pushed and verified on the branch",
         "the reply does not wait",
         "one that declines or defers stays open",
+        "A refuted finding's thread stays open",  # issue 471
+        "The checklist at its end stays in the description",  # issue 504
+        "stays unticked, with the reason on its line",
         "names the commit only after the commit exists",
         "suppressed comments",
         "--paginate",
@@ -263,8 +267,15 @@ def test_the_pull_request_template_has_every_section_and_the_checks_the_definiti
         "there are no more than 8",
         "before the session ends",
         "back to back",
+        # Issue 504: what to do with the boxes.
+        "This checklist stays in the description and is never deleted",
+        "Tick a box only after checking it against the head commit",
+        "stays unticked, with the reason on its line",
+        "Read the boxes again after every push",
     ):
         assert phrase in flat, phrase
+    checklist = text.split("\n---\n")[-1]
+    assert checklist.lstrip().startswith("<!--"), "the checklist's comment comes before its boxes"
 
 
 def test_the_template_title_example_names_nothing_of_the_template_repository() -> None:

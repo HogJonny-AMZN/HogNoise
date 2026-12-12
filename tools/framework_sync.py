@@ -1790,6 +1790,24 @@ def _report(plan: UpdatePlan) -> list[str]:
     return lines
 
 
+def set_up_stream(stream: object) -> None:
+    """Make ``stream`` safe for the report: a character it cannot encode is escaped, never a crash, and a report
+    redirected to a file or a pipe is UTF-8 whatever the console's code page (issue 489). A terminal keeps its own
+    encoding, and so does an encoding the person set in ``PYTHONIOENCODING``. A stream that cannot be reconfigured, or
+    cannot say whether it is a terminal, is left as it is."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is None:
+        return
+    try:
+        terminal = bool(stream.isatty())  # type: ignore[attr-defined]
+    except (OSError, ValueError):
+        return
+    if terminal or os.environ.get("PYTHONIOENCODING"):
+        reconfigure(errors="backslashreplace")
+    else:
+        reconfigure(encoding="utf-8", errors="backslashreplace")
+
+
 def main(
     argv: list[str] | None = None,
     *,
@@ -1797,10 +1815,8 @@ def main(
     which: Callable[[str], str | None] = shutil.which,
 ) -> int:
     """Run the sync check; returns 0 clean, 1 findings, 2 unusable. ``which`` finds git for ``--upstream``."""
-    for stream in (sys.stdout, sys.stderr):  # a finding naming a non-ASCII file must not crash the report
-        reconfigure = getattr(stream, "reconfigure", None)
-        if reconfigure is not None:
-            reconfigure(errors="backslashreplace")
+    for stream in (sys.stdout, sys.stderr):
+        set_up_stream(stream)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="compare every locked file with the lock (offline)")

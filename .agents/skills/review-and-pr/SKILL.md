@@ -44,7 +44,10 @@ reply that the checks and the reviews were not read, and read them from what the
    names it, or `git symbolic-ref refs/remotes/origin/HEAD`, or `gh repo view --json defaultBranchRef`). Give the body from
    `.github/pull_request_template.md` filled in, not typed over it: `gh pr create --base <default> --title "..."
    --body-file <file>`. Every two-way-door decision goes in *Decisions* (at most eight), what was verified, what is still open;
-   an open gate is stated, never implied. **An issue the pull request fixes is named with `Closes #N`**, one line per
+   an open gate is stated, never implied. **The checklist at its end stays in the description**, never deleted: tick a
+   box only after checking it against the head commit, and read the boxes again after every push that changes the
+   head. A box that cannot be true in this repository stays unticked, with the reason on its line, such as
+   `(not run: no CI for this repository)`. **An issue the pull request fixes is named with `Closes #N`**, one line per
    issue, so the merge closes it; "answers #N" leaves it open after the fix lands. **Every pull request, issue and file
    the description mentions is a link that opens**: a pull request or an issue by its address, a file by its address on
    this branch (on GitHub, `https://<host>/<owner>/<repo>/blob/<branch>/<path>`), the Board line included. A relative
@@ -72,7 +75,7 @@ line it prints.
 ## Assessing an automated review
 
 **Look for the review without being asked.** After a push, and after marking a pull request ready, read the automated
-review's threads and its body; reply on every thread and resolve each handled one, without waiting to be told that a
+review's threads and its body; reply on every thread and resolve each one whose finding is fixed or mitigated, without waiting to be told that a
 review has landed.
 
 ```bash
@@ -90,14 +93,15 @@ For each finding: decide valid or not **from the code, not from the comment's co
 about most things and wrong about some; the one that is wrong is wrong with the same confidence. Then:
 
 - **Valid:** fix it, and test the fix.
-- **Wrong:** refute it with evidence (a test, a spec line, a measured number), never with an assertion.
+- **Wrong:** refute it with evidence (a test, a spec line, a measured number), never with an assertion. A refuted
+  finding's thread stays open, with its reply, for the person who merges: the refutation is theirs to accept.
 - **Valid but out of scope:** open a tracker issue before the pull request merges and put its number in the reply; never
   write "follow-up" with no number. When opening it waits on a person's go, the reply does not wait: give the
   assessment and the evidence, say what waits on whom and where the pull request records it, and leave the thread open, with its reply, for the
   person who merges.
   Add the issue's number in a further reply once it exists.
 
-Reply on the thread, then resolve it once its finding is fixed or mitigated and the fix pushed:
+Reply on the thread, then resolve it once its finding is fixed or mitigated and the fix pushed and verified on the branch:
 
 ```bash
 gh api -X POST repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -f body="..."

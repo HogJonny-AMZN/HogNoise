@@ -83,7 +83,7 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 **Preceded by:** a link to the previous file.   <- optional; **Ran in parallel with:** likewise
 
 ### A heading
-**By:** @login[, @login ...] · **Agent:** the tool and model, or none
+**By:** @login[, @login ...] · **Agent:** the tool and model   <- the · **Agent:** part is left off when a person wrote it alone
 **Said by:** @login[, @login ...]                <- optional; the line directly after the By line
 **Board:** [`<ticket id>`](../../plan/board/<ticket id>.md)   <- optional; when the entry is about a ticket
 
@@ -103,7 +103,8 @@ Prose. A quote is tagged at the start of its line: @login: "what was said".
 - A session that moves on to **another slice** adds a second `This session:` and `Outcome:` pair below the first,
   after writing the first one's outcome. The rendered page has a row for each slice.
 - An **entry** is a `###` section. Its first non-blank line is the `By:` line; `·` (U+00B7) separates `By` from `Agent`. `Agent:`
-  is free text and may be `none`; it is never read beyond being present. **An agent is a tool, not a person**: it never appears in
+  is free text and may be `none`; it is never read beyond being present. An entry a person wrote alone may leave off
+  the `· **Agent:** ...` part, `**By:** @login` alone; a `·` that is there needs `**Agent:**` text after it. **An agent is a tool, not a person**: it never appears in
   `By:` or `Said by:`.
 - An entry about a ticket may name it in a **`Board:`** line in its header (after `By:` and `Said by:`, before
   the first blank line), as a design does: the ticket's id as the link's text. The `ticket-ref` check reads it there, and
@@ -173,7 +174,7 @@ run says no roster was seeded. Everyone else, and a second address, is added by 
 
 A repository with **no roster is not checked for authorship**, and nothing else changes for it. With one, the docs check's
 `journal-author` finding names a file whose login, entry authors, `Said by:` logins or `@login:` quote tags are not on it, a
-file with no usable `Summary:`, an entry without its `By:` and `Agent:` line, or a `##` heading (an entry is a `###`
+file with no usable `Summary:`, an entry without its `By:` line or with one it cannot read (the finding names the part), or a `##` heading (an entry is a `###`
 heading, and what follows a `##` one would be checked by nothing). Logins compare ignoring case, as GitHub does.
 
 The roster also decides **who may commit**. The `commit-msg` hook accepts a `Signed-off-by` from the owner in `project.json`

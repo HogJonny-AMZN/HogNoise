@@ -74,8 +74,8 @@ module = "core"
 kind = "managed"
 
 [[rule]]
-pattern = "lanes/*"
-module = "lanes"
+pattern = "devblog/*"
+module = "devblog"
 kind = "managed"
 
 [[rule]]
@@ -92,7 +92,7 @@ PAYLOAD_FILES = {
     "Docs/glossary.md": "# Glossary\n\nthe template's terms\n",
     "pyproject.toml": '[project]\nname = "your-project-name"\n',
     "README.md": "# {{name}}\n",
-    "lanes/lane.md": "an off module's file\n",
+    "devblog/lane.md": "an off module's file\n",
     "specimens/a.md": "a mock the project does not want\n",
 }
 TARGET_FILES = {
@@ -107,7 +107,7 @@ TARGET_FILES = {
 
 def _framework_text() -> str:
     modules = {name: "planned" for name in fc.MODULES}
-    modules.update({"core": "on", "python-uv": "on", "specimens": "on", "lanes": "off"})
+    modules.update({"core": "on", "python-uv": "on", "specimens": "on", "devblog": "off"})
     data = {
         "framework": {"template_version": VERSION},
         "modules": modules,
@@ -233,7 +233,7 @@ def test_a_dry_run_reports_each_file_in_its_state_and_writes_nothing(
         "README.md": "seed-present",
         "pyproject.toml": "seed-absent",
         "framework.toml": "seed-absent",
-        "lanes/lane.md": "skipped",
+        "devblog/lane.md": "skipped",
         "specimens/a.md": "missing",
     }
     assert "src/product.py" not in out  # the project's own files are not listed
@@ -576,7 +576,7 @@ def test_apply_adds_what_is_missing_and_never_touches_what_the_project_owns(
     assert after["Docs/glossary.md"] == before["Docs/glossary.md"]
     assert after["README.md"] == before["README.md"]  # a present seed is never touched
     assert after["src/product.py"] == before["src/product.py"]
-    assert "lanes/lane.md" not in after  # a module that is off leaves nothing
+    assert "devblog/lane.md" not in after  # a module that is off leaves nothing
     assert {"project.json", "framework.toml", "framework.lock"} <= set(after)
 
 
@@ -915,7 +915,7 @@ def test_with_specimens_on_the_seeded_layers_are_kept(source: Path, target: Path
     assert layers is not None and layers.order == ("core", "app")
 
 
-@pytest.mark.parametrize("bad", ["core", "nonsense", "Python-UV", "lanes"])
+@pytest.mark.parametrize("bad", ["core", "nonsense", "Python-UV", "devblog", "lanes"])  # lanes: retired
 def test_off_refuses_core_unknown_names_and_modules_that_are_not_on(
     source: Path, target: Path, answers: Path, capsys, bad: str
 ) -> None:

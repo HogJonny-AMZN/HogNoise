@@ -2478,14 +2478,39 @@ def test_an_old_form_file_is_never_checked_for_authorship(tmp_path: Path) -> Non
             "entry 'A heading' has no **By:**",
         ),
         (
-            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada"),
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada ·"),
             AUTHORED,
-            "entry 'A heading' has no **By:**",
+            "entry 'A heading': its **By:** line has a · with no **Agent:** text after it",
         ),
         (
             GOOD_SESSION.replace("**Agent:** Claude Code, Opus", "**Agent:**"),
             AUTHORED,
-            "entry 'A heading' has no **By:**",
+            "entry 'A heading': its **By:** line has a · with no **Agent:** text after it",
+        ),
+        (
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada · Claude Code"),
+            AUTHORED,
+            "entry 'A heading': its **By:** line has a · with no **Agent:** text after it",
+        ),
+        (
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** ada and Bo"),
+            AUTHORED,
+            "entry 'A heading': its **By:** line's logins are not @login[, @login]",
+        ),
+        (
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada **Agent:** x"),
+            AUTHORED,
+            "entry 'A heading': its **By:** line has **Agent:** with no · before it",
+        ),
+        (
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada • **Agent:** x"),
+            AUTHORED,
+            "entry 'A heading': its **By:** line has **Agent:** with no · before it",
+        ),
+        (
+            GOOD_SESSION.replace("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada " + "x" * cd._LINE_MAX),
+            AUTHORED,
+            f"entry 'A heading': its **By:** line is longer than {cd._LINE_MAX} characters",
         ),
         (GOOD_SESSION.replace("**By:** @ada ·", "**By:** @zed ·"), AUTHORED, "entry 'A heading': '@zed' is not on"),
         (GOOD_SESSION.replace("@ada, @bo-b", "@ada, @zed"), AUTHORED, "entry 'A pairing': '@zed' is not on"),
@@ -2506,6 +2531,22 @@ def test_each_journal_author_finding_fires_alone(tmp_path: Path, session: str, n
     found = findings_of(tmp_path)
     assert {f.check for f in found} == {"journal-author"}, [str(f) for f in found]
     assert any(detail in f.detail for f in found), [str(f) for f in found]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada"),  # a person wrote it alone (issue 479)
+        ("**By:** @ada, @bo-b · **Agent:** none", "**By:** @ada, @bo-b"),  # a pairing, no agent
+        ("**By:** @ada · **Agent:** Claude Code, Opus", "**By:** @ada  "),  # trailing blanks
+    ],
+)
+def test_a_by_line_with_no_agent_part_is_clean_and_read(tmp_path: Path, old: str, new: str) -> None:
+    session = GOOD_SESSION.replace(old, new)
+    assert new in session
+    ours, _ = author_findings(tmp_path, session)
+    assert ours == []
+    assert all(entry.by == "read" and entry.logins for entry in cd.journal_entries(session))
 
 
 def test_a_login_is_compared_ignoring_case_and_a_file_may_have_no_entries(tmp_path: Path) -> None:
@@ -2616,7 +2657,7 @@ def test_an_entry_ends_at_a_heading_of_a_higher_level() -> None:
 
 def test_text_after_the_logins_in_a_by_line_is_a_finding() -> None:
     session = "**Summary:** s\n### One\n**By:** @ada and @bo-b · **Agent:** x\n"
-    assert any("entry 'One' has no **By:**" in p for p in _author_problems(session))
+    assert any("entry 'One': its **By:** line's logins are not" in p for p in _author_problems(session))
 
 
 def test_a_summary_after_the_first_entry_does_not_count() -> None:

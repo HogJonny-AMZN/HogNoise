@@ -89,6 +89,9 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read  # the description as the forge holds it when the job runs (#489)
     steps:
       - uses: actions/checkout@v7
         with:
@@ -102,13 +105,29 @@ jobs:
       - name: Set up Python
         run: uv python install
 
+      - name: Read the description
+        # The description, for the attribution rule (#302), read from the forge when the job runs: the event's copy is
+        # the description as it was when the event fired, and a re-run replays the event, so a corrected description
+        # would never be seen (#489). The event's copy is used only where the forge cannot be read, with a warning.
+        # A step of its own, so the token is not in the environment of the step that runs the pull request's code.
+        # Each value comes through the environment, so its text is never script.
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
+          if curl -fsS --max-time 20 --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/pr.json" "$url" && jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/pr-body.md"; then
+            echo "The description as the forge holds it now."
+          else
+            echo "::warning::The description could not be read from the forge; checking the copy the event carried."
+            printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+          fi
+
       - name: Commit messages
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           OPENED_BY: ${{ github.event.pull_request.user.login }}
-          # The description, for the attribution rule (#302): from the environment, so its text is never script.
-          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          printf '%s' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
           uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY" --pr-body "$RUNNER_TEMP/pr-body.md"

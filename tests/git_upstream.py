@@ -106,7 +106,7 @@ kind = "managed"
 def framework_text(version: str, **modules: str) -> str:
     """A payload's ``framework.toml`` at ``version``, with ``core`` and ``python-uv`` on."""
     states = {name: "planned" for name in fc.MODULES}
-    states.update({"core": "on", "python-uv": "on", "lanes": "off"})
+    states.update({"core": "on", "python-uv": "on", "devblog": "off"})
     states.update(modules)
     data = {
         "framework": {"template_version": version, "upstream": UPSTREAM},
