@@ -67,6 +67,8 @@ against:
 - Each field: `type` (`integer` for an `int` default, `number` for a `float`, `string` for an enum), `default` (the
   manifest's form: an enum by member name), and `description`, taken from the field's `:param` entry in the
   `NoiseParams` docstring. An enum field is a `$ref` to its enum under `$defs`.
+- *Amended by the build, 2026-12-12:* the file is written with sorted keys like every other, which puts `properties`
+  in name order; the dataclass's order is the list `x-field-order` beside it, an annotation JSON Schema ignores.
 - `slope_damping` carries `minimum: 0`. That is the only rule JSON Schema can say; the rest are in the cases.
 - `$defs` holds the eight enums, `Transform3D` included. Each: `type: string`, `enum` (member names in value order),
   and two annotations JSON Schema ignores: `x-values` (name to integer) and `x-aliases` (alias to member name, from

@@ -110,17 +110,17 @@ Answers the spec's *`PORTING.md`* and *The documents*, S8.
 - [x] `spec/PORTING.md`, about a page, with exactly the six parts the spec lists, each linking its source (the glossary,
   `vectors/README.md`, `scalar.py`, the layout ADR, `NOTICE`). No numeric rule that is not a link to the code.
 - [x] `NOTICE`, `vectors/README.md`, `README.md` and `Docs/README.md` as the spec says.
-- [ ] `uv run python tools/check.py --only docs` passes.
+- [x] `uv run python tools/check.py --only docs` passes.
 
 ### Task 6: close-out
 
-- [ ] `make check`, unpiped: every stage passes. CI green on both required legs.
-- [ ] This plan's steps ticked, each with what it ran; *Built* filled in; the spec amended with anything the build found.
-- [ ] The ticket's `State` says landed, naming the pull request; the handoff's ports row says the port spec landed and
+- [ ] `make check`, unpiped: every stage passes. CI green on both required legs. *(not done: the gate passed at be763ec; CI runs on this commit's push and the pull request's Verified reads it)*
+- [x] This plan's steps ticked, each with what it ran; *Built* filled in; the spec amended with anything the build found.
+- [x] The ticket's `State` says landed, naming the pull request; the handoff's ports row says the port spec landed and
   the Rust plan is next; the journal.
 - [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It adds a tool, so
-  `tools/review_policy.py tier` will likely say `significant`: Copilot, then the deliberate review if it refuses.
-- [ ] Message the coordinator session with the pull request's link. The builder does not merge.
+  `tools/review_policy.py tier` will likely say `significant`: Copilot, then the deliberate review if it refuses. *(not done: opened as a draft, PR #95; the significant tier's review comes before it is marked ready)*
+- [ ] Message the coordinator session with the pull request's link. The builder does not merge. *(not done: after the review, with CI green)*
 
 ## Built
 
@@ -148,6 +148,11 @@ Built on `feat/port-spec` from `61a99eb`, by the builder session, each test seen
   `spec/tables/` under FastNoiseLite; the vectors' README, the root README's *How it's checked* and the docs map link
   `PORTING.md`. The docs stage read every new link without a finding; its one finding, `journal-branch`, was this
   branch's missing session file, which the close-out commits.
+- **Task 6.** The first full gate, at `3f0ed34`, failed two tests the branch broke: the `make spec` help line had a
+  `;`, which `make help`'s test refuses, and the package's `NOTICE` copy had not followed the root's. Fixed; at
+  `be763ec`, on a clean tree, `5862 passed, 504 skipped` and `All 9 stages passed`. [PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)
+  opened as a draft, then the ticket marked landed in it. The spec is amended in one place, its schema section: sorted
+  keys against the fields' order, settled by `x-field-order` (task 2).
 
 ## The trial
 
