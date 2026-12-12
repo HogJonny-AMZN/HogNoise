@@ -70,7 +70,7 @@ pub(crate) fn grad_coord3(seed: i64, xp: i64, yp: i64, zp: i64, xd: f64, yd: f64
 pub(crate) fn fast_floor(f: f64) -> i64 {
     let mut i = f as i64;
     if f < 0.0 {
-        i -= 1;
+        i = i.wrapping_sub(1);
     }
     i
 }
@@ -107,7 +107,7 @@ pub(crate) fn cubic_lerp(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
 
 /// scalar.py: `_ping_pong`.
 pub(crate) fn ping_pong(t: f64) -> f64 {
-    let t = t - (((t * 0.5) as i64) * 2) as f64;
+    let t = t - ((t * 0.5) as i64).wrapping_mul(2) as f64;
     if t < 1.0 { t } else { 2.0 - t }
 }
 

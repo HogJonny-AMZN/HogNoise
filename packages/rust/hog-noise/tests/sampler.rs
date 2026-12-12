@@ -1,6 +1,6 @@
 //! `Sampler::sample`, which no vector case calls: it is `sample_points` for one point, unrounded.
 
-use hog_noise::{FractalType, NoiseParams, NoiseType, Sampler};
+use hog_noise::{ErrorKind, FractalType, NoiseParams, NoiseType, Sampler};
 
 #[test]
 fn sample_is_sample_points_unrounded() {
@@ -32,5 +32,76 @@ fn sample_is_sample_points_unrounded() {
     for i in 0..xs.len() {
         let one = sampler.sample(xs[i] as f64, ys[i] as f64, zs[i] as f64);
         assert_eq!((one as f32).to_bits(), out[i].to_bits(), "point {i}");
+    }
+}
+
+#[test]
+fn a_record_that_skipped_new_is_checked_and_normalised_by_sampler_new() {
+    let raw = NoiseParams {
+        fractal_type: FractalType::Fbm,
+        octaves: 0,
+        ..NoiseParams::default()
+    };
+    let normalised = NoiseParams {
+        octaves: 1,
+        ..raw.clone()
+    };
+    let (a, b) = (
+        Sampler::new(&raw).unwrap(),
+        Sampler::new(&normalised).unwrap(),
+    );
+    assert_eq!(a.params().octaves, 1);
+    assert_eq!(
+        a.sample(10.0, 20.0, 30.0).to_bits(),
+        b.sample(10.0, 20.0, 30.0).to_bits()
+    );
+    let invalid = NoiseParams {
+        slope_damping: f64::NAN,
+        ..NoiseParams::default()
+    };
+    assert_eq!(Sampler::new(&invalid).unwrap_err().kind, ErrorKind::Invalid);
+}
+
+#[test]
+fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
+    let noises = [
+        NoiseType::OpenSimplex2,
+        NoiseType::OpenSimplex2S,
+        NoiseType::Perlin,
+        NoiseType::ValueCubic,
+        NoiseType::Value,
+    ];
+    let fractals = [
+        FractalType::None,
+        FractalType::Fbm,
+        FractalType::Ridged,
+        FractalType::PingPong,
+    ];
+    let extremes = [
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+        1e30,
+        -1e30,
+        3e38,
+    ];
+    for noise_type in noises {
+        for fractal_type in fractals {
+            let params = NoiseParams {
+                noise_type,
+                fractal_type,
+                octaves: 3,
+                ..NoiseParams::default()
+            };
+            let sampler = Sampler::new(&params).unwrap();
+            for v in extremes {
+                let _ = sampler.sample(v, v, v);
+                let _ = sampler.sample(v, 0.0, 0.0);
+                let mut out = [0.0f32];
+                sampler
+                    .sample_points_2d(&[v as f32], &[v as f32], &mut out)
+                    .unwrap();
+            }
+        }
     }
 }

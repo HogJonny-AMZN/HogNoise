@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -38,7 +39,10 @@ def run_the_crate(root: Path = ROOT) -> list[str]:
 
     It fails, naming the command and its output, on a nonzero exit and on a ``cargo`` that cannot be started.
     """
-    required = os.environ.get(REQUIRE_CARGO) == "1"
+    value = os.environ.get(REQUIRE_CARGO, "")
+    if value not in ("", "0", "1"):
+        pytest.fail(f"{REQUIRE_CARGO} is {value!r}: set it to 1, or 0, or leave it unset")
+    required = value == "1"
     if not required and os.environ.get("CI"):
         pytest.skip(f"the Rust tests run in ci.yml's check job ({REQUIRE_CARGO})")
     if shutil.which("cargo") is None:
@@ -72,11 +76,38 @@ def test_the_crate_carries_the_roots_licence_and_notice_byte_for_byte(name: str)
     assert (CRATE / name).read_bytes() == (ROOT / name).read_bytes(), f"copy the root's {name} to {CRATE / name}"
 
 
+def runtime_dependency_tables(manifest: str) -> list[str]:
+    """The tables of a ``Cargo.toml`` that declare dependencies the built crate links: ``dependencies`` and
+    ``build-dependencies``, at the top or under any ``target.<cfg>``."""
+    parsed = tomllib.loads(manifest)
+    kinds = ("dependencies", "build-dependencies")
+    found = [kind for kind in kinds if kind in parsed]
+    for cfg, table in parsed.get("target", {}).items():
+        found += [f"target.{cfg}.{kind}" for kind in kinds if kind in table]
+    return found
+
+
 def test_the_crate_has_no_runtime_dependency_and_is_not_published() -> None:
     manifest = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
-    lines = [line.strip() for line in manifest.splitlines()]
-    assert "[dependencies]" not in lines, "the crate has no runtime dependency (the Rust port's design, RP4)"
-    assert "publish = false" in lines, "the crate is not on crates.io (RP9)"
+    assert runtime_dependency_tables(manifest) == [], (
+        "the crate has no runtime dependency (the Rust port's design, RP4)"
+    )
+    assert tomllib.loads(manifest)["package"].get("publish") is False, "the crate is not on crates.io (RP9)"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "found"),
+    [
+        ('[dependencies]\nserde = "1"\n', ["dependencies"]),
+        ('[dependencies.serde]\nversion = "1"\n', ["dependencies"]),
+        ("[target.'cfg(windows)'.dependencies]\nwinapi = \"0.3\"\n", ["target.cfg(windows).dependencies"]),
+        ('[build-dependencies]\ncc = "1"\n', ["build-dependencies"]),
+        ('[dev-dependencies]\nsha2 = "0.11"\n', []),
+        ("[target.'cfg(unix)'.dev-dependencies]\nx = \"1\"\n", []),
+    ],
+)
+def test_runtime_dependency_tables_finds_each_form(manifest: str, found: list[str]) -> None:
+    assert runtime_dependency_tables(manifest) == found
 
 
 # ---- the error paths, where cargo is required: a nonzero exit, a cargo that cannot start
@@ -195,3 +226,12 @@ def test_locally_with_cargo_everything_runs(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.delenv("CI", raising=False)
     run_the_crate()
     assert calls == list(COMMANDS)
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "2"])
+def test_a_require_value_other_than_0_or_1_fails_rather_than_skipping(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv(REQUIRE_CARGO, value)
+    monkeypatch.setenv("CI", "true")
+    assert _outcome() == ("fail", f"{REQUIRE_CARGO} is {value!r}: set it to 1, or 0, or leave it unset")

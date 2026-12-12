@@ -389,7 +389,7 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
         Err(e) => return Verdict::Fail(format!("refused as invalid: {e}")),
     };
     let Some(sampler) = sampler.filter(|_| refused.is_empty()) else {
-        return Verdict::Unsupported(refused);
+        return self::refused(case, refused);
     };
     let ours = match (&ps.from, ps.dims) {
         (Some(g), _) => {
@@ -419,7 +419,7 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
 }
 
 /// A C-order grid's values raveled in Fortran order, as numpy's `ravel(order="F")`.
-fn fortran_order(c_order: &[f32], shape: [usize; 3]) -> Vec<f32> {
+pub fn fortran_order(c_order: &[f32], shape: [usize; 3]) -> Vec<f32> {
     let [nx, ny, nz] = shape;
     let mut out = Vec::with_capacity(c_order.len());
     for k in 0..nz {
@@ -460,13 +460,13 @@ fn correlation(a: &[f64], b: &[f64], max_abs: f64) -> f64 {
 }
 
 /// Each point's allowance under a bound: `scale`, or with `coordinate_scaled` `scale * max(1, max |axis| * |frequency|)`.
-fn allowances(rule: &Value, frequency: f64, ps: &PointSet) -> Vec<f64> {
-    let scale = rule["scale"].as_f64().unwrap_or(f64::NAN);
+fn allowances(rule: &Value, name: &str, frequency: f64, ps: &PointSet) -> Result<Vec<f64>, String> {
+    let scale = number(rule, "scale", &format!("{name}.scale"))?;
     let scaled = rule
         .get("coordinate_scaled")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    (0..ps.count)
+    Ok((0..ps.count)
         .map(|i| {
             if !scaled {
                 return scale;
@@ -478,13 +478,50 @@ fn allowances(rule: &Value, frequency: f64, ps: &PointSet) -> Vec<f64> {
                 .fold(0.0, f64::max);
             scale * (magnitude * frequency.abs()).max(1.0)
         })
-        .collect()
+        .collect())
 }
 
-/// Judge `ours` against a case as `vectors/README.md` says: a hog case bit for bit; an original case by its rule.
+/// A rule's number, or the reason it is malformed.
+fn number(rule: &Value, key: &str, name: &str) -> Result<f64, String> {
+    rule.get(key)
+        .and_then(Value::as_f64)
+        .ok_or_else(|| format!("malformed rule: {name} is not a number"))
+}
+
+/// A rule's optional number: absent is `None`, present and not a number is malformed.
+fn optional(rule: &Value, key: &str) -> Result<Option<f64>, String> {
+    match rule.get(key) {
+        None => Ok(None),
+        Some(_) => number(rule, key, key).map(Some),
+    }
+}
+
+/// A rule's optional pair of numbers, or the reason it is malformed.
+fn pair(rule: &Value, key: &str) -> Result<Option<(f64, f64)>, String> {
+    let Some(v) = rule.get(key) else {
+        return Ok(None);
+    };
+    match v
+        .as_array()
+        .map(|a| a.iter().map(Value::as_f64).collect::<Vec<_>>())
+    {
+        Some(n) if n.len() == 2 => match (n[0], n[1]) {
+            (Some(lo), Some(hi)) => Ok(Some((lo, hi))),
+            _ => Err(format!("malformed rule: {key} is not two numbers")),
+        },
+        _ => Err(format!("malformed rule: {key} is not two numbers")),
+    }
+}
+
+/// Judge `ours` against a case as `vectors/README.md` says: a hog case bit for bit; an original case by its rule. A
+/// rule that is malformed fails, naming what is wrong with it, as `hog_noise.conformance` refuses one.
 pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
+    judge_checked(case, ps, ours).unwrap_or_else(Verdict::Fail)
+}
+
+fn judge_checked(case: &Case, ps: &PointSet, ours: &[f32]) -> Result<Verdict, String> {
     if ours.len() != case.values.len() {
-        return Verdict::Fail(format!(
+        return Err(format!(
             "{} values, expected {}",
             ours.len(),
             case.values.len()
@@ -507,8 +544,8 @@ pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
             .filter(|&i| ours[i].to_bits() != case.values[i].to_bits())
             .collect();
         return match off.first() {
-            None => Verdict::Pass,
-            Some(&i) => Verdict::Fail(format!(
+            None => Ok(Verdict::Pass),
+            Some(&i) => Err(format!(
                 "{} of {} values differ in their bits; the first, at {i}, is {:e}, the file's {:e}",
                 off.len(),
                 ours.len(),
@@ -518,10 +555,11 @@ pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
         };
     }
     let rule = &case.compare;
+    let mut failures = Vec::new();
     match rule["kind"].as_str() {
         Some("points") => {
-            let mut failures = Vec::new();
-            let allowed = allowances(&rule["bound"], case.params.frequency, ps);
+            let frequency = case.params.frequency;
+            let allowed = allowances(&rule["bound"], "bound", frequency, ps)?;
             let past = diff
                 .iter()
                 .zip(&allowed)
@@ -530,17 +568,17 @@ pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
             if past > 0 {
                 failures.push(format!("{past} of {} points past the bound", diff.len()));
             }
-            if let Some(min) = rule.get("min_correlation").and_then(Value::as_f64) {
+            if let Some(min) = optional(rule, "min_correlation")? {
                 let corr = correlation(&a, &r, max_abs);
                 if !(corr >= min) {
                     failures.push(format!("correlation {corr:.6} below {min}"));
                 }
             }
             if let Some(within) = rule.get("within") {
-                let tight = allowances(within, case.params.frequency, ps);
+                let tight = allowances(within, "within", frequency, ps)?;
+                let want = number(within, "fraction", "within.fraction")?;
                 let past_tight = diff.iter().zip(&tight).filter(|(d, t)| !(*d <= *t)).count();
                 let fraction = 1.0 - past_tight as f64 / diff.len() as f64;
-                let want = within["fraction"].as_f64().unwrap_or(f64::NAN);
                 if !(fraction >= want) {
                     failures.push(format!(
                         "{past_tight} of {} points past the tight bound {} ({fraction:.6} within), below a fraction of {want}",
@@ -549,24 +587,14 @@ pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
                     ));
                 }
             }
-            if failures.is_empty() {
-                Verdict::Pass
-            } else {
-                Verdict::Fail(failures.join("; "))
-            }
         }
         Some("shape") => {
-            let mut failures = Vec::new();
             if rule.get("finite").and_then(Value::as_bool) == Some(true)
                 && !a.iter().all(|v| v.is_finite())
             {
                 failures.push("not finite".to_owned());
             }
-            if let Some(range) = rule.get("range").and_then(Value::as_array) {
-                let (lo, hi) = (
-                    range[0].as_f64().unwrap_or(f64::NAN),
-                    range[1].as_f64().unwrap_or(f64::NAN),
-                );
+            if let Some((lo, hi)) = pair(rule, "range")? {
                 let (min, max) = (
                     a.iter().copied().fold(f64::INFINITY, f64::min),
                     a.iter().copied().fold(f64::NEG_INFINITY, f64::max),
@@ -575,39 +603,45 @@ pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
                     failures.push(format!("range [{min:.4}, {max:.4}] outside [{lo}, {hi}]"));
                 }
             }
-            if let Some(m) = rule.get("mean_within").and_then(Value::as_f64)
+            if let Some(m) = optional(rule, "mean_within")?
                 && !((mean(&a) - mean(&r)).abs() <= m)
             {
                 failures.push(format!("mean {:.4} vs {:.4}", mean(&a), mean(&r)));
             }
-            if let Some(s) = rule.get("std_within").and_then(Value::as_f64)
+            if let Some(s) = optional(rule, "std_within")?
                 && !((std(&a) - std(&r)).abs() <= s)
             {
                 failures.push(format!("std {:.4} vs {:.4}", std(&a), std(&r)));
             }
-            if let Some(pair) = rule.get("std_ratio").and_then(Value::as_array) {
-                let (lo, hi) = (
-                    pair[0].as_f64().unwrap_or(f64::NAN),
-                    pair[1].as_f64().unwrap_or(f64::NAN),
-                );
+            if let Some((lo, hi)) = pair(rule, "std_ratio")? {
                 let ratio = std(&a) / std(&r).max(1e-6);
                 if !(lo <= ratio && ratio <= hi) {
                     failures.push(format!("std ratio {ratio:.3} outside [{lo}, {hi}]"));
                 }
             }
-            if failures.is_empty() {
-                Verdict::Pass
-            } else {
-                Verdict::Fail(failures.join("; "))
-            }
         }
-        _ => Verdict::Advisory(format!(
-            "max abs {max_abs:.2e}, correlation {:.6}",
-            correlation(&a, &r, max_abs)
-        )),
+        _ => {
+            return Ok(Verdict::Advisory(format!(
+                "max abs {max_abs:.2e}, correlation {:.6}",
+                correlation(&a, &r, max_abs)
+            )));
+        }
+    }
+    if failures.is_empty() {
+        Ok(Verdict::Pass)
+    } else {
+        Err(failures.join("; "))
     }
 }
-
+/// A refusal judged by the harness, not by the crate: each capability the crate names must be one the case needs
+/// (`capabilities`), so a wrong refusal fails rather than hiding a case behind an entry `pending.rs` lists.
+pub fn refused(case: &Case, names: Vec<String>) -> Verdict {
+    let needs = capabilities(case);
+    match names.iter().find(|n| !needs.contains(n)) {
+        Some(n) => Verdict::Fail(format!("refused for {n}, which it does not need")),
+        None => Verdict::Unsupported(names),
+    }
+}
 /// A run's counts per verdict and its failures, the pending list's two among them.
 #[derive(Debug, Default)]
 pub struct Summary {

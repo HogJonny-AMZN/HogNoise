@@ -6,7 +6,7 @@ mod common;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use common::{Verdict, capabilities, judge, load, summarise};
+use common::{Verdict, capabilities, fortran_order, judge, load, refused, summarise};
 use hog_noise::NoiseParams;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -340,4 +340,154 @@ fn the_summary_counts_each_verdict_and_lists_each_failure() {
     let summary = summarise(&results, &["noise:CELLULAR"]);
     assert_eq!(summary.line(), "1 pass, 1 fail, 1 advisory, 1 unsupported");
     assert_eq!(summary.failures, ["b: 2 of 4 points"]);
+}
+
+#[test]
+fn an_unreadable_file_is_not_reported_missing() {
+    let folder = fixture("unreadable", |_| {});
+    let path = folder.0.join("hog/a.f32");
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap(); // a directory where the file should be: unreadable on every system
+    let e = refusal(&folder.0);
+    assert!(
+        e.starts_with("hog/x/a/two: hog/a.f32: cannot be read ("),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_file_of_the_wrong_length_is_refused_though_its_digest_matches() {
+    let folder = fixture("length", |m| {
+        m["files"]["hog/a.f32"] = json!(sha(&bytes(&[0.25])));
+    });
+    fs::write(folder.0.join("hog/a.f32"), bytes(&[0.25])).unwrap();
+    assert_eq!(
+        refusal(&folder.0),
+        "hog/x/a/two: hog/a.f32: 1 float32 values, expected 2"
+    );
+}
+
+#[test]
+fn a_manifest_that_is_absent_or_not_json_is_refused() {
+    let folder = fixture("notjson", |_| {});
+    let manifest = folder.0.join("manifest.json");
+    fs::write(&manifest, "{\"format\": 2,").unwrap();
+    let e = refusal(&folder.0);
+    assert!(e.contains("manifest.json: not JSON ("), "{e}");
+    fs::remove_file(&manifest).unwrap();
+    let e = refusal(&folder.0);
+    assert!(e.contains("manifest.json: cannot be read ("), "{e}");
+}
+
+#[test]
+fn a_malformed_grid_is_refused() {
+    let from = |v: Value| move |m: &mut Value| m["point_sets"]["two"]["from"] = v;
+    let good =
+        json!({"start": [0, 0, 0], "shape": [2, 1, 1], "scales": [1.0, 1.0, 1.0], "order": "F"});
+    let folder = fixture("grid-good", from(good));
+    assert_eq!(
+        load(&folder.0).unwrap().point_sets["two"]
+            .from
+            .as_ref()
+            .unwrap()
+            .order,
+        'F'
+    );
+    for (name, bad, want) in [
+        (
+            "product",
+            json!({"start": [0, 0, 0], "shape": [2, 2, 1], "scales": [1.0, 1.0, 1.0]}),
+            "point set two: from.shape [2, 2, 1] is not 2 points",
+        ),
+        (
+            "order",
+            json!({"start": [0, 0, 0], "shape": [2, 1, 1], "scales": [1.0, 1.0, 1.0], "order": "A"}),
+            "point set two: from.order is not 'C' or 'F'",
+        ),
+        (
+            "two",
+            json!({"start": [0, 0], "shape": [2, 1, 1], "scales": [1.0, 1.0, 1.0]}),
+            "point set two: from.start is not three numbers",
+        ),
+    ] {
+        let folder = fixture(&format!("grid-{name}"), from(bad));
+        assert_eq!(refusal(&folder.0), want, "{name}");
+    }
+}
+
+#[test]
+fn fortran_order_ravels_x_fastest() {
+    // A 2 x 3 x 1 grid in C order: [x][y] = 10x + y
+    let c_order = [0.0, 1.0, 2.0, 10.0, 11.0, 12.0];
+    assert_eq!(
+        fortran_order(&c_order, [2, 3, 1]),
+        [0.0, 10.0, 1.0, 11.0, 2.0, 12.0]
+    );
+}
+
+#[test]
+fn a_link_out_of_the_folder_is_refused() {
+    let folder = fixture("link", |_| {});
+    let outside = Folder::new("link-target");
+    fs::write(outside.0.join("a.f32"), bytes(&[0.25, -0.5])).unwrap();
+    let link = folder.0.join("hog/a.f32");
+    fs::remove_file(&link).unwrap();
+    #[cfg(windows)]
+    let made = std::os::windows::fs::symlink_file(outside.0.join("a.f32"), &link);
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(outside.0.join("a.f32"), &link);
+    if let Err(e) = made {
+        // Windows makes a symbolic link only in developer mode or as an administrator
+        eprintln!("skipped: this system cannot make a symbolic link here ({e})");
+        return;
+    }
+    let e = refusal(&folder.0);
+    assert!(e.contains("stays inside the folder"), "{e}");
+}
+
+#[test]
+fn a_case_refused_for_a_capability_it_does_not_need_fails() {
+    let case = case_with(
+        &[("noise_type", "PERLIN"), ("fractal_type", "PING_PONG")],
+        "noise",
+    );
+    assert!(matches!(
+        refused(&case, vec!["perturb".into()]),
+        Verdict::Fail(m) if m == "refused for perturb, which it does not need"
+    ));
+    assert_eq!(
+        refused(&case, vec!["fractal:PING_PONG".into()]),
+        Verdict::Unsupported(vec!["fractal:PING_PONG".into()])
+    );
+}
+
+#[test]
+fn a_malformed_rule_fails_naming_it_rather_than_panicking() {
+    let (mut case, ps) = on_two(json!({"kind": "shape", "range": [-1.0]}), vec![0.0, 1.0]);
+    case.set = "original".into();
+    for (rule, want) in [
+        (
+            json!({"kind": "shape", "range": [-1.0]}),
+            "malformed rule: range is not two numbers",
+        ),
+        (
+            json!({"kind": "shape", "std_ratio": [0.9, "x"]}),
+            "malformed rule: std_ratio is not two numbers",
+        ),
+        (
+            json!({"kind": "points", "bound": {}}),
+            "malformed rule: bound.scale is not a number",
+        ),
+        (
+            json!({"kind": "points", "bound": {"scale": 1.0}, "within": {"scale": 0.1}}),
+            "malformed rule: within.fraction is not a number",
+        ),
+    ] {
+        case.compare = rule.clone();
+        assert_eq!(
+            judge(&case, &ps, &[0.0, 1.0]),
+            Verdict::Fail(want.into()),
+            "{rule}"
+        );
+    }
 }

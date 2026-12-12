@@ -54,6 +54,10 @@ fn fractal_capability(fractal: FractalType) -> Option<&'static str> {
 
 /// The capabilities `params` needs that this build has not ported, in the order `noise`, `fractal`, `warp`,
 /// `perturb`; empty when `Sampler::new` accepts it.
+///
+/// Public for the crate's own vectors harness, which holds each name to what a case needs; not part of the spec's
+/// interface, so hidden from its documentation.
+#[doc(hidden)]
 pub fn unported(params: &NoiseParams) -> Vec<&'static str> {
     let mut out = Vec::new();
     if !NOISES_PORTED.contains(&params.noise_type) {
@@ -71,6 +75,16 @@ pub fn unported(params: &NoiseParams) -> Vec<&'static str> {
         out.push("perturb");
     }
     out
+}
+
+/// The increment of the Rust port's spec that ports a capability: the slope-damped fractal is the third's, the rest
+/// the second's.
+fn increment(capability: &str) -> u8 {
+    if capability == "fractal:SLOPE_DAMPED" {
+        3
+    } else {
+        2
+    }
 }
 
 /// Slices of different lengths given to one call; refused before anything is written.
@@ -113,13 +127,19 @@ pub struct Sampler {
 impl Sampler {
     /// A sampler for `params`, refusing as `Unsupported` what this build has not ported, naming each capability.
     pub fn new(params: &NoiseParams) -> Result<Sampler, ParamsError> {
+        // The fields are public, so a record can skip `NoiseParams::new`: check and normalise it here (idempotent).
+        let params = &params.clone().new()?;
         let missing = unported(params);
         if !missing.is_empty() {
+            let named: Vec<String> = missing
+                .iter()
+                .map(|c| format!("{c} (increment {})", increment(c)))
+                .collect();
             return Err(ParamsError::unsupported(
                 None,
                 format!(
-                    "not ported to Rust yet: {} (the Rust port's increments)",
-                    missing.join(", ")
+                    "not ported to Rust yet: {}, by the Rust port's spec",
+                    named.join(", ")
                 ),
             ));
         }

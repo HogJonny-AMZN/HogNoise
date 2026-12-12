@@ -25,28 +25,31 @@ names it (`noise:CELLULAR`, `fractal:BILLOW`, `warp`, `perturb`). It never gives
 ```rust
 use hog_noise::{FractalType, NoiseParams, NoiseType, Sampler};
 
-let params = NoiseParams {
-    seed: 1337,
-    frequency: 0.01,
-    noise_type: NoiseType::OpenSimplex2,
-    fractal_type: FractalType::Fbm,
-    octaves: 4,
-    ..NoiseParams::default()
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let params = NoiseParams {
+        seed: 1337,
+        frequency: 0.01,
+        noise_type: NoiseType::OpenSimplex2,
+        fractal_type: FractalType::Fbm,
+        octaves: 4,
+        ..NoiseParams::default()
+    }
+    .new()?; // normalises and refuses as Python's NoiseParams does
+
+    let sampler = Sampler::new(&params)?;
+
+    // Many points: f32 in, f32 out, a length mismatch refused before anything is written.
+    let (xs, ys, zs) = (vec![0.0, 1.5, 3.0], vec![0.0; 3], vec![0.0; 3]);
+    let mut out = vec![0.0f32; 3];
+    sampler.sample_points(&xs, &ys, &zs, &mut out)?; // and sample_points_2d without zs
+
+    // A grid, C order (x outermost): cell [ix, iy, iz] at ((start + i) as f64 * scale) as f32.
+    let field: Vec<f32> = sampler.sample_grid([0, 0, 0], [256, 256, 1], [1.0, 1.0, 1.0]);
+
+    // One point, as f64 and unrounded, as Python's `sample` returns it.
+    let value: f64 = sampler.sample(10.0, 20.0, 30.0);
+    Ok(())
 }
-.new()?; // normalises and refuses as Python's NoiseParams does
-
-let sampler = Sampler::new(&params)?;
-
-// Many points: f32 in, f32 out, a length mismatch refused before anything is written.
-let (xs, ys, zs) = (vec![0.0, 1.5, 3.0], vec![0.0; 3], vec![0.0; 3]);
-let mut out = vec![0.0f32; 3];
-sampler.sample_points(&xs, &ys, &zs, &mut out)?; // and sample_points_2d without zs
-
-// A grid, C order (x outermost): cell [ix, iy, iz] at ((start + i) as f64 * scale) as f32.
-let field: Vec<f32> = sampler.sample_grid([0, 0, 0], [256, 256, 1], [1.0, 1.0, 1.0]);
-
-// One point, as f64 and unrounded, as Python's `sample` returns it.
-let value: f64 = sampler.sample(10.0, 20.0, 30.0);
 ```
 
 `NoiseParams::from_fields` reads the record from name and value pairs, the vectors' form, refusing what Python's

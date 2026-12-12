@@ -16,6 +16,11 @@ mod transform;
 
 pub use sampler::{LengthError, Sampler};
 
+/// The README's example, compiled and run by `cargo test` so it cannot drift.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;
+
 pub use params::{
     CellularDistance, CellularReturn, DomainWarpType, ErrorKind, FractalType, NoiseParams,
     NoiseType, Number, ParamValue, ParamsError, PerturbType, Rotation3D, Transform3D,

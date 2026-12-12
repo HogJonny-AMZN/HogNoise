@@ -177,15 +177,15 @@ pub(crate) fn opensimplex2_3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
         if ax0 >= ay0 && ax0 >= az0 {
             x1 += x_nsign as f64;
             b -= x_nsign as f64 * 2.0 * x1;
-            i1 = wrap32(i1 - x_nsign * PRIME_X);
+            i1 = wrap32(i1.wrapping_sub(x_nsign.wrapping_mul(PRIME_X)));
         } else if ay0 > ax0 && ay0 >= az0 {
             y1 += y_nsign as f64;
             b -= y_nsign as f64 * 2.0 * y1;
-            j1 = wrap32(j1 - y_nsign * PRIME_Y);
+            j1 = wrap32(j1.wrapping_sub(y_nsign.wrapping_mul(PRIME_Y)));
         } else {
             z1 += z_nsign as f64;
             b -= z_nsign as f64 * 2.0 * z1;
-            k1 = wrap32(k1 - z_nsign * PRIME_Z);
+            k1 = wrap32(k1.wrapping_sub(z_nsign.wrapping_mul(PRIME_Z)));
         }
 
         if b > 0.0 {
@@ -206,9 +206,9 @@ pub(crate) fn opensimplex2_3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
         i = wrap32(i + ((x_nsign >> 1) & PRIME_X));
         j = wrap32(j + ((y_nsign >> 1) & PRIME_Y));
         k = wrap32(k + ((z_nsign >> 1) & PRIME_Z));
-        x_nsign = -x_nsign;
-        y_nsign = -y_nsign;
-        z_nsign = -z_nsign;
+        x_nsign = x_nsign.wrapping_neg();
+        y_nsign = y_nsign.wrapping_neg();
+        z_nsign = z_nsign.wrapping_neg();
         seed = !seed;
     }
 
@@ -267,9 +267,9 @@ pub(crate) fn opensimplex2s_3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
     let x_flip0 = ((x_nmask | 1) << 1) as f64 * x1;
     let y_flip0 = ((y_nmask | 1) << 1) as f64 * y1;
     let z_flip0 = ((z_nmask | 1) << 1) as f64 * z1;
-    let x_flip1 = (-2 - (x_nmask << 2)) as f64 * x1 - 1.0;
-    let y_flip1 = (-2 - (y_nmask << 2)) as f64 * y1 - 1.0;
-    let z_flip1 = (-2 - (z_nmask << 2)) as f64 * z1 - 1.0;
+    let x_flip1 = (-2i64).wrapping_sub(x_nmask << 2) as f64 * x1 - 1.0;
+    let y_flip1 = (-2i64).wrapping_sub(y_nmask << 2) as f64 * y1 - 1.0;
+    let z_flip1 = (-2i64).wrapping_sub(z_nmask << 2) as f64 * z1 - 1.0;
     let (xs, ys, zs) = (
         (x_nmask | 1) as f64,
         (y_nmask | 1) as f64,
