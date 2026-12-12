@@ -4,3 +4,5 @@
 //! `spec/PORTING.md`.
 
 #![forbid(unsafe_code)]
+
+pub mod tables;

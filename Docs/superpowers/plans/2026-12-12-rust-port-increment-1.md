@@ -76,9 +76,9 @@ Answers the spec's *The crate*, *The gate* and R5, R8; acceptance 4, 5 and 6.
 
 Answers *The crate* (`src/tables.rs`) and R2; part of acceptance 1.
 
-- [ ] Test first, `tests/tables.rs`: each table's bytes (as `f32::to_le_bytes`, in order) hash to `spec/manifest.json`'s
+- [x] *(Against a stub of zeros: `4 failed`, each on `the sha256 of tables/<name>.f32`; then `4 passed`.)* Test first, `tests/tables.rs`: each table's bytes (as `f32::to_le_bytes`, in order) hash to `spec/manifest.json`'s
   sha256 for its file, and its length is the manifest's `count`.
-- [ ] `src/tables.rs`: `pub static GRADIENTS_2D: [f32; 256]` and the other three, decoded at compile time from
+- [x] `src/tables.rs`: `pub static GRADIENTS_2D: [f32; 256]` and the other three, decoded at compile time from
   `include_bytes!` of `spec/tables/<name>.f32` by a `const fn` (`f32::from_bits(u32::from_le_bytes(..))`); no
   `build.rs`.
 
