@@ -64,7 +64,7 @@ Answers the spec's *The crate*, *The gate* and R5, R8; acceptance 4, 5 and 6.
   its old time stamp, so `cargo` reused the planted build and the next gate failed on it; touching the file fixed it.
   Revert a mutation by editing, or touch the file.)* Prove the gate's path bites: add a `#[test]` that fails, see `uv run pytest tests/test_rust_crate.py` fail with
   its output, then remove it.
-- [ ] `ci.yml`: in the `check` job, a step before the tests that runs `rustup toolchain install` (it reads
+- [x] *(CI run 49015473605 at `af89dc3`: on both legs `rustup toolchain install` printed `the active toolchain 1.98.1-<target> has been installed` and `cargo 1.98.1`, the tests step ran with `HOG_NOISE_REQUIRE_CARGO: 1`, and no skip names the Rust test: `5950 passed` on Ubuntu, `5943 passed` on Windows. `HOG_NOISE_REQUIRE_CARGO` is the coordinator's refinement of R5, so `tests.yml`'s legs skip it.)* `ci.yml`: in the `check` job, a step before the tests that runs `rustup toolchain install` (it reads
   `rust-toolchain.toml`), then `cargo --version`. Push the branch as a draft pull request now: both
   `ubuntu-latest` and `windows-latest` must show the Rust test ran, not skipped. This is the spec's risk about `rustup`
   in CI, settled before any noise.
