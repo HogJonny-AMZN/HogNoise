@@ -181,7 +181,21 @@ Answers acceptance 7 and *The documents*.
 
 ## Built
 
-*(Filled in by the build.)*
+Built 2026-12-12 on `feat/rust-port-1`, in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), by the
+builder session:
+
+- **The crate**, `packages/rust/hog-noise`: `params.rs` (the record whole), `tables.rs`, `hash.rs`, `transform.rs`,
+  `noise.rs` (Value, Perlin, ValueCubic and the dispatch), `simplex.rs` (OpenSimplex2 and OpenSimplex2S, 2D and 3D),
+  `fractal.rs` (none, FBm, Ridged, PingPong), `sampler.rs`. No `[dependencies]`, `#![forbid(unsafe_code)]`.
+- **The proof**: `vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, debug and release; 41 accepted
+  and 15 refused record cases; the four tables' sha256s; `PENDING` the 12 named in Task 7. The mutation failed all
+  85 by name.
+- **Every noise matched at its first full run** after the stub that proved its cases could fail, Value as the trial
+  had. No hog case missed by a bit, so find-the-cause was never needed.
+- **The gate**: `tests/test_rust_crate.py`, with `HOG_NOISE_REQUIRE_CARGO` (the coordinator's refinement of R5);
+  `ci.yml`'s `check` job installs 1.98.1 and requires it.
+- **Where the build differs from the spec's layout**, recorded in the spec: one `noise.rs` and one `simplex.rs`
+  rather than `src/noise/*.rs`, and `py_max` not yet written (no caller until increment 2).
 
 ## The trial
 
