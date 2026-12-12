@@ -78,6 +78,13 @@ jobs:
       - name: Sync check
         run: uv run python tools/framework_sync.py --check
 
+      # The Rust crate's tests run inside the tests stage (tests/test_rust_crate.py), which fails where CI is set and
+      # cargo is missing. rustup reads the pinned toolchain from rust-toolchain.toml (the Rust port's spec, R5 and R8).
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          cargo --version
+
       - name: Tests
         run: uv run pytest -q
 

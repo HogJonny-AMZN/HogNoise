@@ -1,0 +1,6 @@
+//! HogNoise in Rust: a CPU port of `hog_noise`, held bit for bit to the hog vector set.
+//!
+//! The contract is the Rust port's spec, `Docs/superpowers/specs/2026-12-12-rust-port.md`, and the port spec,
+//! `spec/PORTING.md`.
+
+#![forbid(unsafe_code)]

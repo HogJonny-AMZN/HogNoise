@@ -1,7 +1,8 @@
 # The Rust port, increment 1: the crate, its proof, and the smooth noises
 
-**Status:** Proposed 2026-12-12. Written from [the Rust spec](../specs/2026-12-12-rust-port.md), proposed in the same
-pull request; a merge accepts both, with Q1 to Q4 as recommended. Its trial was probes, the decisive one a line-for-line
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)
+(`a7efe04`, 19:06 UTC), Q1 to Q4 as recommended; being built on `feat/rust-port-1`. Written from
+[the Rust spec](../specs/2026-12-12-rust-port.md), proposed in the same pull request. Its trial was probes, the decisive one a line-for-line
 `value2` matching its hog case bit for bit (*The trial*). The build ticks each step as it lands.
 **Board:** [`2026-12-11-rust-port`](../../plan/board/2026-12-11-rust-port.md)
 
@@ -50,20 +51,26 @@ The spec's *The crate* lists every file and its job. This increment creates all 
 
 Answers the spec's *The crate*, *The gate* and R5, R8; acceptance 4, 5 and 6.
 
-- [ ] Test first, `tests/test_rust_crate.py`: with `cargo` found, each of the four commands runs from the root and a
+- [x] *(Each error path seen to fail on a stub, `6 failed`; then the real run failed for the right reason, no
+  `Cargo.toml`. Added: the crate's `LICENSE` and `NOTICE` equal the root's, and its `Cargo.toml` has no
+  `[dependencies]` and `publish = false`, each seen to fail on a mutation.)* Test first, `tests/test_rust_crate.py`: with `cargo` found, each of the four commands runs from the root and a
   nonzero exit fails, naming the command and its output; with `shutil.which("cargo")` returning `None` (monkeypatched),
   the test skips with "cargo not on PATH" unless `CI` is set, when it fails. Name the error cases: a nonzero exit, a
   missing `cargo`, `CI` set without `cargo`. Run with `uv run pytest tests/test_rust_crate.py`.
-- [ ] `Cargo.toml`, `rust-toolchain.toml`, the crate's `Cargo.toml` (no `[dependencies]`; `serde_json` and `sha2` as
+- [x] *(`serde_json` 1.0.157 and `sha2` 0.11.3, from `cargo add --dev`.)* `Cargo.toml`, `rust-toolchain.toml`, the crate's `Cargo.toml` (no `[dependencies]`; `serde_json` and `sha2` as
   dev-dependencies), `src/lib.rs` with `#![forbid(unsafe_code)]`, `README.md` (a stub), `LICENSE` and `NOTICE` copied
   byte for byte, `/target/` in `.gitignore`, `Cargo.lock` committed.
-- [ ] Prove the gate's path bites: add a `#[test]` that fails, see `uv run pytest tests/test_rust_crate.py` fail with
+- [x] *(`E   Failed: cargo test --locked exited 101:` ... `planted failure`. Restoring the file with `Copy-Item` kept
+  its old time stamp, so `cargo` reused the planted build and the next gate failed on it; touching the file fixed it.
+  Revert a mutation by editing, or touch the file.)* Prove the gate's path bites: add a `#[test]` that fails, see `uv run pytest tests/test_rust_crate.py` fail with
   its output, then remove it.
 - [ ] `ci.yml`: in the `check` job, a step before the tests that runs `rustup toolchain install` (it reads
   `rust-toolchain.toml`), then `cargo --version`. Push the branch as a draft pull request now: both
   `ubuntu-latest` and `windows-latest` must show the Rust test ran, not skipped. This is the spec's risk about `rustup`
   in CI, settled before any noise.
-- [ ] `make check` passes; note how long the tests stage took before and after (the spec's risk about time).
+- [x] *(`All 9 stages passed at a7efe04 (dirty: 14 paths)`, `5938 passed, 504 skipped`; the tests stage took 150 s,
+  against 208 s and 323 s for the two full gates before it on this machine the same day, so the load around it
+  outweighs the crate's builds, which were warm. `test_rust_crate.py` alone, cold: 16 s.)* `make check` passes; note how long the tests stage took before and after (the spec's risk about time).
 
 ### Task 2: the tables
 
