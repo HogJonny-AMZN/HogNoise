@@ -128,8 +128,10 @@ Answers *The arithmetic* and R6.
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S
 
-- [ ] `simplex2`, `opensimplex2_3` (its second lattice at `~seed`), `simplex2s`, `opensimplex2s_3` (`seed2`); remove
+- [x] `simplex2`, `opensimplex2_3` (its second lattice at `~seed`), `simplex2s`, `opensimplex2s_3` (`seed2`); remove
   `noise:OPEN_SIMPLEX2` and `noise:OPEN_SIMPLEX2S` from `PENDING`. Their fractal-`NONE` hog cases pass bit for bit.
+  *Ran: dispatched as 0.0, the 12 simplex cases failed; with the four ports in `src/simplex.rs`, `vectors: 782
+  cases: 30 pass, 0 fail, 28 advisory, 724 unsupported` in both profiles, at the first run.*
 
 ### Task 7: ValueCubic, the three fractals, `sample` and `sample_grid`
 

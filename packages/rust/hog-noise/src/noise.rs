@@ -13,10 +13,13 @@ use crate::hash::{
     interp_quintic, lerp, val_coord2, val_coord3, wrap32,
 };
 use crate::params::NoiseType;
+use crate::simplex::{opensimplex2_3, opensimplex2s_3, simplex2, simplex2s};
 
 /// scalar.py: `noise_single2`, for the noises this build has ported.
 pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
     match noise {
+        NoiseType::OpenSimplex2 => simplex2(seed, x, y),
+        NoiseType::OpenSimplex2S => simplex2s(seed, x, y),
         NoiseType::Perlin => perlin2(seed, x, y),
         NoiseType::Value => value2(seed, x, y),
         _ => unreachable!("Sampler::new refuses {noise:?}"),
@@ -26,6 +29,8 @@ pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
 /// scalar.py: `noise_single3`, for the noises this build has ported.
 pub(crate) fn single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f64 {
     match noise {
+        NoiseType::OpenSimplex2 => opensimplex2_3(seed, x, y, z),
+        NoiseType::OpenSimplex2S => opensimplex2s_3(seed, x, y, z),
         NoiseType::Perlin => perlin3(seed, x, y, z),
         NoiseType::Value => value3(seed, x, y, z),
         _ => unreachable!("Sampler::new refuses {noise:?}"),

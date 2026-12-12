@@ -13,7 +13,12 @@ use crate::params::{
 use crate::transform::{transform2, transform3};
 
 /// The noise types this build has ported.
-const NOISES_PORTED: &[NoiseType] = &[NoiseType::Perlin, NoiseType::Value];
+const NOISES_PORTED: &[NoiseType] = &[
+    NoiseType::OpenSimplex2,
+    NoiseType::OpenSimplex2S,
+    NoiseType::Perlin,
+    NoiseType::Value,
+];
 
 /// The fractal types this build has ported, beside `None`.
 const FRACTALS_PORTED: &[FractalType] = &[];

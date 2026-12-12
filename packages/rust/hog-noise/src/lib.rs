@@ -9,6 +9,7 @@ mod hash;
 mod noise;
 pub mod params;
 pub mod sampler;
+mod simplex;
 pub mod tables;
 mod transform;
 
