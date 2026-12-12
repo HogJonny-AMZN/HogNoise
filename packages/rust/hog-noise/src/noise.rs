@@ -9,7 +9,7 @@
 )]
 
 use crate::hash::{
-    PRIME_X, PRIME_Y, PRIME_Z, fast_floor, grad_coord2, grad_coord3, interp_hermite,
+    PRIME_X, PRIME_Y, PRIME_Z, cubic_lerp, fast_floor, grad_coord2, grad_coord3, interp_hermite,
     interp_quintic, lerp, val_coord2, val_coord3, wrap32,
 };
 use crate::params::NoiseType;
@@ -21,6 +21,7 @@ pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
         NoiseType::OpenSimplex2 => simplex2(seed, x, y),
         NoiseType::OpenSimplex2S => simplex2s(seed, x, y),
         NoiseType::Perlin => perlin2(seed, x, y),
+        NoiseType::ValueCubic => value_cubic2(seed, x, y),
         NoiseType::Value => value2(seed, x, y),
         _ => unreachable!("Sampler::new refuses {noise:?}"),
     }
@@ -32,6 +33,7 @@ pub(crate) fn single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f6
         NoiseType::OpenSimplex2 => opensimplex2_3(seed, x, y, z),
         NoiseType::OpenSimplex2S => opensimplex2s_3(seed, x, y, z),
         NoiseType::Perlin => perlin3(seed, x, y, z),
+        NoiseType::ValueCubic => value_cubic3(seed, x, y, z),
         NoiseType::Value => value3(seed, x, y, z),
         _ => unreachable!("Sampler::new refuses {noise:?}"),
     }
@@ -162,4 +164,94 @@ fn value3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
     let yf0 = lerp(xf00, xf10, ys);
     let yf1 = lerp(xf01, xf11, ys);
     lerp(yf0, yf1, zs)
+}
+
+/// scalar.py: `value_cubic2`.
+fn value_cubic2(seed: i64, x: f64, y: f64) -> f64 {
+    let x1 = fast_floor(x);
+    let y1 = fast_floor(y);
+    let xs = x - x1 as f64;
+    let ys = y - y1 as f64;
+    let x1 = wrap32(x1.wrapping_mul(PRIME_X));
+    let y1 = wrap32(y1.wrapping_mul(PRIME_Y));
+    let x0 = wrap32(x1 - PRIME_X);
+    let y0 = wrap32(y1 - PRIME_Y);
+    let x2 = wrap32(x1 + PRIME_X);
+    let y2 = wrap32(y1 + PRIME_Y);
+    let x3 = wrap32(x1 + wrap32(PRIME_X << 1));
+    let y3 = wrap32(y1 + wrap32(PRIME_Y << 1));
+    let row = |yp| {
+        cubic_lerp(
+            val_coord2(seed, x0, yp),
+            val_coord2(seed, x1, yp),
+            val_coord2(seed, x2, yp),
+            val_coord2(seed, x3, yp),
+            xs,
+        )
+    };
+    cubic_lerp(row(y0), row(y1), row(y2), row(y3), ys) * (1.0 / (1.5 * 1.5))
+}
+
+/// scalar.py: `_value_cubic3_row`.
+#[allow(clippy::too_many_arguments)]
+fn value_cubic3_row(
+    seed: i64,
+    x0: i64,
+    x1: i64,
+    x2: i64,
+    x3: i64,
+    yp: i64,
+    zp: i64,
+    xs: f64,
+) -> f64 {
+    cubic_lerp(
+        val_coord3(seed, x0, yp, zp),
+        val_coord3(seed, x1, yp, zp),
+        val_coord3(seed, x2, yp, zp),
+        val_coord3(seed, x3, yp, zp),
+        xs,
+    )
+}
+
+/// scalar.py: `_value_cubic3_plane`.
+fn value_cubic3_plane(seed: i64, xp: [i64; 4], yp: [i64; 4], zp: i64, xs: f64, ys: f64) -> f64 {
+    let [x0, x1, x2, x3] = xp;
+    cubic_lerp(
+        value_cubic3_row(seed, x0, x1, x2, x3, yp[0], zp, xs),
+        value_cubic3_row(seed, x0, x1, x2, x3, yp[1], zp, xs),
+        value_cubic3_row(seed, x0, x1, x2, x3, yp[2], zp, xs),
+        value_cubic3_row(seed, x0, x1, x2, x3, yp[3], zp, xs),
+        ys,
+    )
+}
+
+/// scalar.py: `value_cubic3`.
+fn value_cubic3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    let x1 = fast_floor(x);
+    let y1 = fast_floor(y);
+    let z1 = fast_floor(z);
+    let xs = x - x1 as f64;
+    let ys = y - y1 as f64;
+    let zs = z - z1 as f64;
+    let x1 = wrap32(x1.wrapping_mul(PRIME_X));
+    let y1 = wrap32(y1.wrapping_mul(PRIME_Y));
+    let z1 = wrap32(z1.wrapping_mul(PRIME_Z));
+    let x0 = wrap32(x1 - PRIME_X);
+    let y0 = wrap32(y1 - PRIME_Y);
+    let z0 = wrap32(z1 - PRIME_Z);
+    let x2 = wrap32(x1 + PRIME_X);
+    let y2 = wrap32(y1 + PRIME_Y);
+    let z2 = wrap32(z1 + PRIME_Z);
+    let x3 = wrap32(x1 + wrap32(PRIME_X << 1));
+    let y3 = wrap32(y1 + wrap32(PRIME_Y << 1));
+    let z3 = wrap32(z1 + wrap32(PRIME_Z << 1));
+    let xp = [x0, x1, x2, x3];
+    let yp = [y0, y1, y2, y3];
+    cubic_lerp(
+        value_cubic3_plane(seed, xp, yp, z0, xs, ys),
+        value_cubic3_plane(seed, xp, yp, z1, xs, ys),
+        value_cubic3_plane(seed, xp, yp, z2, xs, ys),
+        value_cubic3_plane(seed, xp, yp, z3, xs, ys),
+        zs,
+    ) * (1.0 / (1.5 * 1.5 * 1.5))
 }

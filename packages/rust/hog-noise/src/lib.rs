@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod fractal;
 mod hash;
 mod noise;
 pub mod params;

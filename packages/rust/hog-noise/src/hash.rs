@@ -4,12 +4,6 @@
 //! are arithmetic, as numba's are on `int64`. Floats are `f64`, in `scalar.py`'s order of operations, with
 //! no fused multiply-add. The gradient tables are `f32`, widened to `f64` where they are read.
 
-// Removed in increment 1's Task 7, when every helper here has its caller.
-#![allow(
-    dead_code,
-    reason = "the helpers the simplex noises and the fractals use land with the hashes"
-)]
-
 use crate::tables::{GRADIENTS_2D, GRADIENTS_3D};
 
 pub(crate) const PRIME_X: i64 = 501_125_321;
@@ -122,11 +116,6 @@ pub(crate) fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
-/// Python's `max(a, b)` on two floats: `a` unless `b > a`.
-pub(crate) fn py_max(a: f64, b: f64) -> f64 {
-    if b > a { b } else { a }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,13 +154,11 @@ mod tests {
     }
 
     #[test]
-    fn py_min_and_max_return_the_first_on_a_tie_or_nan() {
+    fn py_min_returns_the_first_on_a_tie_or_nan() {
         assert_eq!(py_min(1.0, 2.0), 1.0);
         assert_eq!(py_min(2.0, 1.0), 1.0);
         assert!(py_min(f64::NAN, 1.0).is_nan());
         assert_eq!(py_min(1.0, f64::NAN), 1.0);
-        assert_eq!(py_max(1.0, 2.0), 2.0);
-        assert!(py_max(f64::NAN, 1.0).is_nan());
     }
 
     #[test]

@@ -135,12 +135,19 @@ Answers *The arithmetic* and R6.
 
 ### Task 7: ValueCubic, the three fractals, `sample` and `sample_grid`
 
-- [ ] `value_cubic2`, `value_cubic3` and its two helpers; `fractal2` and `fractal3` for `NONE`, `FBM`, `RIDGED` and
+- [x] `value_cubic2`, `value_cubic3` and its two helpers; `fractal2` and `fractal3` for `NONE`, `FBM`, `RIDGED` and
   `PING_PONG`. Keep the 2D FBm's clamp (`py_min(n + 1.0, 2.0)`) and the 3D FBm without it, as `scalar.py` 1773 and
   1840 have them. Remove `noise:VALUE_CUBIC`, `fractal:FBM`, `fractal:RIDGED` and `fractal:PING_PONG` from
-  `PENDING`.
-- [ ] `sample` (returns `f64`, unrounded) and `sample_grid` (`(x0 + ix) as f64 * sx`, then `as f32`, C order).
-- [ ] The 85 increment-1 hog cases pass bit for bit in both profiles, the genasgrid one included. `PENDING` is exactly:
+  `PENDING`. *Ran: with ValueCubic dispatched as 0.0 and the fractal a stub returning 0.0, `vectors: 782 cases: 0
+  pass, 85 fail` (every increment-1 case, since every one goes through the fractal), then 85 pass. `py_max` had
+  no caller and went; the `dead_code` allow from Task 5 is gone.*
+- [x] `sample` (returns `f64`, unrounded) and `sample_grid` (`(x0 + ix) as f64 * sx`, then `as f32`, C order).
+  *Both landed in Task 5 (the grid cases needed `sample_grid`). `sample` has no vector case, so
+  `tests/sampler.rs` holds it to `sample_points` bit for bit over 64 points; it failed with `sample`'s axes
+  swapped, then passed.*
+- [x] The 85 increment-1 hog cases pass bit for bit in both profiles, the genasgrid one included. *Ran: `vectors: 782
+  cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, debug and release; `PENDING` is the 12 below, and the
+  harness found no stale entry.* `PENDING` is exactly:
   `noise:CELLULAR`, `noise:WHITE_NOISE`, `noise:SIMPLEX_CLASSIC`, `fractal:BILLOW`, `fractal:RIGID_MULTI`,
   `fractal:SLOPE_DAMPED`, `fractal:DOMAIN_WARP_PROGRESSIVE`, `fractal:DOMAIN_WARP_INDEPENDENT`, `warp`, `perturb`,
   `output:warp`, `output:gradient`.
