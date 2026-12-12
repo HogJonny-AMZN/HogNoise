@@ -2,7 +2,9 @@
 
 What HogNoise's noise must produce, in a form any language can read: raw float32 files and one JSON manifest. A port of
 the noise, in any language or on a GPU, checks itself by sampling each case's parameters at its points and comparing with
-the stored values. In Python that is one command:
+the stored values. A port in another language starts at [the port spec's `PORTING.md`](../spec/PORTING.md), which says what
+else it reads: the parameter record, what Python accepts and refuses, and the lookup tables. In Python that is one
+command:
 
 ```bash
 python -m hog_noise.conformance vectors --rendering numpy

@@ -123,6 +123,7 @@ So I ported it, with AI, in days to weeks rather than the weeks to months it wou
 
 - 208 comparisons against the originals: 75 bit-identical, the rest within float32 rounding (largest difference 2.0e-4). They are listed in [the comparison table](vectors/portability.md).
 - A difference never quietly passes or fails: it produces a side-by-side image and waits for a person's verdict.
+- A port in another language checks itself the same way, against the vectors and the port spec: [spec/PORTING.md](spec/PORTING.md) says what it reads and what its tests must cover.
 - 64 gradient cases, with no original behind them, each checked against a float64 central difference of its own value before it was written: the worst relative error is 4.6e-7. numba and numpy agree on them bit for bit.
 - 24 slope-damped cases, also with no original behind them, each checked against an independent float64 composition of its octaves before it was written: the worst relative error is 2.9e-8. numba and numpy agree on them bit for bit.
 - The suite runs on Python 3.11 with numpy 1.26, on 3.13 with numpy 2.3 and with the latest, and with numpy alone; the GPU rung on three hosted runners' adapters in CI (WARP on Windows, llvmpipe on Ubuntu, the Apple Paravirtual device on Metal on macOS), each pinned to its back end, against every noise and warp hog case but the slope-damped ones and its [tolerance file](vectors/tolerance/wgpu.json), with the per-feature numbers in [the GPU table](vectors/portability-gpu.md).

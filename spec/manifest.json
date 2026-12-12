@@ -1,0 +1,43 @@
+{
+  "binding_order": [
+    "gradients_2d",
+    "gradients_3d",
+    "rand_vecs_2d",
+    "rand_vecs_3d"
+  ],
+  "files": {
+    "params.cases.json": "8da70a4b47df603171d9c0b1bcdd4b6e24457a64f4f289b7fd49ec1f459a0d02",
+    "params.schema.json": "fb99183f17bc49f1cd7525148219b235afda4e11927d8325d5140aaf1c0b71c7",
+    "tables/gradients_2d.f32": "003f5e6e00a7bf3e4b1d3f829ee0fae6dbcf16ad4849794d37a1fc8ae30e63a9",
+    "tables/gradients_3d.f32": "2eb5170d3ef7bfa09c9005b1d4b7f4f4576f2ea58bf6122ca48a5f5da040574b",
+    "tables/rand_vecs_2d.f32": "b4bdbe37e519245ed2db509b2c4d011c3f368cf845e1c6beaf77fa0df8f9fd88",
+    "tables/rand_vecs_3d.f32": "eb43fc911d35c41642d9f0c6040a94ae91b10f752e350a2709da9d218fce9c7e"
+  },
+  "format": 1,
+  "tables": {
+    "gradients_2d": {
+      "count": 256,
+      "file": "tables/gradients_2d.f32",
+      "layout": "x, y pairs",
+      "source": "FastNoiseLite.h Lookup<float>"
+    },
+    "gradients_3d": {
+      "count": 256,
+      "file": "tables/gradients_3d.f32",
+      "layout": "x, y, z, 0 quadruples",
+      "source": "FastNoiseLite.h Lookup<float>"
+    },
+    "rand_vecs_2d": {
+      "count": 512,
+      "file": "tables/rand_vecs_2d.f32",
+      "layout": "x, y pairs",
+      "source": "FastNoiseLite.h Lookup<float>"
+    },
+    "rand_vecs_3d": {
+      "count": 1024,
+      "file": "tables/rand_vecs_3d.f32",
+      "layout": "x, y, z, 0 quadruples",
+      "source": "FastNoiseLite.h Lookup<float>"
+    }
+  }
+}

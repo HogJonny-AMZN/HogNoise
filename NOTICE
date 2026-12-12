@@ -7,7 +7,8 @@ licence, is below.
 
 --------------------------------------------------------------------------------
 1. FastNoiseLite -- the algorithms ported into hog_noise/scalar.py and
-   hog_noise/vectorized.py, and the C++ header vendored for the comparison
+   hog_noise/vectorized.py, its lookup tables in hog_noise/tables.py and, written
+   from them for ports in other languages, spec/tables/, and the C++ header vendored for the comparison
    harness in apps/hog-noise-tools/noise_oracle/FastNoiseLite.h (which carries its own notice).
    https://github.com/Auburn/FastNoiseLite
 
