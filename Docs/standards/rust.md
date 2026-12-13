@@ -124,7 +124,7 @@ Held in the crate's `Cargo.toml` (a `[lints]` table) and the root's `clippy.toml
 | `clippy::todo`, `clippy::unimplemented` | Nothing unbuilt merged |
 | `clippy::uninlined_format_args` | Inline format arguments |
 | `clippy::allow_attributes_without_reason` | Every suppression says why |
-| `clippy::allow_attributes` | A suppression is `#[expect(..., reason = "...")]`, never `#[allow]`: an expectation whose lint stops firing fails the build, so no suppression outlives its cause |
+| `clippy::allow_attributes` | A suppression is `#[expect(..., reason = "...")]`, never `#[allow]`: an expectation whose lint stops firing fails the build, so no suppression outlives its cause. The lint sees outer attributes only; `tests/test_rust_crate.py` refuses an inner `#![allow]` |
 
 **Never enabled:** clippy's `suboptimal_flops` and `imprecise_flops`. They suggest `mul_add`, `hypot` and the like,
 which change the bits a port is held to. The pedantic cast lints (`cast_possible_truncation` and its kin) are also off:
