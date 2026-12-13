@@ -32,6 +32,7 @@
 | [standards/failure-modes-project.md](standards/failure-modes-project.md) | this project's ledger: how the process went wrong here (P-1 onwards) |
 | [standards/python-project.md](standards/python-project.md), [testing-project.md](standards/testing-project.md), [definition-of-done-project.md](standards/definition-of-done-project.md) | HogNoise's additions to the template's standards: the package boundary, the vectors as the oracle, claims that follow the vectors |
 | [plan/board/README.md](plan/board/README.md) | how a ticket is written |
+| [standards/rust.md](standards/rust.md) | writing Rust (the crate at `packages/rust/hog-noise/`): `python.md` translated, its lints, and HogNoise's port rules |
 | [standards/layout.md](standards/layout.md) | adding an app or a library, or asking where code lives: the workspace members (the library is `packages/python/hog-noise/`) |
 | [standards/workflow.md](standards/workflow.md), *How to ask* | asking for something you have not thought through yet: say it is just the gist, and the answer is the options, their pros and cons and a recommendation, not a build |
 | [../.agents/skills/NOTICE.md](../.agents/skills/NOTICE.md) | asking where a skill's text came from, or under what licence: the skills adapted from another pack, its copyright line and its permission text |
