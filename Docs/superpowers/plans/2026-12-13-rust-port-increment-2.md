@@ -228,10 +228,13 @@ its own unit tests.
 
 ### Task 9: close-out
 
-- [ ] `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not skipped; note the tests
+- [x] `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not skipped; note the tests
   stage's time against increment 1's 156 s. CI is green on every leg, and both required legs' logs show the Rust tests
-  ran.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State`, the handoff's ports row and
+  ran. *Ran at `02892b9`, after HogShade's GPU hold was released: `All 9 stages passed at 02892b9 (clean)`, `5951
+  passed, 504 skipped`, with no skip naming the Rust test. The tests stage took 345.6 s on that run, with other
+  sessions' builds running alongside (46 cargo, rustc and python processes). Run again alone, it took 198 s, and pytest
+  itself took 154 s against increment 1's 156 s. The Rust test alone takes 17 s warm.*
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State`, the handoff's ports row and
   the journal.
 - [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
   else the deliberate review. Message the coordinator with its link, and anything the spec got wrong. Never merge.
@@ -239,7 +242,24 @@ its own unit tests.
 
 ## Built
 
-*Filled in by the build.*
+Built 2026-12-13 on `feat/rust-port-2` by the builder session:
+
+- **The crate gains four modules**, flat as Q5 chose: `fns.rs` (the FastNoiseSIMD hashes, white noise, classic
+  Simplex and `_fns_grad_vec`), `cellular.rs` (every distance and return, Cave and NoiseLookup included), `warp.rs`
+  (BasicGrid and the OpenSimplex2 warps, with the single, progressive and independent fractals) and `perturb.rs`
+  (every perturb type). `fractal.rs` gains Billow and RigidMulti. `sampler.rs` gains `warp_points` and
+  `warp_points_2d`, and the point path runs warp, perturb, transform, fractal. Still no `[dependencies]`.
+- **The proof**: `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release. That is
+  368 hog cases bit for bit, the 51 judged originals by rule, and 88 unsupported, increment 3's. `PENDING` is
+  `fractal:SLOPE_DAMPED` and `output:gradient`.
+- **Every task's cases failed on a stub first, then passed at the first full run.** No hog case missed by a bit, so Q8
+  and find-the-cause were never needed.
+- **The mutations**: `HASH_MUL` failed 335 hog cases and 27 originals. `_FNS_HASH_MUL` failed exactly the 33 hog cases
+  Q6 names, plus the 16 FastNoiseSIMD originals judged by points over them.
+- **The harness** judges a warp output over all three components and names the point and component of a miss.
+- **Extreme coordinates** found unguarded products in cellular, classic Simplex, both warps and the perturb lattice,
+  each written `wrapping_*`. `tests/sampler.rs` samples every new feature at ±inf, NaN and 1e30 in both profiles.
+- **What the spec should know** is in its new section, *What increment 2's build found*.
 
 ## The trial
 
