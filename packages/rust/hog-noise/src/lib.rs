@@ -15,6 +15,7 @@ pub mod sampler;
 mod simplex;
 pub mod tables;
 mod transform;
+mod warp;
 
 pub use sampler::{LengthError, Sampler};
 

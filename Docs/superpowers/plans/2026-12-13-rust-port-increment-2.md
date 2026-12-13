@@ -184,13 +184,18 @@ its own unit tests.
 
 ### Task 6: the domain warp
 
-- [ ] `src/warp.rs`: `_grad_out2/3`, `_grad_dual2/3`, `_rv2/3`, `_warp_basic_grid2/3`, `_warp_simplex_grad2/3`,
+- [x] `src/warp.rs`: `_grad_out2/3`, `_grad_dual2/3`, `_rv2/3`, `_warp_basic_grid2/3`, `_warp_simplex_grad2/3`,
   `_warp_transform2`, `_do_warp2/3`, `warp2` and `warp3`. First BasicGrid single, through `warp_points(_2d)` against
   the warp-output cases; then the two OpenSimplex2 types; then progressive and independent. Remove `warp`,
-  `output:warp`, `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT`.
-- [ ] The warp in the point path, so the 27 warped noise cases pass as well as the 27 warp outputs. The 27 judged
-  warp-output originals pass their coordinate-scaled `points` bounds.
-- [ ] The extreme-coordinate test covers each warp type and fractal.
+  `output:warp`, `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT`. *Built in a different
+  order: `warp2/3` went in whole, with `_do_warp2/3` returning no displacement, so the three fractals' loops were
+  proven with BasicGrid rather than after the OpenSimplex2 types. On that stub 81 cases failed; with BasicGrid its 27
+  passed; with the OpenSimplex2 types, all 81. (`output:warp` had already left in Task 1.)*
+- [x] The warp in the point path, so the 27 warped noise cases pass as well as the 27 warp outputs. The 27 judged
+  warp-output originals pass their coordinate-scaled `points` bounds. *Built: 399 pass, 0 fail, 270 advisory, 113
+  unsupported, in debug and release. The 27 warped noise originals are advisory.*
+- [x] The extreme-coordinate test covers each warp type and fractal. *Built: through the point path and
+  `warp_points(_2d)`. An unguarded product in BasicGrid, and one in the OpenSimplex2 warp, each panicked in debug.*
 
 ### Task 7: the perturbs
 

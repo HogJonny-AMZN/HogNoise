@@ -54,14 +54,17 @@ fn with_no_warp_warp_points_is_the_raw_points_row_major_and_a_length_mismatch_is
 }
 
 #[test]
-fn a_record_with_a_warp_is_refused_as_unsupported_warp_until_it_is_ported() {
+fn a_record_with_a_warp_is_accepted_and_warp_points_moves_the_point() {
+    // Until increment 2's Task 6 this record was refused as `warp`; the vectors hold the warp's values
     let params = NoiseParams {
         domain_warp: hog_noise::DomainWarpType::BasicGrid,
+        domain_warp_amp: 30.0,
         ..NoiseParams::default()
     };
-    let e = Sampler::new(&params).unwrap_err();
-    assert_eq!(e.kind, ErrorKind::Unsupported);
-    assert!(e.message.contains("warp (increment 2)"), "{}", e.message);
+    let sampler = Sampler::new(&params).unwrap();
+    let warped = sampler.warp_points_2d(&[12.5], &[-7.25]).unwrap();
+    assert_eq!(warped.len(), 2);
+    assert_ne!(warped, [12.5, -7.25]);
 }
 
 #[test]
@@ -143,6 +146,47 @@ fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
                 octaves: 3,
                 ..NoiseParams::default()
             });
+        }
+    }
+}
+
+#[test]
+fn an_extreme_coordinate_gives_every_warp_a_number() {
+    use hog_noise::DomainWarpType;
+    let warps = [
+        DomainWarpType::BasicGrid,
+        DomainWarpType::OpenSimplex2,
+        DomainWarpType::OpenSimplex2Reduced,
+    ];
+    // FBm is the single warp; the two warp fractals take the noise's octaves
+    let fractals = [
+        FractalType::Fbm,
+        FractalType::DomainWarpProgressive,
+        FractalType::DomainWarpIndependent,
+    ];
+    for domain_warp in warps {
+        for fractal_type in fractals {
+            let params = NoiseParams {
+                domain_warp,
+                fractal_type,
+                octaves: 3,
+                ..NoiseParams::default()
+            };
+            probe_extremes(params.clone());
+            let sampler = Sampler::new(&params).unwrap();
+            for v in [
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::NAN,
+                1e30,
+                -1e30,
+                3e38,
+            ] {
+                sampler.warp_points(&[v], &[v], &[v]).unwrap();
+                sampler.warp_points(&[v], &[0.0], &[0.0]).unwrap();
+                sampler.warp_points_2d(&[v], &[v]).unwrap();
+                sampler.warp_points_2d(&[v], &[0.0]).unwrap();
+            }
         }
     }
 }

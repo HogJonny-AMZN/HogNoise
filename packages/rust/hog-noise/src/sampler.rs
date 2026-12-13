@@ -1,7 +1,7 @@
 //! `Sampler`: a checked parameter record and its calls (the Rust spec's *The interface*).
 //!
 //! A capability this crate has not ported yet is refused at `Sampler::new`, as `Unsupported`, by the names
-//! `tests/pending.rs` uses: `noise:<NAME>`, `fractal:<NAME>`, `warp` and `perturb`.
+//! `tests/pending.rs` uses: `noise:<NAME>`, `fractal:<NAME>` and `perturb`.
 
 use std::fmt;
 
@@ -13,6 +13,7 @@ use crate::params::{
     DomainWarpType, FractalType, NoiseParams, NoiseType, ParamsError, PerturbType,
 };
 use crate::transform::{transform2, transform3};
+use crate::warp::{Warp, warp2, warp3};
 
 /// The noise types this build has ported.
 const NOISES_PORTED: &[NoiseType] = &[
@@ -33,6 +34,8 @@ const FRACTALS_PORTED: &[FractalType] = &[
     FractalType::PingPong,
     FractalType::Billow,
     FractalType::RigidMulti,
+    FractalType::DomainWarpProgressive,
+    FractalType::DomainWarpIndependent,
 ];
 
 fn noise_capability(noise: NoiseType) -> &'static str {
@@ -62,7 +65,7 @@ fn fractal_capability(fractal: FractalType) -> Option<&'static str> {
     }
 }
 
-/// The capabilities `params` needs that this build has not ported, in the order `noise`, `fractal`, `warp`,
+/// The capabilities `params` needs that this build has not ported, in the order `noise`, `fractal`,
 /// `perturb`; empty when `Sampler::new` accepts it.
 ///
 /// Public for the crate's own vectors harness, which holds each name to what a case needs; not part of the spec's
@@ -77,9 +80,6 @@ pub fn unported(params: &NoiseParams) -> Vec<&'static str> {
         && !FRACTALS_PORTED.contains(&params.fractal_type)
     {
         out.push(name);
-    }
-    if params.domain_warp != DomainWarpType::None {
-        out.push("warp");
     }
     if params.perturb != PerturbType::None {
         out.push("perturb");
@@ -132,6 +132,7 @@ fn same_lengths(lengths: &[(&'static str, usize)]) -> Result<(), LengthError> {
 pub struct Sampler {
     params: NoiseParams,
     noise: Noise,
+    warp: Warp,
     octaves: Octaves,
 }
 
@@ -165,6 +166,16 @@ impl Sampler {
                     lookup: params.cellular_lookup_type,
                     lookup_frequency: params.cellular_lookup_frequency,
                 },
+            },
+            warp: Warp {
+                warp_type: params.domain_warp,
+                fractal: params.warp_fractal(),
+                transform: params.warp_transform_3d(),
+                amp: params.domain_warp_amp * params.fractal_bounding(),
+                frequency: f64::from(params.frequency as f32),
+                octaves: params.octaves,
+                lacunarity: params.lacunarity,
+                gain: params.gain,
             },
             octaves: Octaves {
                 fractal: params.noise_fractal_type(),
@@ -241,6 +252,10 @@ impl Sampler {
 
     /// The domain warp alone at each 3D point: the warped raw coordinates, three per point, row-major, each rounded
     /// to `f32` (scalar.py: `warp_3d`).
+    ///
+    /// # Errors
+    ///
+    /// A [`LengthError`] when `xs`, `ys` and `zs` differ in length, before anything is computed.
     pub fn warp_points(&self, xs: &[f32], ys: &[f32], zs: &[f32]) -> Result<Vec<f32>, LengthError> {
         same_lengths(&[("xs", xs.len()), ("ys", ys.len()), ("zs", zs.len())])?;
         let mut out = Vec::with_capacity(3 * xs.len());
@@ -252,6 +267,10 @@ impl Sampler {
     }
 
     /// The domain warp alone at each 2D point: two per point, row-major (scalar.py: `warp_2d`).
+    ///
+    /// # Errors
+    ///
+    /// A [`LengthError`] when `xs` and `ys` differ in length, before anything is computed.
     pub fn warp_points_2d(&self, xs: &[f32], ys: &[f32]) -> Result<Vec<f32>, LengthError> {
         same_lengths(&[("xs", xs.len()), ("ys", ys.len())])?;
         let mut out = Vec::with_capacity(2 * xs.len());
@@ -262,27 +281,27 @@ impl Sampler {
         Ok(out)
     }
 
-    /// scalar.py: `warp2`, on a raw point. Only `WARP_NONE` is ported: `Sampler::new` refuses any other.
+    /// scalar.py: `warp2`, on a raw point widened, at the wrapped seed.
     fn warp2(&self, x: f64, y: f64) -> (f64, f64) {
-        match self.params.domain_warp {
-            DomainWarpType::None => (x, y),
-            other => unreachable!("{other:?} is refused at Sampler::new"),
-        }
+        warp2(&self.warp, wrap32(self.params.seed), x, y)
     }
 
-    /// scalar.py: `warp3`, on a raw point. Only `WARP_NONE` is ported: `Sampler::new` refuses any other.
+    /// scalar.py: `warp3`, on a raw point widened, at the wrapped seed.
     fn warp3(&self, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
-        match self.params.domain_warp {
-            DomainWarpType::None => (x, y, z),
-            other => unreachable!("{other:?} is refused at Sampler::new"),
-        }
+        warp3(&self.warp, wrap32(self.params.seed), x, y, z)
     }
 
-    /// scalar.py: `sample_2d`'s body for one point, before its rounding to `f32`.
+    /// scalar.py: `sample_2d`'s body for one point, before its rounding to `f32`: the warp on the raw point, then
+    /// the frequency, the noise's transform and the fractal.
     fn point_2d(&self, x: f32, y: f32) -> f64 {
         let p = &self.params;
         let frequency = p.frequency as f32;
-        let (x, y) = ((x * frequency) as f64, (y * frequency) as f64);
+        let (x, y) = if p.domain_warp == DomainWarpType::None {
+            ((x * frequency) as f64, (y * frequency) as f64)
+        } else {
+            let (xw, yw) = self.warp2(f64::from(x), f64::from(y));
+            (xw * self.warp.frequency, yw * self.warp.frequency)
+        };
         let (x, y) = transform2(p.noise_type, x, y);
         fractal2(&self.noise, &self.octaves, wrap32(p.seed), x, y)
     }
@@ -291,11 +310,17 @@ impl Sampler {
     fn point_3d(&self, x: f32, y: f32, z: f32) -> f64 {
         let p = &self.params;
         let frequency = p.frequency as f32;
-        let (x, y, z) = (
-            (x * frequency) as f64,
-            (y * frequency) as f64,
-            (z * frequency) as f64,
-        );
+        let (x, y, z) = if p.domain_warp == DomainWarpType::None {
+            (
+                (x * frequency) as f64,
+                (y * frequency) as f64,
+                (z * frequency) as f64,
+            )
+        } else {
+            let (xw, yw, zw) = self.warp3(f64::from(x), f64::from(y), f64::from(z));
+            let f = self.warp.frequency;
+            (xw * f, yw * f, zw * f)
+        };
         let (x, y, z) = transform3(p.transform_3d(), x, y, z);
         fractal3(&self.noise, &self.octaves, wrap32(p.seed), x, y, z)
     }
