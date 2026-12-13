@@ -3,7 +3,7 @@
 //! can only shrink; increment 3 empties it (the Rust spec's R3).
 
 /// Each entry is `noise:<NAME>`, `fractal:<NAME>`, `warp`, `perturb` or `output:<name>`.
-pub const PENDING: &[&str] = &["fractal:SLOPE_DAMPED", "perturb", "output:gradient"];
+pub const PENDING: &[&str] = &["fractal:SLOPE_DAMPED", "output:gradient"];
 
 #[test]
 fn every_pending_entry_is_well_formed_and_named_once() {

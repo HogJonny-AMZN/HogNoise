@@ -199,12 +199,18 @@ its own unit tests.
 
 ### Task 7: the perturbs
 
-- [ ] `src/perturb.rs`: `_fns_grad_vec`, `_perturb_single3`, `perturb3` and `perturb2`, into the point path after the
+- [x] `src/perturb.rs`: `_fns_grad_vec`, `_perturb_single3`, `perturb3` and `perturb2`, into the point path after the
   frequency; remove `perturb`. The 15 hog cases fail on a stub, then pass, and the 5 judged perturb originals pass.
   The extreme-coordinate test covers each type. A unit test holds the origin's normalise to `(0, 0, 0)`, not NaN.
-- [ ] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release: 368 hog cases (85
+  *Built: `_fns_grad_vec` sits in `fns.rs` beside the hashes it shares a mix with (Q5's reasoning), the rest in
+  `perturb.rs`. On a stub that left the point unmoved, the 15 and the 5 failed, then passed. The origin's test
+  failed with the `length > 0.0` guard removed, and the extreme-coordinate test caught an unguarded product in the
+  lattice coordinate.*
+- [x] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release: 368 hog cases (85
   and 283), the 51 judged originals, and 88 unsupported, increment 3's hog cases. `PENDING` is exactly
-  `fractal:SLOPE_DAMPED` and `output:gradient`, and no entry is stale.
+  `fractal:SLOPE_DAMPED` and `output:gradient`, and no entry is stale. *Built: exactly so, in both profiles. On the
+  way the stale-entry rule caught a `perturb` entry left in `PENDING`, where `cargo fmt` had folded the list onto
+  one line and my line-based edit had missed it.*
 
 ### Task 8: the mutations, and the documents
 

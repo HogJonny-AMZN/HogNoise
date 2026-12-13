@@ -11,6 +11,7 @@ mod fractal;
 mod hash;
 mod noise;
 pub mod params;
+mod perturb;
 pub mod sampler;
 mod simplex;
 pub mod tables;

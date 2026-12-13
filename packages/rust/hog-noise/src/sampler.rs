@@ -1,7 +1,7 @@
 //! `Sampler`: a checked parameter record and its calls (the Rust spec's *The interface*).
 //!
 //! A capability this crate has not ported yet is refused at `Sampler::new`, as `Unsupported`, by the names
-//! `tests/pending.rs` uses: `noise:<NAME>`, `fractal:<NAME>` and `perturb`.
+//! `tests/pending.rs` uses: `fractal:<NAME>` (increment 3's slope-damped fractal is the one left).
 
 use std::fmt;
 
@@ -12,6 +12,7 @@ use crate::noise::Noise;
 use crate::params::{
     DomainWarpType, FractalType, NoiseParams, NoiseType, ParamsError, PerturbType,
 };
+use crate::perturb::{Perturb, perturb2, perturb3};
 use crate::transform::{transform2, transform3};
 use crate::warp::{Warp, warp2, warp3};
 
@@ -65,8 +66,8 @@ fn fractal_capability(fractal: FractalType) -> Option<&'static str> {
     }
 }
 
-/// The capabilities `params` needs that this build has not ported, in the order `noise`, `fractal`,
-/// `perturb`; empty when `Sampler::new` accepts it.
+/// The capabilities `params` needs that this build has not ported, in the order `noise`, `fractal`; empty when
+/// `Sampler::new` accepts it.
 ///
 /// Public for the crate's own vectors harness, which holds each name to what a case needs; not part of the spec's
 /// interface, so hidden from its documentation.
@@ -80,9 +81,6 @@ pub fn unported(params: &NoiseParams) -> Vec<&'static str> {
         && !FRACTALS_PORTED.contains(&params.fractal_type)
     {
         out.push(name);
-    }
-    if params.perturb != PerturbType::None {
-        out.push("perturb");
     }
     out
 }
@@ -133,6 +131,7 @@ pub struct Sampler {
     params: NoiseParams,
     noise: Noise,
     warp: Warp,
+    perturb: Perturb,
     octaves: Octaves,
 }
 
@@ -176,6 +175,16 @@ impl Sampler {
                 octaves: params.octaves,
                 lacunarity: params.lacunarity,
                 gain: params.gain,
+            },
+            perturb: Perturb {
+                perturb_type: params.perturb,
+                bounding: params.fractal_bounding(),
+                amp: params.perturb_amp,
+                frequency: params.perturb_frequency,
+                octaves: params.perturb_octaves,
+                lacunarity: params.perturb_lacunarity,
+                gain: params.perturb_gain,
+                normalise: params.perturb_normalise_length * f64::from(params.frequency as f32),
             },
             octaves: Octaves {
                 fractal: params.noise_fractal_type(),
@@ -302,6 +311,11 @@ impl Sampler {
             let (xw, yw) = self.warp2(f64::from(x), f64::from(y));
             (xw * self.warp.frequency, yw * self.warp.frequency)
         };
+        let (x, y) = if p.perturb == PerturbType::None {
+            (x, y)
+        } else {
+            perturb2(&self.perturb, wrap32(p.seed), x, y)
+        };
         let (x, y) = transform2(p.noise_type, x, y);
         fractal2(&self.noise, &self.octaves, wrap32(p.seed), x, y)
     }
@@ -320,6 +334,11 @@ impl Sampler {
             let (xw, yw, zw) = self.warp3(f64::from(x), f64::from(y), f64::from(z));
             let f = self.warp.frequency;
             (xw * f, yw * f, zw * f)
+        };
+        let (x, y, z) = if p.perturb == PerturbType::None {
+            (x, y, z)
+        } else {
+            perturb3(&self.perturb, wrap32(p.seed), x, y, z)
         };
         let (x, y, z) = transform3(p.transform_3d(), x, y, z);
         fractal3(&self.noise, &self.octaves, wrap32(p.seed), x, y, z)

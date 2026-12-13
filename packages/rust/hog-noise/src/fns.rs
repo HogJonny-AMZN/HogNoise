@@ -40,6 +40,16 @@ pub(crate) fn fns_hash(seed: i64, xp: i64, yp: i64, zp: i64) -> i64 {
     (h >> 13) ^ h
 }
 
+/// scalar.py: `_fns_grad_vec`, the perturb's: the mixed hash with no shift-xor, ten bits per axis, centred on 0.
+pub(crate) fn fns_grad_vec(seed: i64, xp: i64, yp: i64, zp: i64) -> (f64, f64, f64) {
+    let h = mixed(seed, xp, yp, zp);
+    (
+        (h & 1023) as f64 - 511.5,
+        ((h >> 10) & 1023) as f64 - 511.5,
+        ((h >> 20) & 1023) as f64 - 511.5,
+    )
+}
+
 /// scalar.py: `_fns_grad_coord`: one of twelve edge vectors, by the hash.
 #[allow(clippy::too_many_arguments, reason = "scalar.py's signature")]
 pub(crate) fn fns_grad_coord(seed: i64, xp: i64, yp: i64, zp: i64, x: f64, y: f64, z: f64) -> f64 {
@@ -225,6 +235,12 @@ mod tests {
             fns_val_coord(1337, 1619, 31337, 6971).to_bits(),
             (-0.08905529975891113f64).to_bits()
         );
+    }
+
+    #[test]
+    fn the_perturbs_vector_takes_ten_bits_per_axis_centred() {
+        assert_eq!(fns_grad_vec(1337, 1619, 31337, 6971), (0.5, 117.5, 329.5));
+        assert_eq!(fns_grad_vec(-5, 123456, -98765, 42), (488.5, -484.5, 109.5));
     }
 
     #[test]

@@ -192,6 +192,25 @@ fn an_extreme_coordinate_gives_every_warp_a_number() {
 }
 
 #[test]
+fn an_extreme_coordinate_gives_every_perturb_a_number() {
+    use hog_noise::PerturbType;
+    for perturb in [
+        PerturbType::Gradient,
+        PerturbType::GradientFractal,
+        PerturbType::Normalise,
+        PerturbType::GradientNormalise,
+        PerturbType::GradientFractalNormalise,
+    ] {
+        probe_extremes(NoiseParams {
+            noise_type: NoiseType::SimplexClassic,
+            fractal_type: FractalType::Fbm,
+            perturb,
+            ..NoiseParams::default()
+        });
+    }
+}
+
+#[test]
 fn an_extreme_coordinate_gives_cellular_a_number_under_every_distance_and_return() {
     use hog_noise::{CellularDistance, CellularReturn};
     let distances = [
