@@ -514,6 +514,21 @@ went green while the code skipped instead: the skip went through `pytest.raises`
 failure, so the gate passed. The owner agreed the entry (2026-12-12). Mechanised where it arose, by `_outcome()`; not in
 general, since which tests guard a failure is a reading.
 
+### P-38 · A full gate run during a GPU hold the session had confirmed (widens P-35)
+
+**Trigger:** you are about to run the full gate (`make check`, `tools/check.py` without `--fast`), a GPU test or a
+render, and another session has asked this one for a GPU hold at any point in the conversation.
+**Do:** a hold is on from its request until its release arrives, however long ago the request was. Before the run,
+look for the latest hold message and its release. When you confirm a hold, write it to a file of open holds in the
+session's scratch folder (who asked, when), clear it on the release, and read the file before every full gate or GPU
+run. If a hold is open, run `tools/check.py --fast` and the non-GPU tests, and wait for the release before the rest.
+Pass each hold on to HogNoise's builder session.
+**Because:** on 2026-12-13 the coordinator session confirmed HogShade's hold for its gate K ("holding"), then wrote
+increment 2's plan for the Rust port and ran the full gate from 06:55 to 07:00 UTC, inside gate K (started 06:53). It
+had no release and did not look for one. K came out green, 10 of 10, so no harm is known. P-35 covered a push during a
+hold, not a run. The owner agreed the entry (2026-12-13). Not mechanised: a hold is said between sessions, not in the
+repository.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
