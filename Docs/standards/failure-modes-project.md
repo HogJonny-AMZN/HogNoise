@@ -479,6 +479,41 @@ and PR"). Proposed to the template, with the dated fields it cannot remove here
 ([ai-first-template #435](https://github.com/HogJonny-AMZN/ai-first-template/issues/435)). Not mechanised: which
 words hold only before a merge is a reading.
 
+### P-35 · Pushed before the full gate, because a GPU hold was on
+
+**Trigger:** you are about to push while another session's GPU hold stops the full gate (`make check`), or you plan to
+let CI run it in your place.
+**Do:** before the push, run the fast gate (`tools/check.py --fast`) and the tests that touch what changed, GPU tests
+excepted. Run the full gate once the hold lifts, and only then say the gate passed. If the push cannot wait, say in the
+pull request that the full gate has not run.
+**Because:** in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), the build of the Rust crate pushed
+`257e392` during HogShade's hold. CI failed on a `NOTICE` copy in the Python package that the full gate would have caught first: the
+plan said two copies, and there are three. The owner agreed the entry (2026-12-12). Not mechanised: whether a hold is
+on is said between sessions, not in the repository.
+
+### P-36 · A file written by a relative path from PowerShell lands in another checkout
+
+**Trigger:** you write a file from PowerShell through .NET (`[IO.File]::WriteAllText`, `[IO.File]::WriteAllLines`, any
+`[System.IO...]` call) with a relative path, above all in a worktree.
+**Do:** give .NET an absolute path, or use a cmdlet (`Set-Content -Encoding utf8`), which resolves against PowerShell's
+location. After writing, check `git status` in the checkout you meant, and in the main checkout.
+**Because:** .NET resolves a relative path against the process's working directory, not PowerShell's `Set-Location`.
+In [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), four document edits meant for the build's worktree
+landed in the main checkout. They were the only change there, so they were restored and the edits redone by absolute path.
+Uncaught, they would have gone into another session's commit. The owner agreed the entry (2026-12-12). Not mechanised:
+the call is in a shell, not in the repository.
+
+### P-37 · A test that something fails, satisfied by a skip
+
+**Trigger:** you write a test that code fails (a `pytest.raises` on `pytest.fail`'s exception, an expected nonzero
+exit), for code that can also skip.
+**Do:** tell the three outcomes apart in the test (failed, skipped, ran) and assert on the one meant, as
+`tests/test_rust_crate.py`'s `_outcome()` does. See the test fail once against a code path that skips.
+**Because:** in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), a test that a missing `cargo` fails in CI
+went green while the code skipped instead: the skip went through `pytest.raises`, the test was reported skipped, and a skip is not a
+failure, so the gate passed. The owner agreed the entry (2026-12-12). Mechanised where it arose, by `_outcome()`; not in
+general, since which tests guard a failure is a reading.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and

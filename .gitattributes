@@ -18,6 +18,11 @@
 # The port spec's JSON: LF on every checkout, so a port hashing it gets the manifest's sha256 (the port spec's S9).
 spec/**/*.json  text eol=lf
 
+# The licence and notice, at the root and copied into each package: LF on every checkout, so the copies stay byte for
+# byte the same whatever checkout made them (tests/test_rust_crate.py; under core.autocrlf only a fresh one is CRLF).
+LICENSE   text eol=lf
+NOTICE    text eol=lf
+
 Makefile  text eol=lf
 
 # Shell scripts and the git hooks (no extension, so autodetection would give them CRLF on Windows, which sh cannot run)
