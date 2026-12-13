@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Started 2026-12-13: [rust.md](../../standards/rust.md) written; its `[lints]` table and `clippy.toml` land with the Rust port's increment 2 build, which first brings the crate to them
+**State:** Landed 2026-12-13: [rust.md](../../standards/rust.md) in [PR #101](https://github.com/HogJonny-AMZN/HogNoise/pull/101); its `[lints]` table and `clippy.toml`, with the crate brought to them, in [PR #104](https://github.com/HogJonny-AMZN/HogNoise/pull/104) after increment 2
 **Cost:** 0.5 d, the lints' fixes inside increment 2
 **Verdict:** Good: the crate grows by about 1,500 lines in increment 2, and the standard is cheapest before them
 **Raised:** [the session journal, 2026-12-13](../../journal/2026-12/2026-12-13-HogJonny-AMZN-0652.md): the owner, *"can we mimic the python coding standards but translated for other languages (like rust?)"*, then *"yes, write rust.md now and board it, also file upstream"*
