@@ -4,7 +4,6 @@
 
 /// Each entry is `noise:<NAME>`, `fractal:<NAME>`, `warp`, `perturb` or `output:<name>`.
 pub const PENDING: &[&str] = &[
-    "noise:CELLULAR",
     "fractal:DOMAIN_WARP_PROGRESSIVE",
     "fractal:DOMAIN_WARP_INDEPENDENT",
     "fractal:BILLOW",

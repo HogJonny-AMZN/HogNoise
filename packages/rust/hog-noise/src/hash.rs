@@ -116,6 +116,11 @@ pub(crate) fn py_min(a: f64, b: f64) -> f64 {
     if b < a { b } else { a }
 }
 
+/// Python's `max(a, b)` on two floats, as numba compiles it: `a` unless `b > a`.
+pub(crate) fn py_max(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -159,6 +164,16 @@ mod tests {
         assert_eq!(py_min(2.0, 1.0), 1.0);
         assert!(py_min(f64::NAN, 1.0).is_nan());
         assert_eq!(py_min(1.0, f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn py_max_returns_the_first_on_a_tie_or_nan() {
+        assert_eq!(py_max(1.0, 2.0), 2.0);
+        assert_eq!(py_max(2.0, 1.0), 2.0);
+        assert!(py_max(f64::NAN, 1.0).is_nan());
+        assert_eq!(py_max(1.0, f64::NAN), 1.0);
+        assert_eq!(py_max(0.0, -0.0).to_bits(), 0.0f64.to_bits());
+        assert_eq!(py_max(-0.0, 0.0).to_bits(), (-0.0f64).to_bits());
     }
 
     #[test]

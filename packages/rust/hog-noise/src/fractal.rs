@@ -2,8 +2,8 @@
 //! build has ported: `NONE`, `FBM`, `RIDGED` and `PING_PONG`.
 
 use crate::hash::{lerp, ping_pong, py_min};
-use crate::noise::{single2, single3};
-use crate::params::{FractalType, NoiseType};
+use crate::noise::{Noise, single2, single3};
+use crate::params::FractalType;
 
 /// The fractal settings `scalar.py`'s drivers pass as kernel arguments.
 #[derive(Clone, Copy, Debug)]
@@ -36,7 +36,7 @@ fn octave(o: &Octaves, n: f64, amp: f64, fbm_weight: f64) -> (f64, f64) {
 }
 
 /// scalar.py: `fractal2`.
-pub(crate) fn fractal2(noise: NoiseType, o: &Octaves, seed: i64, x: f64, y: f64) -> f64 {
+pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) -> f64 {
     if o.fractal == FractalType::None {
         return single2(noise, seed, x, y);
     }
@@ -57,7 +57,7 @@ pub(crate) fn fractal2(noise: NoiseType, o: &Octaves, seed: i64, x: f64, y: f64)
 }
 
 /// scalar.py: `fractal3`.
-pub(crate) fn fractal3(noise: NoiseType, o: &Octaves, seed: i64, x: f64, y: f64, z: f64) -> f64 {
+pub(crate) fn fractal3(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64, z: f64) -> f64 {
     if o.fractal == FractalType::None {
         return single3(noise, seed, x, y, z);
     }

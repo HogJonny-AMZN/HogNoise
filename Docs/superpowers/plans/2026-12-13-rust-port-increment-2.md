@@ -157,14 +157,23 @@ its own unit tests.
 
 ### Task 4: cellular
 
-- [ ] `_cellular2_scan`, `_cellular3_scan`, `_cellular_finish`, `cellular2` and `cellular3`, with `py_max`. First every
+- [x] `_cellular2_scan`, `_cellular3_scan`, `_cellular_finish`, `cellular2` and `cellular3`, with `py_max`. First every
   distance with the returns but NoiseLookup and Cave, then Cave, then NoiseLookup. Port NoiseLookup's whole dispatch as `scalar.py` has it, though the vectors look up
   only OpenSimplex2 (so its 3D path through `TRANSFORM_DEFAULT_OS2` is proven, and the other lookup types are not).
   Remove `noise:CELLULAR`. The 177 hog cases fail on a stub, then pass. A unit test holds `_cellular_finish`'s
   comparison by value: `NOISE_LOOKUP` (7) takes the square root under Euclidean where `CELL_VALUE` (0) does not.
-- [ ] The extreme coordinates: `tests/sampler.rs` samples cellular (every distance, and Cave and NoiseLookup), white
+  *Built: all 177 and 4 judged originals failed on a 0.0 stub. With the scans and the finish, all but Cave and
+  NoiseLookup (18 hog, 2 original) passed; then Cave; then NoiseLookup. In debug and release: 285 pass, 0 fail, 234
+  advisory, 263 unsupported. Through `_cellular_finish`'s return, the root a return of 7 takes cannot be seen,
+  because 7 falls through to 0.0. So the by-value step is its own function, `finish_distances`, and the unit test
+  holds that. The single noises now take a `Noise` (the type and a `Cell` of the five cellular settings) where they
+  took the type alone, and the lookup goes through a dispatch of every type but cellular, which gives 0.0 as
+  `_lookup_single` does.*
+- [x] The extreme coordinates: `tests/sampler.rs` samples cellular (every distance, and Cave and NoiseLookup), white
   noise and classic Simplex at ±inf, NaN, ±1e30 and 3e38, in both profiles, without a panic. It fails first on an
-  unguarded `Range` or `+` that overflows.
+  unguarded `Range` or `+` that overflows. *Built: cellular under all 45 pairs of distance and return. An
+  unguarded `(r - 1) * prime` in the scan and a plain `*` in classic Simplex's floor product each panicked in
+  debug.*
 
 ### Task 5: Billow and RigidMulti
 

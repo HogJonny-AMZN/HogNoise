@@ -5,8 +5,10 @@
 
 use std::fmt;
 
+use crate::cellular::Cell;
 use crate::fractal::{Octaves, fractal2, fractal3};
 use crate::hash::wrap32;
+use crate::noise::Noise;
 use crate::params::{
     DomainWarpType, FractalType, NoiseParams, NoiseType, ParamsError, PerturbType,
 };
@@ -21,6 +23,7 @@ const NOISES_PORTED: &[NoiseType] = &[
     NoiseType::Value,
     NoiseType::WhiteNoise,
     NoiseType::SimplexClassic,
+    NoiseType::Cellular,
 ];
 
 /// The fractal types this build has ported, beside `None`.
@@ -123,6 +126,7 @@ fn same_lengths(lengths: &[(&'static str, usize)]) -> Result<(), LengthError> {
 #[derive(Clone, Debug)]
 pub struct Sampler {
     params: NoiseParams,
+    noise: Noise,
     octaves: Octaves,
 }
 
@@ -147,6 +151,16 @@ impl Sampler {
         }
         Ok(Sampler {
             params: params.clone(),
+            noise: Noise {
+                noise_type: params.noise_type,
+                cell: Cell {
+                    distance: params.cellular_distance,
+                    ret: params.cellular_return,
+                    jitter: params.cellular_jitter,
+                    lookup: params.cellular_lookup_type,
+                    lookup_frequency: params.cellular_lookup_frequency,
+                },
+            },
             octaves: Octaves {
                 fractal: params.noise_fractal_type(),
                 octaves: params.octaves,
@@ -265,7 +279,7 @@ impl Sampler {
         let frequency = p.frequency as f32;
         let (x, y) = ((x * frequency) as f64, (y * frequency) as f64);
         let (x, y) = transform2(p.noise_type, x, y);
-        fractal2(p.noise_type, &self.octaves, wrap32(p.seed), x, y)
+        fractal2(&self.noise, &self.octaves, wrap32(p.seed), x, y)
     }
 
     /// scalar.py: `sample_one_3d` (and `sample_3d`'s body for one point), before its rounding to `f32`.
@@ -278,6 +292,6 @@ impl Sampler {
             (z * frequency) as f64,
         );
         let (x, y, z) = transform3(p.transform_3d(), x, y, z);
-        fractal3(p.noise_type, &self.octaves, wrap32(p.seed), x, y, z)
+        fractal3(&self.noise, &self.octaves, wrap32(p.seed), x, y, z)
     }
 }

@@ -5,6 +5,7 @@
 
 #![forbid(unsafe_code)]
 
+mod cellular;
 mod fns;
 mod fractal;
 mod hash;

@@ -91,21 +91,9 @@ fn a_record_that_skipped_new_is_checked_and_normalised_by_sampler_new() {
     assert_eq!(Sampler::new(&invalid).unwrap_err().kind, ErrorKind::Invalid);
 }
 
-#[test]
-fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
-    let noises = [
-        NoiseType::OpenSimplex2,
-        NoiseType::OpenSimplex2S,
-        NoiseType::Perlin,
-        NoiseType::ValueCubic,
-        NoiseType::Value,
-    ];
-    let fractals = [
-        FractalType::None,
-        FractalType::Fbm,
-        FractalType::Ridged,
-        FractalType::PingPong,
-    ];
+/// Sample `params` at ±inf, NaN, ±1e30 and 3e38, on every axis and on one, in 3D and 2D: a debug build panics on
+/// an integer step that overflows, so returning at all is the test.
+fn probe_extremes(params: NoiseParams) {
     let extremes = [
         f64::INFINITY,
         f64::NEG_INFINITY,
@@ -114,23 +102,78 @@ fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
         -1e30,
         3e38,
     ];
+    let sampler = Sampler::new(&params).unwrap();
+    for v in extremes {
+        let _ = sampler.sample(v, v, v);
+        let _ = sampler.sample(v, 0.0, 0.0);
+        let mut out = [0.0f32];
+        sampler
+            .sample_points_2d(&[v as f32], &[v as f32], &mut out)
+            .unwrap();
+        sampler
+            .sample_points_2d(&[v as f32], &[0.0], &mut out)
+            .unwrap();
+    }
+}
+
+#[test]
+fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
+    let noises = [
+        NoiseType::OpenSimplex2,
+        NoiseType::OpenSimplex2S,
+        NoiseType::Perlin,
+        NoiseType::ValueCubic,
+        NoiseType::Value,
+        NoiseType::WhiteNoise,
+        NoiseType::SimplexClassic,
+    ];
+    let fractals = [
+        FractalType::None,
+        FractalType::Fbm,
+        FractalType::Ridged,
+        FractalType::PingPong,
+    ];
     for noise_type in noises {
         for fractal_type in fractals {
-            let params = NoiseParams {
+            probe_extremes(NoiseParams {
                 noise_type,
                 fractal_type,
                 octaves: 3,
                 ..NoiseParams::default()
-            };
-            let sampler = Sampler::new(&params).unwrap();
-            for v in extremes {
-                let _ = sampler.sample(v, v, v);
-                let _ = sampler.sample(v, 0.0, 0.0);
-                let mut out = [0.0f32];
-                sampler
-                    .sample_points_2d(&[v as f32], &[v as f32], &mut out)
-                    .unwrap();
-            }
+            });
+        }
+    }
+}
+
+#[test]
+fn an_extreme_coordinate_gives_cellular_a_number_under_every_distance_and_return() {
+    use hog_noise::{CellularDistance, CellularReturn};
+    let distances = [
+        CellularDistance::Euclidean,
+        CellularDistance::EuclideanSq,
+        CellularDistance::Manhattan,
+        CellularDistance::Hybrid,
+        CellularDistance::Natural,
+    ];
+    let returns = [
+        CellularReturn::CellValue,
+        CellularReturn::Distance,
+        CellularReturn::Distance2,
+        CellularReturn::Distance2Add,
+        CellularReturn::Distance2Sub,
+        CellularReturn::Distance2Mul,
+        CellularReturn::Distance2Div,
+        CellularReturn::NoiseLookup,
+        CellularReturn::Distance2Cave,
+    ];
+    for cellular_distance in distances {
+        for cellular_return in returns {
+            probe_extremes(NoiseParams {
+                noise_type: NoiseType::Cellular,
+                cellular_distance,
+                cellular_return,
+                ..NoiseParams::default()
+            });
         }
     }
 }
