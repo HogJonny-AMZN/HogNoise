@@ -27,8 +27,13 @@ const NOISES_PORTED: &[NoiseType] = &[
 ];
 
 /// The fractal types this build has ported, beside `None`.
-const FRACTALS_PORTED: &[FractalType] =
-    &[FractalType::Fbm, FractalType::Ridged, FractalType::PingPong];
+const FRACTALS_PORTED: &[FractalType] = &[
+    FractalType::Fbm,
+    FractalType::Ridged,
+    FractalType::PingPong,
+    FractalType::Billow,
+    FractalType::RigidMulti,
+];
 
 fn noise_capability(noise: NoiseType) -> &'static str {
     match noise {

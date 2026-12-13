@@ -132,6 +132,8 @@ fn an_extreme_coordinate_gives_a_number_without_a_panic_in_any_build() {
         FractalType::Fbm,
         FractalType::Ridged,
         FractalType::PingPong,
+        FractalType::Billow,
+        FractalType::RigidMulti,
     ];
     for noise_type in noises {
         for fractal_type in fractals {

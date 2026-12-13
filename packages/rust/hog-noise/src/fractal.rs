@@ -1,5 +1,5 @@
 //! The fractals over the single-octave noises (`scalar.py`'s `fractal2` and `fractal3`), for the types this
-//! build has ported: `NONE`, `FBM`, `RIDGED` and `PING_PONG`.
+//! build has ported: `NONE`, `FBM`, `RIDGED`, `PING_PONG`, `BILLOW` and `RIGID_MULTI`.
 
 use crate::hash::{lerp, ping_pong, py_min};
 use crate::noise::{Noise, single2, single3};
@@ -17,21 +17,40 @@ pub(crate) struct Octaves {
     pub(crate) bounding: f64,
 }
 
-/// The octave's weight from its noise `n`, and the term it adds to the total, for one fractal type.
-/// `fbm_weight` is the FBm weight's argument: `scalar.py`'s 2D FBm clamps `n + 1` to 2 (line 1773) and
-/// its 3D FBm does not (line 1840).
-fn octave(o: &Octaves, n: f64, amp: f64, fbm_weight: f64) -> (f64, f64) {
+/// The term octave `index` adds to the total from its noise `n`, and the weight its amplitude takes, if any (all
+/// but RigidMulti's). `fbm_weight` is the FBm weight's argument: `scalar.py`'s 2D FBm clamps `n + 1` to 2 (line
+/// 1773) and its 3D FBm does not (line 1840).
+fn octave(o: &Octaves, index: i64, n: f64, amp: f64, fbm_weight: f64) -> (f64, Option<f64>) {
     match o.fractal {
-        FractalType::Fbm => (n * amp, lerp(1.0, fbm_weight * 0.5, o.weighted)),
+        FractalType::Fbm => (n * amp, Some(lerp(1.0, fbm_weight * 0.5, o.weighted))),
         FractalType::Ridged => {
             let n = n.abs();
-            ((n * -2.0 + 1.0) * amp, lerp(1.0, 1.0 - n, o.weighted))
+            ((n * -2.0 + 1.0) * amp, Some(lerp(1.0, 1.0 - n, o.weighted)))
+        }
+        // FastNoiseSIMD: 1 - |n|, the first octave added and the rest subtracted, its amplitude moved by gain alone
+        FractalType::RigidMulti => {
+            let n = 1.0 - n.abs();
+            (if index == 0 { n * amp } else { -n * amp }, None)
+        }
+        // FastNoiseSIMD: |n| * 2 - 1, weighted by (n + 1) * 0.5 unclamped, in both dimensions
+        FractalType::Billow => {
+            let n = n.abs() * 2.0 - 1.0;
+            (n * amp, Some(lerp(1.0, (n + 1.0) * 0.5, o.weighted)))
         }
         FractalType::PingPong => {
             let n = ping_pong((n + 1.0) * o.ping_pong);
-            ((n - 0.5) * 2.0 * amp, lerp(1.0, n, o.weighted))
+            ((n - 0.5) * 2.0 * amp, Some(lerp(1.0, n, o.weighted)))
         }
         other => unreachable!("Sampler::new refuses the fractal {other:?}"),
+    }
+}
+
+/// The amplitude the first octave takes: RigidMulti's is 1.0, every other fractal's the bounding.
+fn first_amp(o: &Octaves) -> f64 {
+    if o.fractal == FractalType::RigidMulti {
+        1.0
+    } else {
+        o.bounding
     }
 }
 
@@ -42,13 +61,15 @@ pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) ->
     }
     let (mut seed, mut x, mut y) = (seed, x, y);
     let mut total = 0.0;
-    let mut amp = o.bounding;
-    for _ in 0..o.octaves {
+    let mut amp = first_amp(o);
+    for index in 0..o.octaves {
         let n = single2(noise, seed, x, y);
         seed += 1;
-        let (term, weight) = octave(o, n, amp, py_min(n + 1.0, 2.0));
+        let (term, weight) = octave(o, index, n, amp, py_min(n + 1.0, 2.0));
         total += term;
-        amp *= weight;
+        if let Some(weight) = weight {
+            amp *= weight;
+        }
         x *= o.lacunarity;
         y *= o.lacunarity;
         amp *= o.gain;
@@ -63,13 +84,15 @@ pub(crate) fn fractal3(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64, z:
     }
     let (mut seed, mut x, mut y, mut z) = (seed, x, y, z);
     let mut total = 0.0;
-    let mut amp = o.bounding;
-    for _ in 0..o.octaves {
+    let mut amp = first_amp(o);
+    for index in 0..o.octaves {
         let n = single3(noise, seed, x, y, z);
         seed += 1;
-        let (term, weight) = octave(o, n, amp, n + 1.0);
+        let (term, weight) = octave(o, index, n, amp, n + 1.0);
         total += term;
-        amp *= weight;
+        if let Some(weight) = weight {
+            amp *= weight;
+        }
         x *= o.lacunarity;
         y *= o.lacunarity;
         z *= o.lacunarity;

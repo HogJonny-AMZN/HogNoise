@@ -177,8 +177,10 @@ its own unit tests.
 
 ### Task 5: Billow and RigidMulti
 
-- [ ] Both fractals in `fractal2` and `fractal3`; remove `fractal:BILLOW` and `fractal:RIGID_MULTI`. Their hog cases
-  fail on a stub, then pass, and the extreme-coordinate test covers both.
+- [x] Both fractals in `fractal2` and `fractal3`; remove `fractal:BILLOW` and `fractal:RIGID_MULTI`. Their hog cases
+  fail on a stub, then pass, and the extreme-coordinate test covers both. *Built: 21 hog cases (the 6 classic
+  Simplex ones Task 3 named among them) and 8 judged originals failed on the stub, then passed in debug and release:
+  318 pass, 0 fail, 243 advisory, 221 unsupported.*
 
 ### Task 6: the domain warp
 

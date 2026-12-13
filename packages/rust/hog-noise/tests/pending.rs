@@ -6,8 +6,6 @@
 pub const PENDING: &[&str] = &[
     "fractal:DOMAIN_WARP_PROGRESSIVE",
     "fractal:DOMAIN_WARP_INDEPENDENT",
-    "fractal:BILLOW",
-    "fractal:RIGID_MULTI",
     "fractal:SLOPE_DAMPED",
     "warp",
     "perturb",
