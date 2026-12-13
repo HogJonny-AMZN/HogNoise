@@ -70,7 +70,6 @@ fn grad_dual2(seed: i64, xp: i64, yp: i64, xd: f64, yd: f64) -> (f64, f64) {
 }
 
 /// scalar.py: `_grad_dual3`.
-#[allow(clippy::too_many_arguments, reason = "scalar.py's signature")]
 fn grad_dual3(seed: i64, xp: i64, yp: i64, zp: i64, xd: f64, yd: f64, zd: f64) -> (f64, f64, f64) {
     let h = hash3(seed, xp, yp, zp);
     let i1 = (h & (63 << 2)) as usize;
@@ -223,7 +222,6 @@ fn simplex_grad2(seed: i64, amp: f64, freq: f64, x: f64, y: f64, grad_only: bool
 }
 
 /// scalar.py: `_warp_simplex_grad3`: `x, y, z` rotated already; `grad_only` is the Reduced variant.
-#[allow(clippy::too_many_arguments, reason = "scalar.py's signature")]
 fn simplex_grad3(
     seed: i64,
     amp: f64,

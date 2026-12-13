@@ -107,7 +107,7 @@ The workspace is the root `Cargo.toml`; each crate is a member under `packages/r
   error.
 - A test that code fails, where that code can also skip or return early, tells the outcomes apart (ledger P-37).
 - Tests may `unwrap()`, `expect()` and print, since a panic in a test is its failure. `clippy.toml` allows them in
-  `#[test]` functions. A test helper outside one (`tests/common/`) states its own `#[allow(..., reason = "...")]`.
+  `#[test]` functions. A helper in `tests/` outside one states its own `#[allow(..., reason = "...")]`.
 
 ## The lints
 
@@ -129,9 +129,10 @@ Held in the crate's `Cargo.toml` (a `[lints]` table) and the root's `clippy.toml
 which change the bits a port is held to. The pedantic cast lints (`cast_possible_truncation` and its kin) are also off:
 a port's `as` mirrors its reference's conversions, and the vectors prove each one.
 
-*The table and `clippy.toml` land with the Rust port's increment 2 build, which first brings the crate to them. On
-`c530ac3` the lints found 34 undocumented public items, 5 missing `# Errors` sections and 4 `allow`s without a
-reason in `src/`, and 12 `unwrap()`s in `tests/common/`. Until that build lands, this file is held by review.*
+*The table and `clippy.toml` landed after the Rust port's increment 2, in the pull request that brought the crate to
+them: 34 undocumented public items, 5 missing `# Errors` sections and 4 `allow`s without a reason in `src/`; in
+`tests/`, 2 `allow`s without a reason and 19 `unwrap()`s in helpers outside a `#[test]`, each helper now stating
+its own `allow`.*
 
 ## HogNoise's additions
 

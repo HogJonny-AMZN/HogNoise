@@ -43,7 +43,10 @@ macro_rules! named_enum {
 
             /// The member a caller-facing name means (`"simplex"`), ignoring case, or `None`.
             pub fn from_alias(alias: &str) -> Option<Self> {
-                #[allow(clippy::match_single_binding)]
+                #[allow(
+                    clippy::match_single_binding,
+                    reason = "an enum with no aliases expands to a match of the wildcard alone"
+                )]
                 match alias.to_lowercase().as_str() {
                     $($alias => Some(Self::$target),)*
                     _ => None,
@@ -235,16 +238,22 @@ named_enum! {
 /// A value of the manifest's form, as `from_fields` reads it: JSON's integer, number, string and boolean.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParamValue {
+    /// A JSON integer.
     Int(i64),
+    /// A JSON number that is not an integer, or a non-finite value decoded from its string spelling.
     Float(f64),
+    /// A JSON string: an enum's member name.
     Str(String),
+    /// A JSON boolean, refused for every field.
     Bool(bool),
 }
 
 /// One of `kernel_args`: an integer or a float, as Python's tuple holds them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Number {
+    /// An integer argument.
     Int(i64),
+    /// A float argument.
     Float(f64),
 }
 
@@ -260,8 +269,11 @@ pub enum ErrorKind {
 /// A refused record: its kind, the field it names (`None` for an unknown key) and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ParamsError {
+    /// Which of Python's two errors it is.
     pub kind: ErrorKind,
+    /// The field refused, or `None` for an unknown key or a refusal that names no single field.
     pub field: Option<String>,
+    /// Why: Python's message where Python refuses the record too.
     pub message: String,
 }
 
@@ -329,30 +341,60 @@ const DERIVATIVES_DESIGN: &str = "Docs/design/2026-11-28-analytic-derivatives.md
 /// read it with `from_fields`; each normalises and refuses as Python's construction does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoiseParams {
+    /// The integer seed, wrapped to int32 as the reference does (`Sampler::new` wraps it once).
     pub seed: i64,
+    /// The coordinate scale, applied before everything else.
     pub frequency: f64,
+    /// The base noise function.
     pub noise_type: NoiseType,
+    /// The octave accumulation; `None` samples once.
     pub fractal_type: FractalType,
+    /// The octave count, ignored when `fractal_type` is `None`. `new` raises it to at least 1.
     pub octaves: i64,
+    /// The frequency multiplier per octave.
     pub lacunarity: f64,
+    /// The amplitude multiplier per octave.
     pub gain: f64,
+    /// The octave weighting by the previous octave's value; 0 disables it.
     pub weighted_strength: f64,
+    /// The fold strength for `PingPong`.
     pub ping_pong_strength: f64,
+    /// The 3D rotation; `None` lets the noise type pick its default.
     pub rotation_3d: Rotation3D,
+    /// The metric for cellular noise.
     pub cellular_distance: CellularDistance,
+    /// What cellular noise returns.
     pub cellular_return: CellularReturn,
+    /// The cell point jitter for cellular noise; 1.0 is the reference's default.
     pub cellular_jitter: f64,
+    /// The warp of the raw coordinates before the noise; `None` is off. It shares the noise's frequency, seed,
+    /// octaves, gain and lacunarity, as in the reference. Under the `DomainWarpProgressive` or
+    /// `DomainWarpIndependent` fractal the warp runs the octaves and the noise samples once, the reference's split;
+    /// under any other fractal the warp is a single step and the noise keeps its octaves.
     pub domain_warp: DomainWarpType,
+    /// The warp amplitude in coordinate units, scaled by the fractal bounding as the reference does.
     pub domain_warp_amp: f64,
+    /// FastNoiseSIMD's gradient perturb of the frequency-scaled point; `None` is off.
     pub perturb: PerturbType,
+    /// The perturb's amplitude in frequency-scaled units (1.0 is one lattice cell of the noise).
     pub perturb_amp: f64,
+    /// The perturb lattice's frequency relative to the noise's; 0.5 is FastNoiseSIMD's default.
     pub perturb_frequency: f64,
+    /// The octaves of the fractal perturb modes. `new` raises it to at least 1.
     pub perturb_octaves: i64,
+    /// The fractal perturb's frequency multiplier per octave.
     pub perturb_lacunarity: f64,
+    /// The fractal perturb's amplitude multiplier per octave.
     pub perturb_gain: f64,
+    /// For the normalise perturb modes, the point's length in coordinate units afterwards.
     pub perturb_normalise_length: f64,
+    /// For the `NoiseLookup` return, the noise sampled at the nearest cell point (any type but cellular).
     pub cellular_lookup_type: NoiseType,
+    /// That lookup's frequency over the cell point; 0.2 is FastNoiseSIMD's default.
     pub cellular_lookup_frequency: f64,
+    /// The slope-damped fractal's strength `k` in `amp * n / (1 + k |d|^2)`, where `d` is the sum of the octaves' own
+    /// gradients so far; 0 is FBm. Read only by that fractal, and refused by `new` unless finite and at least 0,
+    /// whatever the fractal.
     pub slope_damping: f64,
 }
 
@@ -474,7 +516,12 @@ impl NoiseParams {
     /// Normalise and refuse as Python's `__post_init__` does, in its order: `slope_damping` finite and at least 0;
     /// the slope-damped fractal's refusals; `perturb_octaves` to at least 1; a cellular lookup refused; `octaves` to
     /// at least 1.
-    #[allow(clippy::new_ret_no_self, clippy::wrong_self_convention)]
+    ///
+    /// # Errors
+    ///
+    /// An `Invalid` error for a `slope_damping` that is negative, infinite or NaN, for white noise under the
+    /// slope-damped fractal, and for a cellular `cellular_lookup_type`. An `Unsupported` error for the slope-damped
+    /// fractal under a warp or a perturb, or over cellular noise.
     pub fn new(mut self) -> Result<NoiseParams, ParamsError> {
         // NaN fails the comparison too, as in Python
         if !(0.0 <= self.slope_damping && self.slope_damping < f64::INFINITY) {
@@ -506,6 +553,11 @@ impl NoiseParams {
     /// Read a record in the manifest's form, as Python's `from_dict` does: a missing field takes its default; an
     /// unknown key, an enum value that is not a member name, a `Bool` or `Str` for a number, and a `Float` for an
     /// integer field are refused; an `Int` for a float field becomes a float. Then `new`.
+    ///
+    /// # Errors
+    ///
+    /// An `Invalid` error for each refusal above, naming the field (`None` for unknown keys), and whatever `new`
+    /// refuses.
     pub fn from_fields(fields: &[(&str, ParamValue)]) -> Result<NoiseParams, ParamsError> {
         let mut unknown: Vec<&str> = fields
             .iter()

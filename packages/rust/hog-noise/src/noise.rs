@@ -240,7 +240,10 @@ fn value_cubic2(seed: i64, x: f64, y: f64) -> f64 {
 }
 
 /// scalar.py: `_value_cubic3_row`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "scalar.py's signature, argument for argument"
+)]
 fn value_cubic3_row(
     seed: i64,
     x0: i64,

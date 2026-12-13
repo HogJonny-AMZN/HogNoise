@@ -100,6 +100,10 @@ pub struct Sampler {
 
 impl Sampler {
     /// A sampler for `params`, refusing as `Unsupported` what this build has not ported, naming each capability.
+    ///
+    /// # Errors
+    ///
+    /// Whatever `NoiseParams::new` refuses, and an `Unsupported` error naming each capability not yet ported.
     pub fn new(params: &NoiseParams) -> Result<Sampler, ParamsError> {
         // The fields are public, so a record can skip `NoiseParams::new`: check and normalise it here (idempotent).
         let params = &params.clone().new()?;
@@ -175,6 +179,10 @@ impl Sampler {
     }
 
     /// The noise at each 3D point, rounded to `f32` into `out`.
+    ///
+    /// # Errors
+    ///
+    /// A `LengthError` when `xs`, `ys`, `zs` and `out` differ in length; `out` is then untouched.
     pub fn sample_points(
         &self,
         xs: &[f32],
@@ -195,6 +203,10 @@ impl Sampler {
     }
 
     /// The noise at each 2D point, rounded to `f32` into `out`.
+    ///
+    /// # Errors
+    ///
+    /// A `LengthError` when `xs`, `ys` and `out` differ in length; `out` is then untouched.
     pub fn sample_points_2d(
         &self,
         xs: &[f32],

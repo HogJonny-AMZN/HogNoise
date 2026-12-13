@@ -15,6 +15,10 @@ use sha2::{Digest, Sha256};
 struct Folder(PathBuf);
 
 impl Folder {
+    #[allow(
+        clippy::unwrap_used,
+        reason = "a test helper: a panic here is the calling test's failure"
+    )]
     fn new(name: &str) -> Self {
         let path =
             std::env::temp_dir().join(format!("hog-noise-harness-{}-{name}", std::process::id()));
@@ -42,6 +46,10 @@ fn sha(data: &[u8]) -> String {
 }
 
 /// A vectors folder of one 2D point set of two points and one hog case on it; `edit` changes the manifest first.
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper: a panic here is the calling test's failure"
+)]
 fn fixture(name: &str, edit: impl FnOnce(&mut Value)) -> Folder {
     let folder = Folder::new(name);
     let files: [(&str, Vec<f32>); 3] = [
@@ -149,6 +157,10 @@ fn a_file_with_no_digest_is_refused() {
     );
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper: a panic here is the calling test's failure"
+)]
 fn case_with(params: &[(&str, &str)], output: &str) -> common::Case {
     let fields: Vec<(&str, hog_noise::ParamValue)> = params
         .iter()

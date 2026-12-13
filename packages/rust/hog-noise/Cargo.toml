@@ -6,6 +6,26 @@ description = "FastNoiseLite-family coherent noise, held bit for bit to HogNoise
 license = "MIT"
 publish = false
 
+# Docs/standards/rust.md, "The lints". The gate runs clippy with -D warnings, so each "warn" fails it.
+# Never enable clippy::suboptimal_flops or clippy::imprecise_flops: their mul_add and hypot change the bits a
+# port is held to.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+uninlined_format_args = "warn"
+allow_attributes_without_reason = "warn"
+
 [dev-dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
