@@ -501,7 +501,7 @@ location. After writing, check `git status` in the checkout you meant, and in th
 In [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), four document edits meant for the build's worktree
 landed in the main checkout. They were the only change there, so they were restored and the edits redone by absolute path.
 Uncaught, they would have gone into another session's commit. The owner agreed the entry (2026-12-12). Not mechanised:
-the call is in a shell, not in the repository.
+the call is in a shell, not in the repository. Proposed to the template ([ai-first-template #533](https://github.com/HogJonny-AMZN/ai-first-template/issues/533)).
 
 ### P-37 · A test that something fails, satisfied by a skip
 
@@ -512,7 +512,7 @@ exit), for code that can also skip.
 **Because:** in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), a test that a missing `cargo` fails in CI
 went green while the code skipped instead: the skip went through `pytest.raises`, the test was reported skipped, and a skip is not a
 failure, so the gate passed. The owner agreed the entry (2026-12-12). Mechanised where it arose, by `_outcome()`; not in
-general, since which tests guard a failure is a reading.
+general, since which tests guard a failure is a reading. Proposed to the template ([ai-first-template #534](https://github.com/HogJonny-AMZN/ai-first-template/issues/534)).
 
 ### P-38 · A full gate run during a GPU hold the session had confirmed (widens P-35)
 
@@ -527,7 +527,7 @@ Pass each hold on to HogNoise's builder session.
 increment 2's plan for the Rust port and ran the full gate from 06:55 to 07:00 UTC, inside gate K (started 06:53). It
 had no release and did not look for one. K came out green, 10 of 10, so no harm is known. P-35 covered a push during a
 hold, not a run. The owner agreed the entry (2026-12-13). Not mechanised: a hold is said between sessions, not in the
-repository.
+repository. Proposed to the template, generalised to any shared resource ([ai-first-template #535](https://github.com/HogJonny-AMZN/ai-first-template/issues/535)).
 
 ## How to add an entry
 
