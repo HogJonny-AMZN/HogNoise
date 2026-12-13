@@ -25,6 +25,7 @@ todo = "warn"
 unimplemented = "warn"
 uninlined_format_args = "warn"
 allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
 
 [dev-dependencies]
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }

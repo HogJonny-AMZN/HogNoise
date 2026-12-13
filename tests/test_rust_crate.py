@@ -8,6 +8,7 @@ root. ``HOG_NOISE_REQUIRE_CARGO=1``, set in ci.yml's check job, makes a missing 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -124,6 +125,7 @@ CLIPPY_LINTS = (
     "unimplemented",
     "uninlined_format_args",
     "allow_attributes_without_reason",
+    "allow_attributes",
 )
 NEVER_ENABLED = ("suboptimal_flops", "imprecise_flops")
 ENFORCING = ("warn", "deny", "forbid")
@@ -186,6 +188,43 @@ GOOD_MANIFEST = '[lints.rust]\nunsafe_code = "forbid"\nmissing_docs = "warn"\n[l
 )
 def test_lint_findings_names_each_gap(manifest: str, clippy_toml: str, found: list[str]) -> None:
     assert lint_findings(manifest, clippy_toml) == found
+
+
+# clippy::allow_attributes sees an outer #[allow] (and a cfg_attr'd one) but not an inner #![allow]: this holds those.
+INNER_ALLOW = re.compile(r"#!\s*\[\s*(?:cfg_attr\s*\(.*?,\s*)?allow\s*\(")
+
+
+def inner_allows(rust_sources: dict[str, str]) -> list[str]:
+    """Each ``path:line`` of the given Rust sources that opens an inner ``#![allow(...)]``, comments aside."""
+    found = []
+    for path, text in sorted(rust_sources.items()):
+        for number, line in enumerate(text.splitlines(), start=1):
+            code = line.split("//", 1)[0]
+            if INNER_ALLOW.search(code):
+                found.append(f"{path}:{number}")
+    return found
+
+
+def test_no_inner_allow_in_the_crate() -> None:
+    sources = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in CRATE.rglob("*.rs")}
+    assert sources, f"no Rust source under {CRATE}"
+    assert inner_allows(sources) == [], "an inner suppression is #![expect(..., reason)] (Docs/standards/rust.md)"
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ('#![expect(dead_code, reason = "x")]\n', []),
+        ('#![allow(dead_code, reason = "x")]\n', ["a.rs:1"]),
+        ("//! doc\n#![allow(\n    dead_code,\n)]\n", ["a.rs:2"]),
+        ("#! [ allow(dead_code)]\n", ["a.rs:1"]),
+        ("#![cfg_attr(test, allow(dead_code))]\n", ["a.rs:1"]),
+        ('#[allow(dead_code, reason = "x")]\n', []),
+        ("// #![allow(dead_code)] in a comment\n", []),
+    ],
+)
+def test_inner_allows_finds_each_form(text: str, found: list[str]) -> None:
+    assert inner_allows({"a.rs": text}) == found
 
 
 # ---- the error paths, where cargo is required: a nonzero exit, a cargo that cannot start

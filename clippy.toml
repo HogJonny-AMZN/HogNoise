@@ -1,6 +1,6 @@
 # Docs/standards/rust.md, "The lints": a panic in a test is its failure, so tests may unwrap, expect and print.
 # These cover #[test] functions and #[cfg(test)] modules. A helper in tests/ outside one states its own
-# #[allow(..., reason = "...")].
+# #[expect(..., reason = "...")].
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-print-in-tests = true

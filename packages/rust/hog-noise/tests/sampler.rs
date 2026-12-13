@@ -36,7 +36,7 @@ fn sample_is_sample_points_unrounded() {
 }
 
 /// The bits `sample_points` and `sample_points_2d` give for Perlin under `fractal` at 3 octaves, frequency 0.05.
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]
@@ -152,7 +152,7 @@ fn a_record_that_skipped_new_is_checked_and_normalised_by_sampler_new() {
 
 /// Sample `params` at ±inf, NaN, ±1e30 and 3e38, on every axis and on one, in 3D and 2D: a debug build panics on
 /// an integer step that overflows, so returning at all is the test.
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]

@@ -5,7 +5,7 @@
 //! an `int` into a float expression the `i64` is widened to `f64` at that place, and the order of
 //! operations is `scalar.py`'s throughout.
 
-#![allow(
+#![expect(
     clippy::excessive_precision,
     reason = "the constants are scalar.py's, digit for digit"
 )]
