@@ -1,6 +1,7 @@
 # The Rust port, increment 2: the rest of the originals
 
-**Status:** Proposed 2026-12-13. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
+**Status:** Accepted 2026-12-13 by the owner's merge of [PR #100](https://github.com/HogJonny-AMZN/HogNoise/pull/100)
+(`c530ac3`), Q5 to Q8 as recommended. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
 [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)), its section *What increment 1's build found*, and
 [increment 1's plan](2026-12-12-rust-port-increment-1.md) as built in
 [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98). Its trial was probes (*The trial*). The build ticks each
