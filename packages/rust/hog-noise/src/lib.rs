@@ -5,14 +5,18 @@
 
 #![forbid(unsafe_code)]
 
+mod cellular;
+mod fns;
 mod fractal;
 mod hash;
 mod noise;
 pub mod params;
+mod perturb;
 pub mod sampler;
 mod simplex;
 pub mod tables;
 mod transform;
+mod warp;
 
 pub use sampler::{LengthError, Sampler};
 

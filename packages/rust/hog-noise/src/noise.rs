@@ -8,34 +8,81 @@
     reason = "the constants are scalar.py's, digit for digit"
 )]
 
+use crate::cellular::{Cell, cellular2, cellular3};
+use crate::fns::{simplex_classic2, simplex_classic3, white_noise2, white_noise3};
 use crate::hash::{
     PRIME_X, PRIME_Y, PRIME_Z, cubic_lerp, fast_floor, grad_coord2, grad_coord3, interp_hermite,
     interp_quintic, lerp, val_coord2, val_coord3, wrap32,
 };
-use crate::params::NoiseType;
+use crate::params::{NoiseType, Transform3D};
 use crate::simplex::{opensimplex2_3, opensimplex2s_3, simplex2, simplex2s};
+use crate::transform::{transform2, transform3};
 
-/// scalar.py: `noise_single2`, for the noises this build has ported.
-pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
+/// A noise as `scalar.py`'s `noise_single2/3` take it: its type, and the cellular settings, which only cellular
+/// reads.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Noise {
+    pub(crate) noise_type: NoiseType,
+    pub(crate) cell: Cell,
+}
+
+/// scalar.py: `noise_single2`.
+pub(crate) fn single2(noise: &Noise, seed: i64, x: f64, y: f64) -> f64 {
+    match noise.noise_type {
+        NoiseType::Cellular => cellular2(&noise.cell, seed, x, y),
+        other => smooth2(other, seed, x, y),
+    }
+}
+
+/// scalar.py: `noise_single3`.
+pub(crate) fn single3(noise: &Noise, seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    match noise.noise_type {
+        NoiseType::Cellular => cellular3(&noise.cell, seed, x, y, z),
+        other => smooth3(other, seed, x, y, z),
+    }
+}
+
+/// scalar.py: `_lookup_single2`: the noise a NoiseLookup cell samples, transformed by its own type first.
+pub(crate) fn lookup_single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
+    let (x, y) = transform2(noise, x, y);
+    smooth2(noise, seed, x, y)
+}
+
+/// scalar.py: `_lookup_single3`: the OpenSimplex2 types take `TRANSFORM_DEFAULT_OS2`, the rest none.
+pub(crate) fn lookup_single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    let (x, y, z) = if noise == NoiseType::OpenSimplex2 || noise == NoiseType::OpenSimplex2S {
+        transform3(Transform3D::DefaultOpenSimplex2, x, y, z)
+    } else {
+        (x, y, z)
+    };
+    smooth3(noise, seed, x, y, z)
+}
+
+/// Every noise but cellular, which gives 0.0: `noise_single2`'s other branches, and `_lookup_single2`'s.
+fn smooth2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
     match noise {
         NoiseType::OpenSimplex2 => simplex2(seed, x, y),
         NoiseType::OpenSimplex2S => simplex2s(seed, x, y),
         NoiseType::Perlin => perlin2(seed, x, y),
         NoiseType::ValueCubic => value_cubic2(seed, x, y),
         NoiseType::Value => value2(seed, x, y),
-        _ => unreachable!("Sampler::new refuses {noise:?}"),
+        NoiseType::WhiteNoise => white_noise2(seed, x, y),
+        NoiseType::SimplexClassic => simplex_classic2(seed, x, y),
+        NoiseType::Cellular => 0.0,
     }
 }
 
-/// scalar.py: `noise_single3`, for the noises this build has ported.
-pub(crate) fn single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f64 {
+/// Every noise but cellular, which gives 0.0: `noise_single3`'s other branches, and `_lookup_single3`'s.
+fn smooth3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f64 {
     match noise {
         NoiseType::OpenSimplex2 => opensimplex2_3(seed, x, y, z),
         NoiseType::OpenSimplex2S => opensimplex2s_3(seed, x, y, z),
         NoiseType::Perlin => perlin3(seed, x, y, z),
         NoiseType::ValueCubic => value_cubic3(seed, x, y, z),
         NoiseType::Value => value3(seed, x, y, z),
-        _ => unreachable!("Sampler::new refuses {noise:?}"),
+        NoiseType::WhiteNoise => white_noise3(seed, x, y, z),
+        NoiseType::SimplexClassic => simplex_classic3(seed, x, y, z),
+        NoiseType::Cellular => 0.0,
     }
 }
 

@@ -1,6 +1,7 @@
 # The Rust port, increment 2: the rest of the originals
 
-**Status:** Proposed 2026-12-13. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
+**Status:** Accepted 2026-12-13 by the owner's merge of [PR #100](https://github.com/HogJonny-AMZN/HogNoise/pull/100)
+(`c530ac3`), Q5 to Q8 as recommended. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
 [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)), its section *What increment 1's build found*, and
 [increment 1's plan](2026-12-12-rust-port-increment-1.md) as built in
 [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98). Its trial was probes (*The trial*). The build ticks each
@@ -124,77 +125,116 @@ Each is a place a natural Rust line gives other bits. Line numbers at `86599b5`.
 Answers *The proof* for outputs other than noise. The harness has compared real `points` and `shape` cases only in
 its own unit tests.
 
-- [ ] Test first, in `tests/harness.rs`: a warp case's output is `dims` values per point, row-major, and the `points`
+- [x] Test first, in `tests/harness.rs`: a warp case's output is `dims` values per point, row-major, and the `points`
   rule judges every component at that point, with a `coordinate_scaled` allowance from the point's own coordinates.
   A synthetic 2D and 3D warp output with one component past its bound fails, naming the point. A `shape` case and a
   `points` case with `min_correlation` and `within` are judged by real file shapes (two points, three) as
   `vectors/README.md` defines them. Each is seen to fail against a stub that judges only the first component.
-- [ ] `"warp"` in `OUTPUTS_PORTED`; `Sampler::warp_points` and `warp_points_2d` exist and refuse with `Unsupported`
-  `warp` until Task 6. `cargo test` passes with the warp cases still unsupported.
+  *Built: the judge already took each point's largest component; what was new is a message naming the point (and,
+  for a hog case, its component). The first-component stub passed all three judged tests.*
+- [x] `"warp"` in `OUTPUTS_PORTED`; `Sampler::warp_points` and `warp_points_2d` exist and refuse with `Unsupported`
+  `warp` until Task 6. `cargo test` passes with the warp cases still unsupported. *Built: the refusal is
+  `Sampler::new`'s, which already refuses any record with a warp (all 54 warp-output cases have one). The calls port
+  `warp2/3`'s `WARP_NONE` branch, the raw point, under the spec's signature. `output:warp` left `PENDING` here, not
+  in Task 6, because with the output's entry point in place no case is refused for it, and the list fails a stale
+  entry.*
 
 ### Task 2: white noise, and the FastNoiseSIMD hashes
 
-- [ ] `src/fns.rs`: `_fns_val_coord`, `_fns_bits`, `_fns_hash`, `_fns_grad_coord`, `white_noise2` and `white_noise3`,
+- [x] `src/fns.rs`: `_fns_val_coord`, `_fns_bits`, `_fns_hash`, `_fns_grad_coord`, `white_noise2` and `white_noise3`,
   each with a unit test worked from Python's values (`_fns_bits(-1.0)`, `_fns_bits(0.0) == 0`, one `_fns_hash` by
   hand). Remove `noise:WHITE_NOISE` from `PENDING`. Its 3 hog cases fail on a 0.0 stub, then pass bit for bit in
-  debug and release.
+  debug and release. *Built: its judged original failed on the stub too, and passes.*
 
 ### Task 3: classic Simplex
 
-- [ ] `simplex_classic3` and `simplex_classic2`; remove `noise:SIMPLEX_CLASSIC`. Its 30 hog cases, the `genasgrid` ones
+- [x] `simplex_classic3` and `simplex_classic2`; remove `noise:SIMPLEX_CLASSIC`. Its 30 hog cases, the `genasgrid` ones
   through `sample_grid`, fail on a stub, then pass. Some need Billow or RigidMulti and stay unsupported until Task 5;
-  say which in the tick.
+  say which in the tick. *Built: 9 hog cases (`simplex_none`, `simplex_fbm`, the three `genasgrid`) and 6 judged
+  originals failed on a 0.0 stub, then passed in debug and release. Still unsupported: `fns/simplex_billow` (3) and
+  `fns/simplex_rigidmulti` (3) until Task 5, and the 15 `fns/simplex_fbm_perturb_*` until Task 7. The other 10
+  classic Simplex cases, gradients and slope-damped, are increment 3's.*
 
 ### Task 4: cellular
 
-- [ ] `_cellular2_scan`, `_cellular3_scan`, `_cellular_finish`, `cellular2` and `cellular3`, with `py_max`. First every
+- [x] `_cellular2_scan`, `_cellular3_scan`, `_cellular_finish`, `cellular2` and `cellular3`, with `py_max`. First every
   distance with the returns but NoiseLookup and Cave, then Cave, then NoiseLookup. Port NoiseLookup's whole dispatch as `scalar.py` has it, though the vectors look up
   only OpenSimplex2 (so its 3D path through `TRANSFORM_DEFAULT_OS2` is proven, and the other lookup types are not).
   Remove `noise:CELLULAR`. The 177 hog cases fail on a stub, then pass. A unit test holds `_cellular_finish`'s
   comparison by value: `NOISE_LOOKUP` (7) takes the square root under Euclidean where `CELL_VALUE` (0) does not.
-- [ ] The extreme coordinates: `tests/sampler.rs` samples cellular (every distance, and Cave and NoiseLookup), white
+  *Built: all 177 and 4 judged originals failed on a 0.0 stub. With the scans and the finish, all but Cave and
+  NoiseLookup (18 hog, 2 original) passed; then Cave; then NoiseLookup. In debug and release: 285 pass, 0 fail, 234
+  advisory, 263 unsupported. Through `_cellular_finish`'s return, the root a return of 7 takes cannot be seen,
+  because 7 falls through to 0.0. So the by-value step is its own function, `finish_distances`, and the unit test
+  holds that. The single noises now take a `Noise` (the type and a `Cell` of the five cellular settings) where they
+  took the type alone, and the lookup goes through a dispatch of every type but cellular, which gives 0.0 as
+  `_lookup_single` does.*
+- [x] The extreme coordinates: `tests/sampler.rs` samples cellular (every distance, and Cave and NoiseLookup), white
   noise and classic Simplex at ±inf, NaN, ±1e30 and 3e38, in both profiles, without a panic. It fails first on an
-  unguarded `Range` or `+` that overflows.
+  unguarded `Range` or `+` that overflows. *Built: cellular under all 45 pairs of distance and return. An
+  unguarded `(r - 1) * prime` in the scan and a plain `*` in classic Simplex's floor product each panicked in
+  debug.*
 
 ### Task 5: Billow and RigidMulti
 
-- [ ] Both fractals in `fractal2` and `fractal3`; remove `fractal:BILLOW` and `fractal:RIGID_MULTI`. Their hog cases
-  fail on a stub, then pass, and the extreme-coordinate test covers both.
+- [x] Both fractals in `fractal2` and `fractal3`; remove `fractal:BILLOW` and `fractal:RIGID_MULTI`. Their hog cases
+  fail on a stub, then pass, and the extreme-coordinate test covers both. *Built: 21 hog cases (the 6 classic
+  Simplex ones Task 3 named among them) and 8 judged originals failed on the stub, then passed in debug and release:
+  318 pass, 0 fail, 243 advisory, 221 unsupported.*
 
 ### Task 6: the domain warp
 
-- [ ] `src/warp.rs`: `_grad_out2/3`, `_grad_dual2/3`, `_rv2/3`, `_warp_basic_grid2/3`, `_warp_simplex_grad2/3`,
+- [x] `src/warp.rs`: `_grad_out2/3`, `_grad_dual2/3`, `_rv2/3`, `_warp_basic_grid2/3`, `_warp_simplex_grad2/3`,
   `_warp_transform2`, `_do_warp2/3`, `warp2` and `warp3`. First BasicGrid single, through `warp_points(_2d)` against
   the warp-output cases; then the two OpenSimplex2 types; then progressive and independent. Remove `warp`,
-  `output:warp`, `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT`.
-- [ ] The warp in the point path, so the 27 warped noise cases pass as well as the 27 warp outputs. The 27 judged
-  warp-output originals pass their coordinate-scaled `points` bounds.
-- [ ] The extreme-coordinate test covers each warp type and fractal.
+  `output:warp`, `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT`. *Built in a different
+  order: `warp2/3` went in whole, with `_do_warp2/3` returning no displacement, so the three fractals' loops were
+  proven with BasicGrid rather than after the OpenSimplex2 types. On that stub 81 cases failed; with BasicGrid its 27
+  passed; with the OpenSimplex2 types, all 81. (`output:warp` had already left in Task 1.)*
+- [x] The warp in the point path, so the 27 warped noise cases pass as well as the 27 warp outputs. The 27 judged
+  warp-output originals pass their coordinate-scaled `points` bounds. *Built: 399 pass, 0 fail, 270 advisory, 113
+  unsupported, in debug and release. The 27 warped noise originals are advisory.*
+- [x] The extreme-coordinate test covers each warp type and fractal. *Built: through the point path and
+  `warp_points(_2d)`. An unguarded product in BasicGrid, and one in the OpenSimplex2 warp, each panicked in debug.*
 
 ### Task 7: the perturbs
 
-- [ ] `src/perturb.rs`: `_fns_grad_vec`, `_perturb_single3`, `perturb3` and `perturb2`, into the point path after the
+- [x] `src/perturb.rs`: `_fns_grad_vec`, `_perturb_single3`, `perturb3` and `perturb2`, into the point path after the
   frequency; remove `perturb`. The 15 hog cases fail on a stub, then pass, and the 5 judged perturb originals pass.
   The extreme-coordinate test covers each type. A unit test holds the origin's normalise to `(0, 0, 0)`, not NaN.
-- [ ] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release: 368 hog cases (85
+  *Built: `_fns_grad_vec` sits in `fns.rs` beside the hashes it shares a mix with (Q5's reasoning), the rest in
+  `perturb.rs`. On a stub that left the point unmoved, the 15 and the 5 failed, then passed. The origin's test
+  failed with the `length > 0.0` guard removed, and the extreme-coordinate test caught an unguarded product in the
+  lattice coordinate.*
+- [x] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release: 368 hog cases (85
   and 283), the 51 judged originals, and 88 unsupported, increment 3's hog cases. `PENDING` is exactly
-  `fractal:SLOPE_DAMPED` and `output:gradient`, and no entry is stale.
+  `fractal:SLOPE_DAMPED` and `output:gradient`, and no entry is stale. *Built: exactly so, in both profiles. On the
+  way the stale-entry rule caught a `perturb` entry left in `PENDING`, where `cargo fmt` had folded the list onto
+  one line and my line-based edit had missed it.*
 
 ### Task 8: the mutations, and the documents
 
-- [ ] Two mutations, each one bit, each reverted by editing: `HASH_MUL` (it reaches cellular and the warps as well as
+- [x] Two mutations, each one bit, each reverted by editing: `HASH_MUL` (it reaches cellular and the warps as well as
   increment 1) and `_FNS_HASH_MUL` (the FastNoiseSIMD family, which `HASH_MUL` does not reach). Run
   `cargo test --release --test vectors`, and paste each summary line and its first `FAIL` line into the pull request.
   `_FNS_HASH_MUL`'s must fail the 33 white-noise and classic-Simplex hog cases (the 15 perturb cases among them, all over classic Simplex) and no other hog case (Q6).
-- [ ] The crate's `README.md`: what it now covers, and that the gradients and the slope-damped fractal are increment
+  *Built: `HASH_MUL` gave `57 pass, 362 fail`: 335 hog cases, every one but the FastNoiseSIMD family's 33, and 27
+  originals. `_FNS_HASH_MUL` gave `370 pass, 49 fail`: exactly the 33 hog cases, as Q6 requires, and 16 originals
+  over them. Each revert gave 419 pass again. The lines are in the pull request.*
+- [x] The crate's `README.md`: what it now covers, and that the gradients and the slope-damped fractal are increment
   3's. The spec's new section *What increment 2's build found*. `uv run python tools/check.py --only docs` passes.
+  *Built: the README's coverage table, its refusal example (`fractal:SLOPE_DAMPED`) and a `warp_points` line in its
+  example, whose doctest passes.*
 
 ### Task 9: close-out
 
-- [ ] `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not skipped; note the tests
+- [x] `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not skipped; note the tests
   stage's time against increment 1's 156 s. CI is green on every leg, and both required legs' logs show the Rust tests
-  ran.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State`, the handoff's ports row and
+  ran. *Ran at `02892b9`, after HogShade's GPU hold was released: `All 9 stages passed at 02892b9 (clean)`, `5951
+  passed, 504 skipped`, with no skip naming the Rust test. The tests stage took 345.6 s on that run, with other
+  sessions' builds running alongside (46 cargo, rustc and python processes). Run again alone, it took 198 s, and pytest
+  itself took 154 s against increment 1's 156 s. The Rust test alone takes 17 s warm.*
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State`, the handoff's ports row and
   the journal.
 - [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
   else the deliberate review. Message the coordinator with its link, and anything the spec got wrong. Never merge.
@@ -202,7 +242,24 @@ its own unit tests.
 
 ## Built
 
-*Filled in by the build.*
+Built 2026-12-13 on `feat/rust-port-2` by the builder session:
+
+- **The crate gains four modules**, flat as Q5 chose: `fns.rs` (the FastNoiseSIMD hashes, white noise, classic
+  Simplex and `_fns_grad_vec`), `cellular.rs` (every distance and return, Cave and NoiseLookup included), `warp.rs`
+  (BasicGrid and the OpenSimplex2 warps, with the single, progressive and independent fractals) and `perturb.rs`
+  (every perturb type). `fractal.rs` gains Billow and RigidMulti. `sampler.rs` gains `warp_points` and
+  `warp_points_2d`, and the point path runs warp, perturb, transform, fractal. Still no `[dependencies]`.
+- **The proof**: `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in debug and release. That is
+  368 hog cases bit for bit, the 51 judged originals by rule, and 88 unsupported, increment 3's. `PENDING` is
+  `fractal:SLOPE_DAMPED` and `output:gradient`.
+- **Every task's cases failed on a stub first, then passed at the first full run.** No hog case missed by a bit, so Q8
+  and find-the-cause were never needed.
+- **The mutations**: `HASH_MUL` failed 335 hog cases and 27 originals. `_FNS_HASH_MUL` failed exactly the 33 hog cases
+  Q6 names, plus the 16 FastNoiseSIMD originals judged by points over them.
+- **The harness** judges a warp output over all three components and names the point and component of a miss.
+- **Extreme coordinates** found unguarded products in cellular, classic Simplex, both warps and the perturb lattice,
+  each written `wrapping_*`. `tests/sampler.rs` samples every new feature at ±inf, NaN and 1e30 in both profiles.
+- **What the spec should know** is in its new section, *What increment 2's build found*.
 
 ## The trial
 
