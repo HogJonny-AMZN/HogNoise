@@ -57,7 +57,10 @@ pub(crate) fn grad_coord2(seed: i64, xp: i64, yp: i64, xd: f64, yd: f64) -> f64 
 }
 
 /// scalar.py: `_grad_coord3`.
-#[allow(clippy::too_many_arguments)]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "scalar.py's signature, argument for argument"
+)]
 pub(crate) fn grad_coord3(seed: i64, xp: i64, yp: i64, zp: i64, xd: f64, yd: f64, zd: f64) -> f64 {
     let mut h = hash3(seed, xp, yp, zp);
     h ^= h >> 15;

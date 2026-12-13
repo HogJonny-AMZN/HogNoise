@@ -21,6 +21,10 @@ fn read_json(name: &str) -> Value {
 }
 
 /// A JSON value as `from_fields` takes it, a non-finite string decoded where the case's `nonfinite` names the field.
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper: a panic here is the calling test's failure"
+)]
 fn param_value(field: &str, value: &Value, nonfinite: &[String]) -> ParamValue {
     if nonfinite.iter().any(|f| f == field) {
         let text = value
@@ -61,6 +65,10 @@ fn same_number(json: &Value, ours: &Number) -> bool {
     }
 }
 
+#[allow(
+    clippy::unwrap_used,
+    reason = "a test helper: a panic here is the calling test's failure"
+)]
 fn case_input(case: &Value) -> Vec<(String, ParamValue)> {
     let nonfinite: Vec<String> = case["nonfinite"]
         .as_array()
