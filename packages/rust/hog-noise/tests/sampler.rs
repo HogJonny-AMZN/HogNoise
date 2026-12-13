@@ -35,10 +35,62 @@ fn sample_is_sample_points_unrounded() {
     }
 }
 
+/// The bits `sample_points` and `sample_points_2d` give for Perlin under `fractal` at 3 octaves, frequency 0.05.
+fn weighted_bits(fractal: FractalType, weighted: f64) -> ([u32; 4], [u32; 4]) {
+    let params = NoiseParams {
+        noise_type: NoiseType::Perlin,
+        fractal_type: fractal,
+        octaves: 3,
+        weighted_strength: weighted,
+        frequency: 0.05,
+        ..NoiseParams::default()
+    }
+    .new()
+    .unwrap();
+    let sampler = Sampler::new(&params).unwrap();
+    let (xs, ys, zs) = (
+        [1.25f32, -7.5, 40.0, 0.3],
+        [-2.5f32, 3.75, -11.0, 0.9],
+        [0.75f32, 19.0, 2.5, -4.4],
+    );
+    let (mut three, mut two) = ([0.0f32; 4], [0.0f32; 4]);
+    sampler.sample_points(&xs, &ys, &zs, &mut three).unwrap();
+    sampler.sample_points_2d(&xs, &ys, &mut two).unwrap();
+    (three.map(f32::to_bits), two.map(f32::to_bits))
+}
+
+#[test]
+fn billow_weights_its_amplitude_and_rigid_multi_ignores_the_weight_as_scalar_py_does() {
+    // No hog case has a weighted Billow or RigidMulti, so these bits are the numpy rendering's (scalar.py), taken
+    // with make_sampler(params, "numpy") on the same record and points.
+    assert_eq!(
+        weighted_bits(FractalType::Billow, 0.5),
+        (
+            [0xbf0ce397, 0xbe93425a, 0xbe730f57, 0xbeb37832],
+            [0xbf18ac4b, 0xbf262c6c, 0xbe240f77, 0xbf29c6d5]
+        ),
+        "Billow, weighted 0.5"
+    );
+    let rigid = (
+        [0x3e6aba36, 0x3e553a77, 0x3e659bbd, 0x3e9bc6fb],
+        [0x3ec507b4, 0x3edc65c3, 0xbe42ac2c, 0x3e77f61d],
+    );
+    assert_eq!(
+        weighted_bits(FractalType::RigidMulti, 0.0),
+        rigid,
+        "RigidMulti, unweighted"
+    );
+    assert_eq!(
+        weighted_bits(FractalType::RigidMulti, 0.5),
+        rigid,
+        "RigidMulti, weighted 0.5"
+    );
+}
+
 #[test]
 fn with_no_warp_warp_points_is_the_raw_points_row_major_and_a_length_mismatch_is_refused() {
-    // scalar.py: warp2 and warp3, WARP_NONE: the raw point, not the BasicGrid fallback. A record with a warp is
-    // refused at Sampler::new until the warp is ported, so this is the one path a sampler reaches until then.
+    // scalar.py: warp2 and warp3, WARP_NONE: the raw point, not the BasicGrid fallback a warped record's unknown
+    // type falls to; and a length mismatch refused before anything is computed.
     let sampler = Sampler::new(&NoiseParams::default()).unwrap();
     let (xs, ys, zs) = ([1.5f32, -2.25], [3.0f32, 1e30], [-0.0f32, 7.0]);
     let three = sampler.warp_points(&xs, &ys, &zs).unwrap();
