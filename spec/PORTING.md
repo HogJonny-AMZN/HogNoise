@@ -46,6 +46,11 @@ Each port sits at `packages/<language>/<name>/` with its own README, a copy of `
 read this folder and `vectors/` by a relative path; its checks join CI as [the layout ADR](../Docs/decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)
 says (its L3 and L4).
 
+## The ports
+
+- **Rust**, [`packages/rust/hog-noise`](../packages/rust/hog-noise/README.md), the first: a CPU port, held to the hog
+  cases bit for bit. Its `tests/pending.rs` lists what it has not ported yet.
+
 ## The licence
 
 The tables are FastNoiseLite's, under the MIT licence, as [`NOTICE`](../NOTICE) says; a port that carries them carries

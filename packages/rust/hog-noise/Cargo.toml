@@ -1,0 +1,11 @@
+[package]
+name = "hog-noise"
+version = "0.1.0"
+edition = "2024"
+description = "FastNoiseLite-family coherent noise, held bit for bit to HogNoise's hog vector set"
+license = "MIT"
+publish = false
+
+[dev-dependencies]
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"

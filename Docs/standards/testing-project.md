@@ -102,6 +102,18 @@ What the GPU tests do not show, found while building the rung
   when the shader had the CPU's separate single-warp branch; the shader runs it as the progressive loop with a count of
   one, which is the same arithmetic. A shader change that looks equivalent is not proven until it passes on every adapter, WARP's CI leg among them.
 
+## The Rust crate
+
+`tests/test_rust_crate.py` runs the crate at `packages/rust/hog-noise` (`cargo fmt --check`, `clippy -D warnings`, and
+`cargo test` in both profiles) from the tests stage, so `make check` runs it ([the Rust spec](../superpowers/specs/2026-12-12-rust-port.md), R5).
+
+- **`HOG_NOISE_REQUIRE_CARGO=1`** makes a missing `cargo` a failure. Only `ci.yml`'s `check` job sets it, after
+  installing the toolchain `rust-toolchain.toml` pins.
+- **`CI` set without it** (`tests.yml`'s legs) skips the test, naming the job that runs it.
+- **Locally** it runs where `cargo` is on `PATH`, and skips with "cargo not on PATH" where it is not.
+- **Reverting a mutation** in a Rust file: edit it back, or touch it. A copy that keeps the old time stamp leaves
+  `cargo` reusing the mutated build.
+
 ## The host harnesses
 
 The emitted shaders run in `hog_noise_tools.hosts` (`apps/hog-noise-tools/README.md`, *Hosts*), judged by

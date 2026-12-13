@@ -1,7 +1,8 @@
 # The Rust port, increment 1: the crate, its proof, and the smooth noises
 
-**Status:** Proposed 2026-12-12. Written from [the Rust spec](../specs/2026-12-12-rust-port.md), proposed in the same
-pull request; a merge accepts both, with Q1 to Q4 as recommended. Its trial was probes, the decisive one a line-for-line
+**Status:** Accepted 2026-12-12 by the owner's merge of [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)
+(`a7efe04`, 19:06 UTC), Q1 to Q4 as recommended; being built on `feat/rust-port-1`. Written from
+[the Rust spec](../specs/2026-12-12-rust-port.md), proposed in the same pull request. Its trial was probes, the decisive one a line-for-line
 `value2` matching its hog case bit for bit (*The trial*). The build ticks each step as it lands.
 **Board:** [`2026-12-11-rust-port`](../../plan/board/2026-12-11-rust-port.md)
 
@@ -50,28 +51,34 @@ The spec's *The crate* lists every file and its job. This increment creates all 
 
 Answers the spec's *The crate*, *The gate* and R5, R8; acceptance 4, 5 and 6.
 
-- [ ] Test first, `tests/test_rust_crate.py`: with `cargo` found, each of the four commands runs from the root and a
+- [x] *(Each error path seen to fail on a stub, `6 failed`; then the real run failed for the right reason, no
+  `Cargo.toml`. Added: the crate's `LICENSE` and `NOTICE` equal the root's, and its `Cargo.toml` has no
+  `[dependencies]` and `publish = false`, each seen to fail on a mutation.)* Test first, `tests/test_rust_crate.py`: with `cargo` found, each of the four commands runs from the root and a
   nonzero exit fails, naming the command and its output; with `shutil.which("cargo")` returning `None` (monkeypatched),
   the test skips with "cargo not on PATH" unless `CI` is set, when it fails. Name the error cases: a nonzero exit, a
   missing `cargo`, `CI` set without `cargo`. Run with `uv run pytest tests/test_rust_crate.py`.
-- [ ] `Cargo.toml`, `rust-toolchain.toml`, the crate's `Cargo.toml` (no `[dependencies]`; `serde_json` and `sha2` as
+- [x] *(`serde_json` 1.0.157 and `sha2` 0.11.3, from `cargo add --dev`.)* `Cargo.toml`, `rust-toolchain.toml`, the crate's `Cargo.toml` (no `[dependencies]`; `serde_json` and `sha2` as
   dev-dependencies), `src/lib.rs` with `#![forbid(unsafe_code)]`, `README.md` (a stub), `LICENSE` and `NOTICE` copied
   byte for byte, `/target/` in `.gitignore`, `Cargo.lock` committed.
-- [ ] Prove the gate's path bites: add a `#[test]` that fails, see `uv run pytest tests/test_rust_crate.py` fail with
+- [x] *(`E   Failed: cargo test --locked exited 101:` ... `planted failure`. Restoring the file with `Copy-Item` kept
+  its old time stamp, so `cargo` reused the planted build and the next gate failed on it; touching the file fixed it.
+  Revert a mutation by editing, or touch the file.)* Prove the gate's path bites: add a `#[test]` that fails, see `uv run pytest tests/test_rust_crate.py` fail with
   its output, then remove it.
-- [ ] `ci.yml`: in the `check` job, a step before the tests that runs `rustup toolchain install` (it reads
+- [x] *(CI run 49015473605 at `af89dc3`: on both legs `rustup toolchain install` printed `the active toolchain 1.98.1-<target> has been installed` and `cargo 1.98.1`, the tests step ran with `HOG_NOISE_REQUIRE_CARGO: 1`, and no skip names the Rust test: `5950 passed` on Ubuntu, `5943 passed` on Windows. `HOG_NOISE_REQUIRE_CARGO` is the coordinator's refinement of R5, so `tests.yml`'s legs skip it.)* `ci.yml`: in the `check` job, a step before the tests that runs `rustup toolchain install` (it reads
   `rust-toolchain.toml`), then `cargo --version`. Push the branch as a draft pull request now: both
   `ubuntu-latest` and `windows-latest` must show the Rust test ran, not skipped. This is the spec's risk about `rustup`
   in CI, settled before any noise.
-- [ ] `make check` passes; note how long the tests stage took before and after (the spec's risk about time).
+- [x] *(`All 9 stages passed at a7efe04 (dirty: 14 paths)`, `5938 passed, 504 skipped`; the tests stage took 150 s,
+  against 208 s and 323 s for the two full gates before it on this machine the same day, so the load around it
+  outweighs the crate's builds, which were warm. `test_rust_crate.py` alone, cold: 16 s.)* `make check` passes; note how long the tests stage took before and after (the spec's risk about time).
 
 ### Task 2: the tables
 
 Answers *The crate* (`src/tables.rs`) and R2; part of acceptance 1.
 
-- [ ] Test first, `tests/tables.rs`: each table's bytes (as `f32::to_le_bytes`, in order) hash to `spec/manifest.json`'s
+- [x] *(Against a stub of zeros: `4 failed`, each on `the sha256 of tables/<name>.f32`; then `4 passed`.)* Test first, `tests/tables.rs`: each table's bytes (as `f32::to_le_bytes`, in order) hash to `spec/manifest.json`'s
   sha256 for its file, and its length is the manifest's `count`.
-- [ ] `src/tables.rs`: `pub static GRADIENTS_2D: [f32; 256]` and the other three, decoded at compile time from
+- [x] `src/tables.rs`: `pub static GRADIENTS_2D: [f32; 256]` and the other three, decoded at compile time from
   `include_bytes!` of `spec/tables/<name>.f32` by a `const fn` (`f32::from_bits(u32::from_le_bytes(..))`); no
   `build.rs`.
 
@@ -79,11 +86,11 @@ Answers *The crate* (`src/tables.rs`) and R2; part of acceptance 1.
 
 Answers *The interface* (enums, `NoiseParams`, `ParamValue`, `ParamsError`, the derived values) and R4; acceptance 3.
 
-- [ ] Test first, `tests/record_cases.rs`: every `accepted` record case (its `nonfinite` fields decoded first) gives
+- [x] *(Against a stub of the shapes with every behaviour wrong: `5 failed`, `15 mismatches` among the refused; then `5 passed`. Added: a refused case's `field` is checked as well as its `kind`, and `to_fields`, the inverse of `from_fields` (Python's `to_dict`), reads the record back. `serde_json` takes `float_roundtrip`, without which a float the cases hold could parse a bit off.)* Test first, `tests/record_cases.rs`: every `accepted` record case (its `nonfinite` fields decoded first) gives
   `normalised` and `derived`, `kernel_args` compared element by element as `Number`s (an `Int` to an integer, a `Float`
   bit for bit); every `refused` case gives its `kind`; `NoiseParams::default()` equals the schema's defaults; every
   enum's `value` equals `x-values`, and `from_alias` agrees with `x-aliases`. All 56 cases run, not some.
-- [ ] `src/params.rs`. Port `__post_init__`'s order exactly. The refusals come in the spec's *Facts* order, and
+- [x] *(clippy clean with `-D warnings`.)* `src/params.rs`. Port `__post_init__`'s order exactly. The refusals come in the spec's *Facts* order, and
   `from_fields`' type refusals come before construction. `fractal_bounding` is ported from `params.py` 432-440,
   in `f64`.
 
@@ -91,40 +98,56 @@ Answers *The interface* (enums, `NoiseParams`, `ParamValue`, `ParamsError`, the 
 
 Answers *The proof* and R3, R7.
 
-- [ ] Test first, in `tests/common/mod.rs`'s own `#[cfg(test)]` module or a `tests/harness.rs`: the reader refuses
+- [x] *(`tests/harness.rs`, 15 tests, against a stub of the shapes: `15 failed`; then four expectations corrected, three to the case id the message now leads with and one to an exactly representable value, since `0.1f32` widened is past a bound of 0.1, as numpy holds it too; then `15 passed`. A sampler test that passed at once was removed as proving nothing. Differs from the names above: `Verdict::Unsupported` carries the capabilities it was refused for, so the stale and unlisted checks can name them.)* Test first, in `tests/common/mod.rs`'s own `#[cfg(test)]` module or a `tests/harness.rs`: the reader refuses
   a manifest whose `format` is not 2, a file whose sha256 differs (naming it), a path that leaves `vectors/` (`..`, an
   absolute path), and a missing file (as missing, not as a mismatch); `capabilities` gives the right list for one case
   of each kind; a stale pending entry fails; a case that is `Unsupported` without a pending capability fails.
-- [ ] The reader, the three comparisons (`points` with `scale`, `coordinate_scaled`, `min_correlation` and `within`
+- [x] *(Each check's own branches are among the 15; NaN counts as past a bound, as in `conformance.py`.)* The reader, the three comparisons (`points` with `scale`, `coordinate_scaled`, `min_correlation` and `within`
   as `vectors/README.md` defines them; `shape`; `advisory`), grid cases through `sample_grid` with `from`'s `start`,
   `shape`, `scales` and `order`, and `tests/vectors.rs` printing a count per verdict.
-- [ ] `src/sampler.rs` with `Sampler::new` refusing every capability, and `PENDING` listing them all. `cargo test`
+- [x] *(`vectors: 782 cases: 0 pass, 0 fail, 0 advisory, 782 unsupported`, no entry stale, in debug and release; clippy clean.)* `src/sampler.rs` with `Sampler::new` refusing every capability, and `PENDING` listing them all. `cargo test`
   passes, with every case unsupported.
 
 ### Task 5: the hash, Value and Perlin, the 3D transforms: the first bits
 
 Answers *The arithmetic* and R6.
 
-- [ ] `src/hash.rs`, with unit tests for `wrap32` at ±2^31 and `fast_floor` at -1.0 (gives -2), -0.5 (-1), 0.0 and
-  1.5. Python's values: `_wrap32(2**31) == -2**31`, `_fast_floor(-1.0) == -2`.
-- [ ] `value2` and `value3` first, alone: remove `noise:VALUE` from `PENDING` and see the Value hog cases with fractal
+- [x] `src/hash.rs`, with unit tests for `wrap32` at ±2^31 and `fast_floor` at -1.0 (gives -2), -0.5 (-1), 0.0 and
+  1.5. Python's values: `_wrap32(2**31) == -2**31`, `_fast_floor(-1.0) == -2`. *Ran: 7 unit tests (also
+  `fast_round`, `ping_pong`, `py_min`/`py_max` on NaN, the interpolants' ends, two hashes worked by hand) failed
+  on `todo!` stubs, then passed. The helpers later tasks use carry a `dead_code` allow until Task 7.*
+- [x] `value2` and `value3` first, alone: remove `noise:VALUE` from `PENDING` and see the Value hog cases with fractal
   `NONE` fail (there is no fractal yet), then pass. Then `perlin2` and `perlin3`, `src/transform.rs`
-  (`_transform2`, `_transform3`) and `sample_points(_2d)`.
-- [ ] Every hog case with Value or Perlin and fractal `NONE` passes bit for bit in debug and release.
+  (`_transform2`, `_transform3`) and `sample_points(_2d)`. *Ran: with the noise returning 0.0, the 6 Value cases
+  failed ("4096 of 4096 values differ in their bits"), then passed; Perlin the same, 12 cases. The grid cases
+  (`grid_y0`) need `sample_grid`, so it landed here and not in Task 7, with `sample`, both on the one 3D point
+  path.*
+- [x] Every hog case with Value or Perlin and fractal `NONE` passes bit for bit in debug and release. *Ran:
+  `vectors: 782 cases: 18 pass, 0 fail, 16 advisory, 748 unsupported` in both profiles; the IMPROVE_XY and
+  IMPROVE_XZ rotations among them, first time.*
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S
 
-- [ ] `simplex2`, `opensimplex2_3` (its second lattice at `~seed`), `simplex2s`, `opensimplex2s_3` (`seed2`); remove
+- [x] `simplex2`, `opensimplex2_3` (its second lattice at `~seed`), `simplex2s`, `opensimplex2s_3` (`seed2`); remove
   `noise:OPEN_SIMPLEX2` and `noise:OPEN_SIMPLEX2S` from `PENDING`. Their fractal-`NONE` hog cases pass bit for bit.
+  *Ran: dispatched as 0.0, the 12 simplex cases failed; with the four ports in `src/simplex.rs`, `vectors: 782
+  cases: 30 pass, 0 fail, 28 advisory, 724 unsupported` in both profiles, at the first run.*
 
 ### Task 7: ValueCubic, the three fractals, `sample` and `sample_grid`
 
-- [ ] `value_cubic2`, `value_cubic3` and its two helpers; `fractal2` and `fractal3` for `NONE`, `FBM`, `RIDGED` and
+- [x] `value_cubic2`, `value_cubic3` and its two helpers; `fractal2` and `fractal3` for `NONE`, `FBM`, `RIDGED` and
   `PING_PONG`. Keep the 2D FBm's clamp (`py_min(n + 1.0, 2.0)`) and the 3D FBm without it, as `scalar.py` 1773 and
   1840 have them. Remove `noise:VALUE_CUBIC`, `fractal:FBM`, `fractal:RIDGED` and `fractal:PING_PONG` from
-  `PENDING`.
-- [ ] `sample` (returns `f64`, unrounded) and `sample_grid` (`(x0 + ix) as f64 * sx`, then `as f32`, C order).
-- [ ] The 85 increment-1 hog cases pass bit for bit in both profiles, the genasgrid one included. `PENDING` is exactly:
+  `PENDING`. *Ran: with ValueCubic dispatched as 0.0 and the fractal a stub returning 0.0, `vectors: 782 cases: 0
+  pass, 85 fail` (every increment-1 case, since every one goes through the fractal), then 85 pass. `py_max` had
+  no caller and went; the `dead_code` allow from Task 5 is gone.*
+- [x] `sample` (returns `f64`, unrounded) and `sample_grid` (`(x0 + ix) as f64 * sx`, then `as f32`, C order).
+  *Both landed in Task 5 (the grid cases needed `sample_grid`). `sample` has no vector case, so
+  `tests/sampler.rs` holds it to `sample_points` bit for bit over 64 points; it failed with `sample`'s axes
+  swapped, then passed.*
+- [x] The 85 increment-1 hog cases pass bit for bit in both profiles, the genasgrid one included. *Ran: `vectors: 782
+  cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, debug and release; `PENDING` is the 12 below, and the
+  harness found no stale entry.* `PENDING` is exactly:
   `noise:CELLULAR`, `noise:WHITE_NOISE`, `noise:SIMPLEX_CLASSIC`, `fractal:BILLOW`, `fractal:RIGID_MULTI`,
   `fractal:SLOPE_DAMPED`, `fractal:DOMAIN_WARP_PROGRESSIVE`, `fractal:DOMAIN_WARP_INDEPENDENT`, `warp`, `perturb`,
   `output:warp`, `output:gradient`.
@@ -133,25 +156,51 @@ Answers *The arithmetic* and R6.
 
 Answers acceptance 7 and *The documents*.
 
-- [ ] The mutation: change `HASH_MUL` by one bit, run `cargo test --release --test vectors`, see it fail naming
-  cases, then revert. Paste the summary line into the pull request.
-- [ ] The crate's `README.md` in full; the root `README.md`, `spec/PORTING.md`, `Docs/README.md` and both `NOTICE`s
-  as the spec says. `uv run python tools/check.py --only docs` passes.
+- [x] The mutation: change `HASH_MUL` by one bit, run `cargo test --release --test vectors`, see it fail naming
+  cases, then revert. Paste the summary line into the pull request. *Ran: `0x27D4_EB2D` to `0x27D4_EB2C` gave
+  `vectors: 782 cases: 0 pass, 85 fail, 87 advisory, 610 unsupported`, each `FAIL` line naming its case (the first
+  `hog/fnl/cubic_fbm/grid_y0: 16384 of 16384 values differ in their bits`); reverted by rewriting the file and
+  touching it, then 85 pass and the tree clean.*
+- [x] The crate's `README.md` in full; the root `README.md`, `spec/PORTING.md`, `Docs/README.md` and both `NOTICE`s
+  as the spec says. `uv run python tools/check.py --only docs` passes. *Ran: the README's example compiled and ran
+  as a throwaway test (then deleted); `--only docs`: 177 files, no drift; `test_rust_crate.py`: 13 passed, the
+  two `NOTICE`s byte-identical. A pitfall on the way: `[IO.File]` resolves a relative path against the process's
+  directory, not PowerShell's location, so the first attempt wrote these four edits into the main checkout. They
+  were the only change there and were restored; the edits were redone by absolute path.*
 
 ### Task 9: close-out
 
-- [ ] `make check`, unpiped: every stage passes, `test_rust_crate.py` passed and not skipped. CI is green on every leg,
-  and both required legs' logs show the Rust tests ran.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the spec amended with what the build found; the
+- [x] `make check`, unpiped: every stage passes, `test_rust_crate.py` passed and not skipped. CI is green on every leg,
+  and both required legs' logs show the Rust tests ran. *Ran at `76227b1`, clean: `All 9 stages passed at 76227b1
+  (clean)`, `5951 passed, 504 skipped`, no skip naming the Rust test; the tests stage took 156 s, against 150 s at
+  Task 1 (the crate then had no noise). CI run 49019480059: all 18 checks pass; `ubuntu-latest` and `windows-latest`
+  each installed `cargo 1.98.1` and ran the tests with `HOG_NOISE_REQUIRE_CARGO: 1`, with no skip of it. The full
+  gate waited out a GPU hold of HogShade's; CI at `257e392`, pushed meanwhile, caught a third `NOTICE` copy the gate
+  would have.*
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the spec amended with what the build found; the
   increment-2 plan is noted in the ticket as next.
-- [ ] The ticket's `State`; the handoff's ports row; the journal.
+- [x] The ticket's `State`; the handoff's ports row; the journal.
 - [ ] The pull request, out of draft, with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It is
   `significant`: Copilot, else the deliberate review. Message the coordinator with its link, and anything the spec got
   wrong. Never merge. After the merge, clean up (the worktree, the local and remote branch).
 
 ## Built
 
-*(Filled in by the build.)*
+Built 2026-12-12 on `feat/rust-port-1`, in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), by the
+builder session:
+
+- **The crate**, `packages/rust/hog-noise`: `params.rs` (the record whole), `tables.rs`, `hash.rs`, `transform.rs`,
+  `noise.rs` (Value, Perlin, ValueCubic and the dispatch), `simplex.rs` (OpenSimplex2 and OpenSimplex2S, 2D and 3D),
+  `fractal.rs` (none, FBm, Ridged, PingPong), `sampler.rs`. No `[dependencies]`, `#![forbid(unsafe_code)]`.
+- **The proof**: `vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, debug and release; 41 accepted
+  and 15 refused record cases; the four tables' sha256s; `PENDING` the 12 named in Task 7. The mutation failed all
+  85 by name.
+- **Every noise matched at its first full run** after the stub that proved its cases could fail, Value as the trial
+  had. No hog case missed by a bit, so find-the-cause was never needed.
+- **The gate**: `tests/test_rust_crate.py`, with `HOG_NOISE_REQUIRE_CARGO` (the coordinator's refinement of R5);
+  `ci.yml`'s `check` job installs 1.98.1 and requires it.
+- **Where the build differs from the spec's layout**, recorded in the spec: one `noise.rs` and one `simplex.rs`
+  rather than `src/noise/*.rs`, and `py_max` not yet written (no caller until increment 2).
 
 ## The trial
 

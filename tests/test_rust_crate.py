@@ -1,0 +1,237 @@
+"""The gate's way in to the Rust crate (the Rust port's spec, R5).
+
+``tools/check.py``'s stages are the template's, so the Rust tests reach ``make check`` and both required CI legs
+through this test: it runs ``cargo fmt``, ``cargo clippy`` and ``cargo test`` in both profiles from the repository's
+root. ``HOG_NOISE_REQUIRE_CARGO=1``, set in ci.yml's check job, makes a missing ``cargo`` a failure there.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import tomllib
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+REQUIRE_CARGO = "HOG_NOISE_REQUIRE_CARGO"
+
+COMMANDS: tuple[tuple[str, ...], ...] = (
+    ("cargo", "fmt", "--check"),
+    ("cargo", "clippy", "--all-targets", "--locked", "--", "-D", "warnings"),
+    ("cargo", "test", "--locked"),
+    ("cargo", "test", "--release", "--locked"),
+)
+
+
+def run_the_crate(root: Path = ROOT) -> list[str]:
+    """Run each of ``COMMANDS`` from ``root``, in order, and return the commands run.
+
+    Where it runs, ``HOG_NOISE_REQUIRE_CARGO`` decides, as ``HOG_NOISE_REQUIRE_GPU`` does for the GPU tests:
+
+    - ``HOG_NOISE_REQUIRE_CARGO=1`` (ci.yml's check job, on both runners): everything runs, and a missing ``cargo``
+      fails.
+    - ``CI`` set without it (tests.yml's legs): skipped, naming the job that runs it. The runners have rustup's
+      ``cargo`` on ``PATH``, and the arithmetic does not vary with Python or numpy, so two systems are the proof.
+    - Elsewhere (a person's machine): runs where ``cargo`` is on ``PATH``, and skips where it is not.
+
+    It fails, naming the command and its output, on a nonzero exit and on a ``cargo`` that cannot be started.
+    """
+    value = os.environ.get(REQUIRE_CARGO, "")
+    if value not in ("", "0", "1"):
+        pytest.fail(f"{REQUIRE_CARGO} is {value!r}: set it to 1, or 0, or leave it unset")
+    required = value == "1"
+    if not required and os.environ.get("CI"):
+        pytest.skip(f"the Rust tests run in ci.yml's check job ({REQUIRE_CARGO})")
+    if shutil.which("cargo") is None:
+        if required:
+            pytest.fail(f"cargo not on PATH, and {REQUIRE_CARGO}=1 requires it")
+        pytest.skip("cargo not on PATH")
+    ran: list[str] = []
+    for argv in COMMANDS:
+        command = " ".join(argv)
+        try:
+            result = subprocess.run(
+                argv, cwd=root, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+            )
+        except OSError as exc:
+            pytest.fail(f"{command}: could not start ({exc})")
+        if result.returncode != 0:
+            pytest.fail(f"{command} exited {result.returncode}:\n{result.stdout}\n{result.stderr}")
+        ran.append(command)
+    return ran
+
+
+def test_the_rust_crate_passes_fmt_clippy_and_its_tests_in_both_profiles() -> None:
+    assert run_the_crate() == [" ".join(argv) for argv in COMMANDS]
+
+
+CRATE = ROOT / "packages" / "rust" / "hog-noise"
+
+
+@pytest.mark.parametrize("name", ["LICENSE", "NOTICE"])
+def test_the_crate_carries_the_roots_licence_and_notice_byte_for_byte(name: str) -> None:
+    assert (CRATE / name).read_bytes() == (ROOT / name).read_bytes(), f"copy the root's {name} to {CRATE / name}"
+
+
+def runtime_dependency_tables(manifest: str) -> list[str]:
+    """The tables of a ``Cargo.toml`` that declare dependencies the built crate links: ``dependencies`` and
+    ``build-dependencies``, at the top or under any ``target.<cfg>``."""
+    parsed = tomllib.loads(manifest)
+    kinds = ("dependencies", "build-dependencies")
+    found = [kind for kind in kinds if kind in parsed]
+    for cfg, table in parsed.get("target", {}).items():
+        found += [f"target.{cfg}.{kind}" for kind in kinds if kind in table]
+    return found
+
+
+def test_the_crate_has_no_runtime_dependency_and_is_not_published() -> None:
+    manifest = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
+    assert runtime_dependency_tables(manifest) == [], (
+        "the crate has no runtime dependency (the Rust port's design, RP4)"
+    )
+    assert tomllib.loads(manifest)["package"].get("publish") is False, "the crate is not on crates.io (RP9)"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "found"),
+    [
+        ('[dependencies]\nserde = "1"\n', ["dependencies"]),
+        ('[dependencies.serde]\nversion = "1"\n', ["dependencies"]),
+        ("[target.'cfg(windows)'.dependencies]\nwinapi = \"0.3\"\n", ["target.cfg(windows).dependencies"]),
+        ('[build-dependencies]\ncc = "1"\n', ["build-dependencies"]),
+        ('[dev-dependencies]\nsha2 = "0.11"\n', []),
+        ("[target.'cfg(unix)'.dev-dependencies]\nx = \"1\"\n", []),
+    ],
+)
+def test_runtime_dependency_tables_finds_each_form(manifest: str, found: list[str]) -> None:
+    assert runtime_dependency_tables(manifest) == found
+
+
+# ---- the error paths, where cargo is required: a nonzero exit, a cargo that cannot start
+
+
+def _outcome() -> tuple[str, str]:
+    """Run the crate and return ("fail" or "skip" or "ran", the message): a skip where a failure was expected must
+    fail the test, not skip it, which ``pytest.raises`` alone would let through."""
+    try:
+        run_the_crate()
+    except pytest.fail.Exception as exc:
+        return "fail", str(exc)
+    except pytest.skip.Exception as exc:
+        return "skip", str(exc)
+    return "ran", ""
+
+
+def _fake_run(returncodes: list[int], calls: list[tuple[str, ...]]):
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        code = returncodes.pop(0)
+        return subprocess.CompletedProcess(argv, code, stdout=f"out of {argv[1]}", stderr=f"err of {argv[1]}")
+
+    return run
+
+
+def test_a_nonzero_exit_fails_naming_the_command_and_its_output(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "cargo")
+    monkeypatch.setattr(subprocess, "run", _fake_run([0, 101, 0, 0], calls))
+    monkeypatch.setenv(REQUIRE_CARGO, "1")
+    kind, message = _outcome()
+    assert kind == "fail", message
+    assert "cargo clippy --all-targets --locked -- -D warnings exited 101" in message
+    assert "out of clippy" in message and "err of clippy" in message
+    assert calls == list(COMMANDS[:2]), "a failure stops the run: nothing after it runs"
+
+
+def test_every_command_runs_from_the_root_in_order(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    seen: list[tuple[tuple[str, ...], Path]] = []
+
+    def run(argv, cwd, **_kwargs):
+        seen.append((tuple(argv), cwd))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "cargo")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv(REQUIRE_CARGO, "1")
+    assert run_the_crate(tmp_path) == [" ".join(argv) for argv in COMMANDS]
+    assert seen == [(argv, tmp_path) for argv in COMMANDS]
+
+
+def test_a_cargo_that_cannot_start_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    def run(argv, **_kwargs):
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "cargo")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv(REQUIRE_CARGO, "1")
+    assert _outcome() == ("fail", "cargo fmt --check: could not start (access denied)")
+
+
+# ---- where it runs: HOG_NOISE_REQUIRE_CARGO=1 requires it, CI without it skips, and locally it runs where cargo is
+
+
+def _all_pass(calls: list[tuple[str, ...]]):
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+
+    return run
+
+
+def test_where_cargo_is_required_a_missing_cargo_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.setenv(REQUIRE_CARGO, "1")
+    monkeypatch.delenv("CI", raising=False)
+    assert _outcome() == ("fail", f"cargo not on PATH, and {REQUIRE_CARGO}=1 requires it")
+
+
+def test_where_cargo_is_required_everything_runs_in_ci_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "cargo")
+    monkeypatch.setattr(subprocess, "run", _all_pass(calls))
+    monkeypatch.setenv(REQUIRE_CARGO, "1")
+    monkeypatch.setenv("CI", "true")
+    run_the_crate()
+    assert calls == list(COMMANDS)
+
+
+@pytest.mark.parametrize("found", ["cargo", None])
+def test_in_ci_without_the_requirement_it_skips_naming_the_job_that_runs_it(
+    monkeypatch: pytest.MonkeyPatch, found: str | None
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: found)
+    monkeypatch.setattr(subprocess, "run", _all_pass(calls))
+    monkeypatch.delenv(REQUIRE_CARGO, raising=False)
+    monkeypatch.setenv("CI", "true")
+    assert _outcome() == ("skip", f"the Rust tests run in ci.yml's check job ({REQUIRE_CARGO})")
+    assert calls == [], "a leg that does not require cargo builds nothing, even where rustup's shim is on PATH"
+
+
+def test_locally_a_missing_cargo_skips_with_the_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(shutil, "which", lambda _name: None)
+    monkeypatch.delenv(REQUIRE_CARGO, raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    assert _outcome() == ("skip", "cargo not on PATH")
+
+
+def test_locally_with_cargo_everything_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "cargo")
+    monkeypatch.setattr(subprocess, "run", _all_pass(calls))
+    monkeypatch.delenv(REQUIRE_CARGO, raising=False)
+    monkeypatch.delenv("CI", raising=False)
+    run_the_crate()
+    assert calls == list(COMMANDS)
+
+
+@pytest.mark.parametrize("value", ["true", "yes", "2"])
+def test_a_require_value_other_than_0_or_1_fails_rather_than_skipping(
+    monkeypatch: pytest.MonkeyPatch, value: str
+) -> None:
+    monkeypatch.setenv(REQUIRE_CARGO, value)
+    monkeypatch.setenv("CI", "true")
+    assert _outcome() == ("fail", f"{REQUIRE_CARGO} is {value!r}: set it to 1, or 0, or leave it unset")
