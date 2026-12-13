@@ -4,7 +4,7 @@
 //! The tables are `f32`, widened to `f64` where they meet the arithmetic, as `scalar.py`'s `_rv2/3` and its mixed
 //! `f64 * f32` products do. Every integer step a saturated `as i64` can reach wraps.
 
-#![allow(
+#![expect(
     clippy::excessive_precision,
     reason = "the constants are scalar.py's, digit for digit"
 )]

@@ -21,7 +21,7 @@ fn read_json(name: &str) -> Value {
 }
 
 /// A JSON value as `from_fields` takes it, a non-finite string decoded where the case's `nonfinite` names the field.
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]
@@ -65,7 +65,7 @@ fn same_number(json: &Value, ours: &Number) -> bool {
     }
 }
 
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]

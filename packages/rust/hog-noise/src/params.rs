@@ -43,14 +43,10 @@ macro_rules! named_enum {
 
             /// The member a caller-facing name means (`"simplex"`), ignoring case, or `None`.
             pub fn from_alias(alias: &str) -> Option<Self> {
-                #[allow(
-                    clippy::match_single_binding,
-                    reason = "an enum with no aliases expands to a match of the wildcard alone"
-                )]
-                match alias.to_lowercase().as_str() {
-                    $($alias => Some(Self::$target),)*
-                    _ => None,
-                }
+                // A table, not a `match`: an enum with no aliases would match the wildcard alone.
+                const ALIASES: &[(&str, $name)] = &[$(($alias, $name::$target)),*];
+                let alias = alias.to_lowercase();
+                ALIASES.iter().find(|(name, _)| *name == alias).map(|&(_, member)| member)
             }
 
             /// The integer the kernels take, the schema's `x-values`.

@@ -1,10 +1,10 @@
 //! The vectors' reader and the comparisons, the crate's own (the Rust spec's R2): `vectors/README.md`, *The manifest*
 //! and *How a case is compared*, as `hog_noise.conformance` reads and judges them. Proven by `tests/harness.rs`.
-#![allow(
+#![expect(
     dead_code,
     reason = "each test target uses its own part of this module"
 )]
-#![allow(
+#![expect(
     clippy::neg_cmp_op_on_partial_ord,
     reason = "`!(d <= bound)` is deliberate: a NaN difference is past every bound, as `hog_noise.conformance` counts it"
 )]

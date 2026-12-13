@@ -107,7 +107,7 @@ The workspace is the root `Cargo.toml`; each crate is a member under `packages/r
   error.
 - A test that code fails, where that code can also skip or return early, tells the outcomes apart (ledger P-37).
 - Tests may `unwrap()`, `expect()` and print, since a panic in a test is its failure. `clippy.toml` allows them in
-  `#[test]` functions. A helper in `tests/` outside one states its own `#[allow(..., reason = "...")]`.
+  `#[test]` functions. A helper in `tests/` outside one states its own `#[expect(..., reason = "...")]`.
 
 ## The lints
 
@@ -123,7 +123,8 @@ Held in the crate's `Cargo.toml` (a `[lints]` table) and the root's `clippy.toml
 | `clippy::print_stdout`, `clippy::print_stderr`, `clippy::dbg_macro` | A library does not print |
 | `clippy::todo`, `clippy::unimplemented` | Nothing unbuilt merged |
 | `clippy::uninlined_format_args` | Inline format arguments |
-| `clippy::allow_attributes_without_reason` | Every `allow` says why |
+| `clippy::allow_attributes_without_reason` | Every suppression says why |
+| `clippy::allow_attributes` | A suppression is `#[expect(..., reason = "...")]`, never `#[allow]`: an expectation whose lint stops firing fails the build, so no suppression outlives its cause |
 
 **Never enabled:** clippy's `suboptimal_flops` and `imprecise_flops`. They suggest `mul_add`, `hypot` and the like,
 which change the bits a port is held to. The pedantic cast lints (`cast_possible_truncation` and its kin) are also off:
@@ -132,7 +133,8 @@ a port's `as` mirrors its reference's conversions, and the vectors prove each on
 *The table and `clippy.toml` landed after the Rust port's increment 2, in the pull request that brought the crate to
 them: 34 undocumented public items, 5 missing `# Errors` sections and 4 `allow`s without a reason in `src/`; in
 `tests/`, 2 `allow`s without a reason and 19 `unwrap()`s in helpers outside a `#[test]`, each helper now stating
-its own `allow`.*
+its own `allow`. Its review found six of those `allow`s suppressed nothing, which `allow_attributes` now prevents: a
+follow-up turned every `allow` into an `expect`.*
 
 ## HogNoise's additions
 

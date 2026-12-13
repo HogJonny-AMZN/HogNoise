@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 struct Folder(PathBuf);
 
 impl Folder {
-    #[allow(
+    #[expect(
         clippy::unwrap_used,
         reason = "a test helper: a panic here is the calling test's failure"
     )]
@@ -46,7 +46,7 @@ fn sha(data: &[u8]) -> String {
 }
 
 /// A vectors folder of one 2D point set of two points and one hog case on it; `edit` changes the manifest first.
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]
@@ -157,7 +157,7 @@ fn a_file_with_no_digest_is_refused() {
     );
 }
 
-#[allow(
+#[expect(
     clippy::unwrap_used,
     reason = "a test helper: a panic here is the calling test's failure"
 )]

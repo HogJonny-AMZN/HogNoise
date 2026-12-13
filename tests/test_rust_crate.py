@@ -124,6 +124,7 @@ CLIPPY_LINTS = (
     "unimplemented",
     "uninlined_format_args",
     "allow_attributes_without_reason",
+    "allow_attributes",
 )
 NEVER_ENABLED = ("suboptimal_flops", "imprecise_flops")
 ENFORCING = ("warn", "deny", "forbid")

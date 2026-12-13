@@ -3,7 +3,7 @@
 //! Each function takes the seed already wrapped and a point already scaled by the frequency and
 //! transformed, as `scalar.py`'s do, and follows its order of operations.
 
-#![allow(
+#![expect(
     clippy::excessive_precision,
     reason = "the constants are scalar.py's, digit for digit"
 )]
@@ -240,7 +240,7 @@ fn value_cubic2(seed: i64, x: f64, y: f64) -> f64 {
 }
 
 /// scalar.py: `_value_cubic3_row`.
-#[allow(
+#[expect(
     clippy::too_many_arguments,
     reason = "scalar.py's signature, argument for argument"
 )]
