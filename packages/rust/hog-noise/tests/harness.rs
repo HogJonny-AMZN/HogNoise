@@ -491,3 +491,55 @@ fn a_malformed_rule_fails_naming_it_rather_than_panicking() {
         );
     }
 }
+
+/// A warp case on a point set of `dims` axes and two points, the first at x = 1000 (an allowance of 1.0 under a
+/// coordinate-scaled 0.1 at frequency 0.01) and the second at x = 2 (0.1): its values are `dims` per point, row-major.
+fn warp_on_two(dims: usize, set: &str) -> (common::Case, common::PointSet) {
+    let mut case = case_with(&[("domain_warp", "BASIC_GRID")], "warp");
+    case.set = set.into();
+    case.compare = json!({"kind": "points", "bound": {"scale": 0.1, "coordinate_scaled": true}});
+    case.values = vec![0.0; 2 * dims];
+    let axes = [vec![1000.0, 2.0], vec![3.0, 4.0], vec![5.0, 6.0]];
+    let ps = common::PointSet {
+        name: "two".into(),
+        dims,
+        count: 2,
+        axes: axes[..dims].to_vec(),
+        from: None,
+    };
+    (case, ps)
+}
+
+#[test]
+fn a_warp_case_judges_every_component_against_its_points_own_bound() {
+    for dims in [2, 3] {
+        let (case, ps) = warp_on_two(dims, "original");
+        let last = dims - 1;
+        // The first point's last component off by 0.9: within its allowance of 1.0, from its own x of 1000
+        let mut ours = vec![0.0f32; 2 * dims];
+        ours[last] = 0.9;
+        assert_eq!(judge(&case, &ps, &ours), Verdict::Pass, "{dims}D");
+        // The second point's last component off by 0.2, past its 0.1, its first component exact
+        let mut ours = vec![0.0f32; 2 * dims];
+        ours[dims + last] = 0.2;
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("1 of 2 points past the bound") && m.contains("point 1")),
+            "{dims}D: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn a_hog_warp_case_fails_on_one_bit_in_any_component_naming_the_point() {
+    for dims in [2, 3] {
+        let (case, ps) = warp_on_two(dims, "hog");
+        let mut ours = vec![0.0f32; 2 * dims];
+        ours[dims + dims - 1] = f32::from_bits(1);
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains(&format!("point 1, component {}", dims - 1))),
+            "{dims}D: {verdict:?}"
+        );
+    }
+}

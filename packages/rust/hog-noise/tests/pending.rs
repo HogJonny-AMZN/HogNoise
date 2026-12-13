@@ -14,7 +14,6 @@ pub const PENDING: &[&str] = &[
     "fractal:SLOPE_DAMPED",
     "warp",
     "perturb",
-    "output:warp",
     "output:gradient",
 ];
 

@@ -36,6 +36,35 @@ fn sample_is_sample_points_unrounded() {
 }
 
 #[test]
+fn with_no_warp_warp_points_is_the_raw_points_row_major_and_a_length_mismatch_is_refused() {
+    // scalar.py: warp2 and warp3, WARP_NONE: the raw point, not the BasicGrid fallback. A record with a warp is
+    // refused at Sampler::new until the warp is ported, so this is the one path a sampler reaches until then.
+    let sampler = Sampler::new(&NoiseParams::default()).unwrap();
+    let (xs, ys, zs) = ([1.5f32, -2.25], [3.0f32, 1e30], [-0.0f32, 7.0]);
+    let three = sampler.warp_points(&xs, &ys, &zs).unwrap();
+    assert_eq!(three, [1.5, 3.0, -0.0, -2.25, 1e30, 7.0]);
+    assert_eq!(three[2].to_bits(), (-0.0f32).to_bits(), "a raw -0 stays -0");
+    assert_eq!(
+        sampler.warp_points_2d(&xs, &ys).unwrap(),
+        [1.5, 3.0, -2.25, 1e30]
+    );
+    let short = sampler.warp_points(&xs, &ys, &zs[..1]).unwrap_err();
+    assert_eq!(short.lengths, [("xs", 2), ("ys", 2), ("zs", 1)]);
+    assert!(sampler.warp_points_2d(&xs[..1], &ys).is_err());
+}
+
+#[test]
+fn a_record_with_a_warp_is_refused_as_unsupported_warp_until_it_is_ported() {
+    let params = NoiseParams {
+        domain_warp: hog_noise::DomainWarpType::BasicGrid,
+        ..NoiseParams::default()
+    };
+    let e = Sampler::new(&params).unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unsupported);
+    assert!(e.message.contains("warp (increment 2)"), "{}", e.message);
+}
+
+#[test]
 fn a_record_that_skipped_new_is_checked_and_normalised_by_sampler_new() {
     let raw = NoiseParams {
         fractal_type: FractalType::Fbm,

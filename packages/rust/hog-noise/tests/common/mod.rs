@@ -18,7 +18,7 @@ use sha2::{Digest, Sha256};
 pub const FORMAT: i64 = 2;
 
 /// The outputs this build has an entry point for; a case with another is unsupported, as `output:<name>`.
-pub const OUTPUTS_PORTED: &[&str] = &["noise"];
+pub const OUTPUTS_PORTED: &[&str] = &["noise", "warp"];
 
 /// The repository's `vectors/`, from the crate's folder.
 pub fn vectors_dir() -> PathBuf {
@@ -391,8 +391,16 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
     let Some(sampler) = sampler.filter(|_| refused.is_empty()) else {
         return self::refused(case, refused);
     };
-    let ours = match (&ps.from, ps.dims) {
-        (Some(g), _) => {
+    let ours = match (case.output.as_str(), &ps.from, ps.dims) {
+        ("warp", _, 3) => match sampler.warp_points(&ps.axes[0], &ps.axes[1], &ps.axes[2]) {
+            Ok(v) => v,
+            Err(e) => return Verdict::Fail(e.to_string()),
+        },
+        ("warp", _, _) => match sampler.warp_points_2d(&ps.axes[0], &ps.axes[1]) {
+            Ok(v) => v,
+            Err(e) => return Verdict::Fail(e.to_string()),
+        },
+        (_, Some(g), _) => {
             let c_order = sampler.sample_grid(g.start, g.shape, g.scales);
             if g.order == 'F' {
                 fortran_order(&c_order, g.shape)
@@ -400,14 +408,14 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
                 c_order
             }
         }
-        (None, 3) => {
+        (_, None, 3) => {
             let mut out = vec![0.0f32; ps.count];
             if let Err(e) = sampler.sample_points(&ps.axes[0], &ps.axes[1], &ps.axes[2], &mut out) {
                 return Verdict::Fail(e.to_string());
             }
             out
         }
-        (None, _) => {
+        (_, None, _) => {
             let mut out = vec![0.0f32; ps.count];
             if let Err(e) = sampler.sample_points_2d(&ps.axes[0], &ps.axes[1], &mut out) {
                 return Verdict::Fail(e.to_string());
@@ -513,6 +521,15 @@ fn pair(rule: &Value, key: &str) -> Result<Option<(f64, f64)>, String> {
     }
 }
 
+/// Where value `i` is, for a failure's message: its point, and its component when a point has `width` of them.
+fn at(i: usize, width: usize) -> String {
+    if width > 1 {
+        format!("point {}, component {}", i / width, i % width)
+    } else {
+        format!("point {i}")
+    }
+}
+
 /// Judge `ours` against a case as `vectors/README.md` says: a hog case bit for bit; an original case by its rule. A
 /// rule that is malformed fails, naming what is wrong with it, as `hog_noise.conformance` refuses one.
 pub fn judge(case: &Case, ps: &PointSet, ours: &[f32]) -> Verdict {
@@ -546,9 +563,10 @@ fn judge_checked(case: &Case, ps: &PointSet, ours: &[f32]) -> Result<Verdict, St
         return match off.first() {
             None => Ok(Verdict::Pass),
             Some(&i) => Err(format!(
-                "{} of {} values differ in their bits; the first, at {i}, is {:e}, the file's {:e}",
+                "{} of {} values differ in their bits; the first, at {}, is {:e}, the file's {:e}",
                 off.len(),
                 ours.len(),
+                at(i, width),
                 ours[i],
                 case.values[i]
             )),
@@ -560,13 +578,17 @@ fn judge_checked(case: &Case, ps: &PointSet, ours: &[f32]) -> Result<Verdict, St
         Some("points") => {
             let frequency = case.params.frequency;
             let allowed = allowances(&rule["bound"], "bound", frequency, ps)?;
-            let past = diff
-                .iter()
-                .zip(&allowed)
-                .filter(|(d, al)| !(*d <= *al))
-                .count();
-            if past > 0 {
-                failures.push(format!("{past} of {} points past the bound", diff.len()));
+            let past: Vec<usize> = (0..diff.len())
+                .filter(|&i| !(diff[i] <= allowed[i]))
+                .collect();
+            if let Some(&i) = past.first() {
+                failures.push(format!(
+                    "{} of {} points past the bound; the first, point {i}, is off by {:e} against {:e}",
+                    past.len(),
+                    diff.len(),
+                    diff[i],
+                    allowed[i]
+                ));
             }
             if let Some(min) = optional(rule, "min_correlation")? {
                 let corr = correlation(&a, &r, max_abs);

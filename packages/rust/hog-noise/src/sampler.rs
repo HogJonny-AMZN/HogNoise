@@ -218,6 +218,45 @@ impl Sampler {
         out
     }
 
+    /// The domain warp alone at each 3D point: the warped raw coordinates, three per point, row-major, each rounded
+    /// to `f32` (scalar.py: `warp_3d`).
+    pub fn warp_points(&self, xs: &[f32], ys: &[f32], zs: &[f32]) -> Result<Vec<f32>, LengthError> {
+        same_lengths(&[("xs", xs.len()), ("ys", ys.len()), ("zs", zs.len())])?;
+        let mut out = Vec::with_capacity(3 * xs.len());
+        for i in 0..xs.len() {
+            let (x, y, z) = self.warp3(f64::from(xs[i]), f64::from(ys[i]), f64::from(zs[i]));
+            out.extend([x as f32, y as f32, z as f32]);
+        }
+        Ok(out)
+    }
+
+    /// The domain warp alone at each 2D point: two per point, row-major (scalar.py: `warp_2d`).
+    pub fn warp_points_2d(&self, xs: &[f32], ys: &[f32]) -> Result<Vec<f32>, LengthError> {
+        same_lengths(&[("xs", xs.len()), ("ys", ys.len())])?;
+        let mut out = Vec::with_capacity(2 * xs.len());
+        for i in 0..xs.len() {
+            let (x, y) = self.warp2(f64::from(xs[i]), f64::from(ys[i]));
+            out.extend([x as f32, y as f32]);
+        }
+        Ok(out)
+    }
+
+    /// scalar.py: `warp2`, on a raw point. Only `WARP_NONE` is ported: `Sampler::new` refuses any other.
+    fn warp2(&self, x: f64, y: f64) -> (f64, f64) {
+        match self.params.domain_warp {
+            DomainWarpType::None => (x, y),
+            other => unreachable!("{other:?} is refused at Sampler::new"),
+        }
+    }
+
+    /// scalar.py: `warp3`, on a raw point. Only `WARP_NONE` is ported: `Sampler::new` refuses any other.
+    fn warp3(&self, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+        match self.params.domain_warp {
+            DomainWarpType::None => (x, y, z),
+            other => unreachable!("{other:?} is refused at Sampler::new"),
+        }
+    }
+
     /// scalar.py: `sample_2d`'s body for one point, before its rounding to `f32`.
     fn point_2d(&self, x: f32, y: f32) -> f64 {
         let p = &self.params;
