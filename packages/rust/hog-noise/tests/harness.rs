@@ -531,6 +531,57 @@ fn a_warp_case_judges_every_component_against_its_points_own_bound() {
 }
 
 #[test]
+fn a_warp_shape_case_is_judged_over_every_component() {
+    for dims in [2, 3] {
+        let (mut case, ps) = warp_on_two(dims, "original");
+        case.compare = json!({"kind": "shape", "finite": true, "range": [-1.0, 1.0]});
+        let mut ours = vec![0.0f32; 2 * dims];
+        assert_eq!(judge(&case, &ps, &ours), Verdict::Pass, "{dims}D");
+        ours[2 * dims - 1] = 2.0;
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("range")),
+            "{dims}D: {verdict:?}"
+        );
+        ours[2 * dims - 1] = f32::NAN;
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("not finite")),
+            "{dims}D: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn a_warp_points_case_takes_its_correlation_over_every_component_and_within_per_point() {
+    for dims in [2, 3] {
+        let (mut case, ps) = warp_on_two(dims, "original");
+        case.values = (0..2 * dims).map(|v| v as f32).collect();
+        let last = 2 * dims - 1;
+        // Only the correlation can fail: the bound and the tight bound are both wide
+        case.compare = json!({"kind": "points", "bound": {"scale": 100.0}, "min_correlation": 0.9,
+                              "within": {"scale": 100.0, "fraction": 1.0}});
+        let mut ours = case.values.clone();
+        ours[last] = -50.0;
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("correlation")),
+            "{dims}D: {verdict:?}"
+        );
+        // Only the tight bound can fail: one point of two past it, by its last component
+        case.compare = json!({"kind": "points", "bound": {"scale": 100.0},
+                              "within": {"scale": 0.1, "fraction": 1.0}});
+        let mut ours = case.values.clone();
+        ours[last] += 0.5;
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("1 of 2 points past the tight bound")),
+            "{dims}D: {verdict:?}"
+        );
+    }
+}
+
+#[test]
 fn a_hog_warp_case_fails_on_one_bit_in_any_component_naming_the_point() {
     for dims in [2, 3] {
         let (case, ps) = warp_on_two(dims, "hog");

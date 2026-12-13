@@ -125,26 +125,35 @@ Each is a place a natural Rust line gives other bits. Line numbers at `86599b5`.
 Answers *The proof* for outputs other than noise. The harness has compared real `points` and `shape` cases only in
 its own unit tests.
 
-- [ ] Test first, in `tests/harness.rs`: a warp case's output is `dims` values per point, row-major, and the `points`
+- [x] Test first, in `tests/harness.rs`: a warp case's output is `dims` values per point, row-major, and the `points`
   rule judges every component at that point, with a `coordinate_scaled` allowance from the point's own coordinates.
   A synthetic 2D and 3D warp output with one component past its bound fails, naming the point. A `shape` case and a
   `points` case with `min_correlation` and `within` are judged by real file shapes (two points, three) as
   `vectors/README.md` defines them. Each is seen to fail against a stub that judges only the first component.
-- [ ] `"warp"` in `OUTPUTS_PORTED`; `Sampler::warp_points` and `warp_points_2d` exist and refuse with `Unsupported`
-  `warp` until Task 6. `cargo test` passes with the warp cases still unsupported.
+  *Built: the judge already took each point's largest component; what was new is a message naming the point (and,
+  for a hog case, its component). The first-component stub passed all three judged tests.*
+- [x] `"warp"` in `OUTPUTS_PORTED`; `Sampler::warp_points` and `warp_points_2d` exist and refuse with `Unsupported`
+  `warp` until Task 6. `cargo test` passes with the warp cases still unsupported. *Built: the refusal is
+  `Sampler::new`'s, which already refuses any record with a warp (all 54 warp-output cases have one). The calls port
+  `warp2/3`'s `WARP_NONE` branch, the raw point, under the spec's signature. `output:warp` left `PENDING` here, not
+  in Task 6, because with the output's entry point in place no case is refused for it, and the list fails a stale
+  entry.*
 
 ### Task 2: white noise, and the FastNoiseSIMD hashes
 
-- [ ] `src/fns.rs`: `_fns_val_coord`, `_fns_bits`, `_fns_hash`, `_fns_grad_coord`, `white_noise2` and `white_noise3`,
+- [x] `src/fns.rs`: `_fns_val_coord`, `_fns_bits`, `_fns_hash`, `_fns_grad_coord`, `white_noise2` and `white_noise3`,
   each with a unit test worked from Python's values (`_fns_bits(-1.0)`, `_fns_bits(0.0) == 0`, one `_fns_hash` by
   hand). Remove `noise:WHITE_NOISE` from `PENDING`. Its 3 hog cases fail on a 0.0 stub, then pass bit for bit in
-  debug and release.
+  debug and release. *Built: its judged original failed on the stub too, and passes.*
 
 ### Task 3: classic Simplex
 
-- [ ] `simplex_classic3` and `simplex_classic2`; remove `noise:SIMPLEX_CLASSIC`. Its 30 hog cases, the `genasgrid` ones
+- [x] `simplex_classic3` and `simplex_classic2`; remove `noise:SIMPLEX_CLASSIC`. Its 30 hog cases, the `genasgrid` ones
   through `sample_grid`, fail on a stub, then pass. Some need Billow or RigidMulti and stay unsupported until Task 5;
-  say which in the tick.
+  say which in the tick. *Built: 9 hog cases (`simplex_none`, `simplex_fbm`, the three `genasgrid`) and 6 judged
+  originals failed on a 0.0 stub, then passed in debug and release. Still unsupported: `fns/simplex_billow` (3) and
+  `fns/simplex_rigidmulti` (3) until Task 5, and the 15 `fns/simplex_fbm_perturb_*` until Task 7. The other 10
+  classic Simplex cases, gradients and slope-damped, are increment 3's.*
 
 ### Task 4: cellular
 

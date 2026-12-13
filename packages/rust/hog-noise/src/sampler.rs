@@ -20,6 +20,7 @@ const NOISES_PORTED: &[NoiseType] = &[
     NoiseType::ValueCubic,
     NoiseType::Value,
     NoiseType::WhiteNoise,
+    NoiseType::SimplexClassic,
 ];
 
 /// The fractal types this build has ported, beside `None`.

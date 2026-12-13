@@ -35,10 +35,6 @@ pub(crate) fn fns_bits(v: f64) -> i64 {
 }
 
 /// scalar.py: `_fns_hash`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "classic Simplex calls it, in the next task")
-)]
 pub(crate) fn fns_hash(seed: i64, xp: i64, yp: i64, zp: i64) -> i64 {
     let h = mixed(seed, xp, yp, zp);
     (h >> 13) ^ h
@@ -46,10 +42,6 @@ pub(crate) fn fns_hash(seed: i64, xp: i64, yp: i64, zp: i64) -> i64 {
 
 /// scalar.py: `_fns_grad_coord`: one of twelve edge vectors, by the hash.
 #[allow(clippy::too_many_arguments, reason = "scalar.py's signature")]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "classic Simplex calls it, in the next task")
-)]
 pub(crate) fn fns_grad_coord(seed: i64, xp: i64, yp: i64, zp: i64, x: f64, y: f64, z: f64) -> f64 {
     let h = fns_hash(seed, xp, yp, zp);
     let a = h & 13;
@@ -88,6 +80,118 @@ pub(crate) fn white_noise2(seed: i64, x: f64, y: f64) -> f64 {
         wrap32(fns_bits(y) * FNS_PRIME_Y),
         0,
     )
+}
+
+/// scalar.py: `_FNS_F3`.
+const FNS_F3: f64 = 1.0 / 3.0;
+/// scalar.py: `_FNS_G3`.
+const FNS_G3: f64 = 1.0 / 6.0;
+/// scalar.py: `_FNS_G33`.
+const FNS_G33: f64 = (3.0 / 6.0) - 1.0;
+
+/// `x - 1.0` when `step`, else `x`: a corner's offset along one axis.
+fn less_one(x: f64, step: bool) -> f64 {
+    if step { x - 1.0 } else { x }
+}
+
+/// `wrap32(i + prime)` when `step`, else `i`: a corner's hashed coordinate along one axis.
+fn plus_prime(i: i64, prime: i64, step: bool) -> i64 {
+    if step { wrap32(i + prime) } else { i }
+}
+
+/// One corner's term: `t^4 * grad` when `t = ((0.6 - x^2) - y^2) - z^2` is not negative, else nothing.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "scalar.py's corner, inlined there"
+)]
+fn corner(seed: i64, i: i64, j: i64, k: i64, x: f64, y: f64, z: f64) -> Option<f64> {
+    let t = ((0.6 - x * x) - y * y) - z * z;
+    if t >= 0.0 {
+        let t = t * t;
+        Some((t * t) * fns_grad_coord(seed, i, j, k, x, y, z))
+    } else {
+        None
+    }
+}
+
+/// scalar.py: `simplex_classic3`, FastNoiseSIMD's `SimplexSingle`.
+///
+/// `int(xf)` of numpy's floor is `as i64` here, and its product with a prime wraps, so an infinite or huge
+/// coordinate gives a number rather than a panic (numba's own `int` of one is undefined).
+pub(crate) fn simplex_classic3(seed: i64, x: f64, y: f64, z: f64) -> f64 {
+    let f = FNS_F3 * ((x + y) + z);
+    let xf = (x + f).floor();
+    let yf = (y + f).floor();
+    let zf = (z + f).floor();
+    let i = wrap32((xf as i64).wrapping_mul(FNS_PRIME_X));
+    let j = wrap32((yf as i64).wrapping_mul(FNS_PRIME_Y));
+    let k = wrap32((zf as i64).wrapping_mul(FNS_PRIME_Z));
+    let g = FNS_G3 * ((xf + yf) + zf);
+    let x0 = x - (xf - g);
+    let y0 = y - (yf - g);
+    let z0 = z - (zf - g);
+
+    let x_ge_y = x0 >= y0;
+    let y_ge_z = y0 >= z0;
+    let x_ge_z = x0 >= z0;
+    let i1 = x_ge_y && x_ge_z;
+    let j1 = !x_ge_y && y_ge_z;
+    let k1 = !x_ge_z && !y_ge_z;
+    let i2 = x_ge_y || x_ge_z;
+    let j2 = !x_ge_y || y_ge_z;
+    let k2 = !(x_ge_z && y_ge_z);
+
+    let x1 = less_one(x0, i1) + FNS_G3;
+    let y1 = less_one(y0, j1) + FNS_G3;
+    let z1 = less_one(z0, k1) + FNS_G3;
+    let x2 = less_one(x0, i2) + FNS_F3;
+    let y2 = less_one(y0, j2) + FNS_F3;
+    let z2 = less_one(z0, k2) + FNS_F3;
+    let x3 = x0 + FNS_G33;
+    let y3 = y0 + FNS_G33;
+    let z3 = z0 + FNS_G33;
+
+    // Summed in scalar.py's order: the far corner first, the origin's last
+    let terms = [
+        corner(
+            seed,
+            wrap32(i + FNS_PRIME_X),
+            wrap32(j + FNS_PRIME_Y),
+            wrap32(k + FNS_PRIME_Z),
+            x3,
+            y3,
+            z3,
+        ),
+        corner(
+            seed,
+            plus_prime(i, FNS_PRIME_X, i2),
+            plus_prime(j, FNS_PRIME_Y, j2),
+            plus_prime(k, FNS_PRIME_Z, k2),
+            x2,
+            y2,
+            z2,
+        ),
+        corner(
+            seed,
+            plus_prime(i, FNS_PRIME_X, i1),
+            plus_prime(j, FNS_PRIME_Y, j1),
+            plus_prime(k, FNS_PRIME_Z, k1),
+            x1,
+            y1,
+            z1,
+        ),
+        corner(seed, i, j, k, x0, y0, z0),
+    ];
+    let mut total = 0.0;
+    for t in terms.into_iter().flatten() {
+        total += t;
+    }
+    32.0 * total
+}
+
+/// scalar.py: `simplex_classic2`: the retired library was 3D only, and its 2D use was z = 0.
+pub(crate) fn simplex_classic2(seed: i64, x: f64, y: f64) -> f64 {
+    simplex_classic3(seed, x, y, 0.0)
 }
 
 #[cfg(test)]
