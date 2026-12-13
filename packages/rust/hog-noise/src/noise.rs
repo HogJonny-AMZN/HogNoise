@@ -8,6 +8,7 @@
     reason = "the constants are scalar.py's, digit for digit"
 )]
 
+use crate::fns::{white_noise2, white_noise3};
 use crate::hash::{
     PRIME_X, PRIME_Y, PRIME_Z, cubic_lerp, fast_floor, grad_coord2, grad_coord3, interp_hermite,
     interp_quintic, lerp, val_coord2, val_coord3, wrap32,
@@ -23,6 +24,7 @@ pub(crate) fn single2(noise: NoiseType, seed: i64, x: f64, y: f64) -> f64 {
         NoiseType::Perlin => perlin2(seed, x, y),
         NoiseType::ValueCubic => value_cubic2(seed, x, y),
         NoiseType::Value => value2(seed, x, y),
+        NoiseType::WhiteNoise => white_noise2(seed, x, y),
         _ => unreachable!("Sampler::new refuses {noise:?}"),
     }
 }
@@ -35,6 +37,7 @@ pub(crate) fn single3(noise: NoiseType, seed: i64, x: f64, y: f64, z: f64) -> f6
         NoiseType::Perlin => perlin3(seed, x, y, z),
         NoiseType::ValueCubic => value_cubic3(seed, x, y, z),
         NoiseType::Value => value3(seed, x, y, z),
+        NoiseType::WhiteNoise => white_noise3(seed, x, y, z),
         _ => unreachable!("Sampler::new refuses {noise:?}"),
     }
 }

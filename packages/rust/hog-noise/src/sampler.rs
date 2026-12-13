@@ -19,6 +19,7 @@ const NOISES_PORTED: &[NoiseType] = &[
     NoiseType::Perlin,
     NoiseType::ValueCubic,
     NoiseType::Value,
+    NoiseType::WhiteNoise,
 ];
 
 /// The fractal types this build has ported, beside `None`.
