@@ -214,12 +214,17 @@ its own unit tests.
 
 ### Task 8: the mutations, and the documents
 
-- [ ] Two mutations, each one bit, each reverted by editing: `HASH_MUL` (it reaches cellular and the warps as well as
+- [x] Two mutations, each one bit, each reverted by editing: `HASH_MUL` (it reaches cellular and the warps as well as
   increment 1) and `_FNS_HASH_MUL` (the FastNoiseSIMD family, which `HASH_MUL` does not reach). Run
   `cargo test --release --test vectors`, and paste each summary line and its first `FAIL` line into the pull request.
   `_FNS_HASH_MUL`'s must fail the 33 white-noise and classic-Simplex hog cases (the 15 perturb cases among them, all over classic Simplex) and no other hog case (Q6).
-- [ ] The crate's `README.md`: what it now covers, and that the gradients and the slope-damped fractal are increment
+  *Built: `HASH_MUL` gave `57 pass, 362 fail`: 335 hog cases, every one but the FastNoiseSIMD family's 33, and 27
+  originals. `_FNS_HASH_MUL` gave `370 pass, 49 fail`: exactly the 33 hog cases, as Q6 requires, and 16 originals
+  over them. Each revert gave 419 pass again. The lines are in the pull request.*
+- [x] The crate's `README.md`: what it now covers, and that the gradients and the slope-damped fractal are increment
   3's. The spec's new section *What increment 2's build found*. `uv run python tools/check.py --only docs` passes.
+  *Built: the README's coverage table, its refusal example (`fractal:SLOPE_DAMPED`) and a `warp_points` line in its
+  example, whose doctest passes.*
 
 ### Task 9: close-out
 

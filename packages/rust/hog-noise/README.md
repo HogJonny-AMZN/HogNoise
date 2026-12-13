@@ -12,13 +12,14 @@ repository by path or by git.
 | Feature | State |
 | --- | --- |
 | The parameter record: every field, its defaults, its refusals and derived values | all of it |
-| OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, 2D and 3D, with the 3D rotations | ported |
-| The fractals: none, FBm, Ridged, PingPong | ported |
-| Cellular, white noise, classic Simplex; Billow, RigidMulti; domain warp; perturb | the next increment |
-| The gradients and the slope-damped fractal | the increment after |
+| Every noise: OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, cellular (every distance and return, Cave and NoiseLookup among them), white noise, classic Simplex; 2D and 3D, with the 3D rotations | ported |
+| The fractals: none, FBm, Ridged, PingPong, Billow, RigidMulti | ported |
+| The domain warp: BasicGrid, OpenSimplex2, OpenSimplex2Reduced; single, progressive and independent | ported |
+| The perturbs: gradient, gradient fractal, and their normalise modes | ported |
+| The gradients and the slope-damped fractal | the next increment |
 
 A parameter record that needs something not yet ported is refused by `Sampler::new` with an `Unsupported` error that
-names it (`noise:CELLULAR`, `fractal:BILLOW`, `warp`, `perturb`). It never gives a wrong answer instead.
+names it (`fractal:SLOPE_DAMPED`). It never gives a wrong answer instead. The gradient calls are not there yet.
 
 ## Using it
 
@@ -48,6 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // One point, as f64 and unrounded, as Python's `sample` returns it.
     let value: f64 = sampler.sample(10.0, 20.0, 30.0);
+
+    // The domain warp alone: the warped raw coordinates, three per point, row-major (two with warp_points_2d).
+    let warped: Vec<f32> = sampler.warp_points(&xs, &ys, &zs)?;
     Ok(())
 }
 ```
