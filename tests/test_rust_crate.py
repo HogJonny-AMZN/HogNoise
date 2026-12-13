@@ -110,6 +110,84 @@ def test_runtime_dependency_tables_finds_each_form(manifest: str, found: list[st
     assert runtime_dependency_tables(manifest) == found
 
 
+# Docs/standards/rust.md, "The lints": each lint and the level that holds it (the gate's -D warnings fails a "warn").
+RUST_LINTS = {"unsafe_code": "forbid", "missing_docs": "warn"}
+CLIPPY_LINTS = (
+    "missing_errors_doc",
+    "missing_panics_doc",
+    "unwrap_used",
+    "expect_used",
+    "print_stdout",
+    "print_stderr",
+    "dbg_macro",
+    "todo",
+    "unimplemented",
+    "uninlined_format_args",
+    "allow_attributes_without_reason",
+)
+NEVER_ENABLED = ("suboptimal_flops", "imprecise_flops")
+ENFORCING = ("warn", "deny", "forbid")
+CLIPPY_IN_TESTS = ("allow-unwrap-in-tests", "allow-expect-in-tests", "allow-print-in-tests", "allow-dbg-in-tests")
+
+
+def lint_findings(manifest: str, clippy_toml: str) -> list[str]:
+    """What a crate's ``Cargo.toml`` and the root's ``clippy.toml`` lack against rust.md's *The lints*, or hold that
+    it never enables: one line per finding, none when they match."""
+    lints = tomllib.loads(manifest).get("lints", {})
+    rust, clippy = lints.get("rust", {}), lints.get("clippy", {})
+    found = [f"lints.rust.{name} is not {level}" for name, level in RUST_LINTS.items() if rust.get(name) != level]
+    found += [f"lints.clippy.{name} is not enforced" for name in CLIPPY_LINTS if clippy.get(name) not in ENFORCING]
+    found += [f"lints.clippy.{name} is enabled" for name in NEVER_ENABLED if clippy.get(name, "allow") != "allow"]
+    settings = tomllib.loads(clippy_toml)
+    found += [f"clippy.toml: {key} is not true" for key in CLIPPY_IN_TESTS if settings.get(key) is not True]
+    return found
+
+
+def test_the_crate_holds_rust_md_s_lints() -> None:
+    manifest = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
+    clippy_toml = (ROOT / "clippy.toml").read_text(encoding="utf-8")
+    assert lint_findings(manifest, clippy_toml) == [], "Docs/standards/rust.md, 'The lints'"
+
+
+GOOD_CLIPPY_TOML = "".join(f"{key} = true\n" for key in CLIPPY_IN_TESTS)
+GOOD_MANIFEST = '[lints.rust]\nunsafe_code = "forbid"\nmissing_docs = "warn"\n[lints.clippy]\n' + "".join(
+    f'{name} = "warn"\n' for name in CLIPPY_LINTS
+)
+
+
+@pytest.mark.parametrize(
+    ("manifest", "clippy_toml", "found"),
+    [
+        (GOOD_MANIFEST, GOOD_CLIPPY_TOML, []),
+        (
+            "",
+            GOOD_CLIPPY_TOML,
+            [f"lints.rust.{n} is not {lv}" for n, lv in RUST_LINTS.items()]
+            + [f"lints.clippy.{n} is not enforced" for n in CLIPPY_LINTS],
+        ),
+        (
+            GOOD_MANIFEST.replace('todo = "warn"', 'todo = "allow"'),
+            GOOD_CLIPPY_TOML,
+            ["lints.clippy.todo is not enforced"],
+        ),
+        (
+            GOOD_MANIFEST.replace('unsafe_code = "forbid"', 'unsafe_code = "deny"'),
+            GOOD_CLIPPY_TOML,
+            ["lints.rust.unsafe_code is not forbid"],
+        ),
+        (GOOD_MANIFEST + 'suboptimal_flops = "warn"\n', GOOD_CLIPPY_TOML, ["lints.clippy.suboptimal_flops is enabled"]),
+        (GOOD_MANIFEST + 'imprecise_flops = "allow"\n', GOOD_CLIPPY_TOML, []),
+        (
+            GOOD_MANIFEST,
+            GOOD_CLIPPY_TOML.replace("allow-dbg-in-tests = true", ""),
+            ["clippy.toml: allow-dbg-in-tests is not true"],
+        ),
+    ],
+)
+def test_lint_findings_names_each_gap(manifest: str, clippy_toml: str, found: list[str]) -> None:
+    assert lint_findings(manifest, clippy_toml) == found
+
+
 # ---- the error paths, where cargo is required: a nonzero exit, a cargo that cannot start
 
 

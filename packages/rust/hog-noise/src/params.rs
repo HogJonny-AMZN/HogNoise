@@ -240,7 +240,7 @@ named_enum! {
 pub enum ParamValue {
     /// A JSON integer.
     Int(i64),
-    /// A JSON number with a fraction or an exponent.
+    /// A JSON number that is not an integer, or a non-finite value decoded from its string spelling.
     Float(f64),
     /// A JSON string: an enum's member name.
     Str(String),
@@ -271,9 +271,9 @@ pub enum ErrorKind {
 pub struct ParamsError {
     /// Which of Python's two errors it is.
     pub kind: ErrorKind,
-    /// The field refused, or `None` for an unknown key.
+    /// The field refused, or `None` for an unknown key or a refusal that names no single field.
     pub field: Option<String>,
-    /// Why, in the words Python's message uses.
+    /// Why: Python's message where Python refuses the record too.
     pub message: String,
 }
 
@@ -341,7 +341,7 @@ const DERIVATIVES_DESIGN: &str = "Docs/design/2026-11-28-analytic-derivatives.md
 /// read it with `from_fields`; each normalises and refuses as Python's construction does.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NoiseParams {
-    /// The integer seed, wrapped to int32 by the kernels as the reference does.
+    /// The integer seed, wrapped to int32 as the reference does (`Sampler::new` wraps it once).
     pub seed: i64,
     /// The coordinate scale, applied before everything else.
     pub frequency: f64,
@@ -368,7 +368,9 @@ pub struct NoiseParams {
     /// The cell point jitter for cellular noise; 1.0 is the reference's default.
     pub cellular_jitter: f64,
     /// The warp of the raw coordinates before the noise; `None` is off. It shares the noise's frequency, seed,
-    /// octaves, gain and lacunarity, as in the reference.
+    /// octaves, gain and lacunarity, as in the reference. Under the `DomainWarpProgressive` or
+    /// `DomainWarpIndependent` fractal the warp runs the octaves and the noise samples once, the reference's split;
+    /// under any other fractal the warp is a single step and the noise keeps its octaves.
     pub domain_warp: DomainWarpType,
     /// The warp amplitude in coordinate units, scaled by the fractal bounding as the reference does.
     pub domain_warp_amp: f64,
@@ -390,8 +392,9 @@ pub struct NoiseParams {
     pub cellular_lookup_type: NoiseType,
     /// That lookup's frequency over the cell point; 0.2 is FastNoiseSIMD's default.
     pub cellular_lookup_frequency: f64,
-    /// The slope-damped fractal's strength `k` in `amp * n / (1 + k |d|^2)`; 0 is FBm. Read only by that fractal,
-    /// and refused by `new` unless finite and at least 0, whatever the fractal.
+    /// The slope-damped fractal's strength `k` in `amp * n / (1 + k |d|^2)`, where `d` is the sum of the octaves' own
+    /// gradients so far; 0 is FBm. Read only by that fractal, and refused by `new` unless finite and at least 0,
+    /// whatever the fractal.
     pub slope_damping: f64,
 }
 
@@ -519,11 +522,6 @@ impl NoiseParams {
     /// An `Invalid` error for a `slope_damping` that is negative, infinite or NaN, for white noise under the
     /// slope-damped fractal, and for a cellular `cellular_lookup_type`. An `Unsupported` error for the slope-damped
     /// fractal under a warp or a perturb, or over cellular noise.
-    #[allow(
-        clippy::new_ret_no_self,
-        clippy::wrong_self_convention,
-        reason = "`new` consumes a struct literal and returns it checked, as Python's `__post_init__` does"
-    )]
     pub fn new(mut self) -> Result<NoiseParams, ParamsError> {
         // NaN fails the comparison too, as in Python
         if !(0.0 <= self.slope_damping && self.slope_damping < f64::INFINITY) {

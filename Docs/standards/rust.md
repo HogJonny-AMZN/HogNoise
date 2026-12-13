@@ -107,7 +107,7 @@ The workspace is the root `Cargo.toml`; each crate is a member under `packages/r
   error.
 - A test that code fails, where that code can also skip or return early, tells the outcomes apart (ledger P-37).
 - Tests may `unwrap()`, `expect()` and print, since a panic in a test is its failure. `clippy.toml` allows them in
-  `#[test]` functions. A test helper outside one (`tests/common/`) states its own `#[allow(..., reason = "...")]`.
+  `#[test]` functions. A helper in `tests/` outside one states its own `#[allow(..., reason = "...")]`.
 
 ## The lints
 

@@ -51,7 +51,6 @@ pub(crate) fn fns_grad_vec(seed: i64, xp: i64, yp: i64, zp: i64) -> (f64, f64, f
 }
 
 /// scalar.py: `_fns_grad_coord`: one of twelve edge vectors, by the hash.
-#[allow(clippy::too_many_arguments, reason = "scalar.py's signature")]
 pub(crate) fn fns_grad_coord(seed: i64, xp: i64, yp: i64, zp: i64, x: f64, y: f64, z: f64) -> f64 {
     let h = fns_hash(seed, xp, yp, zp);
     let a = h & 13;
@@ -110,10 +109,6 @@ fn plus_prime(i: i64, prime: i64, step: bool) -> i64 {
 }
 
 /// One corner's term: `t^4 * grad` when `t = ((0.6 - x^2) - y^2) - z^2` is not negative, else nothing.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "scalar.py's corner, inlined there"
-)]
 fn corner(seed: i64, i: i64, j: i64, k: i64, x: f64, y: f64, z: f64) -> Option<f64> {
     let t = ((0.6 - x * x) - y * y) - z * z;
     if t >= 0.0 {
