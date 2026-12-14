@@ -474,6 +474,29 @@ fn a_case_refused_for_a_capability_it_does_not_need_fails() {
 }
 
 #[test]
+fn a_case_the_crate_refuses_as_unsupported_fails_now_every_capability_is_ported() {
+    // NoiseParams::new refuses the slope-damped fractal under a warp as unsupported; the record skips it here
+    let mut case = case_with(&[("noise_type", "PERLIN")], "noise");
+    case.params = NoiseParams {
+        fractal_type: hog_noise::FractalType::SlopeDamped,
+        domain_warp: hog_noise::DomainWarpType::BasicGrid,
+        ..NoiseParams::default()
+    };
+    let ps = common::PointSet {
+        name: "two".into(),
+        dims: 2,
+        count: 2,
+        axes: vec![vec![1.0, 2.0], vec![3.0, 4.0]],
+        from: None,
+    };
+    let verdict = common::run(&case, &ps);
+    assert!(
+        matches!(&verdict, Verdict::Fail(m) if m.starts_with("refused as unsupported: ")),
+        "{verdict:?}"
+    );
+}
+
+#[test]
 fn a_malformed_rule_fails_naming_it_rather_than_panicking() {
     let (mut case, ps) = on_two(json!({"kind": "shape", "range": [-1.0]}), vec![0.0, 1.0]);
     case.set = "original".into();
@@ -588,6 +611,49 @@ fn a_warp_points_case_takes_its_correlation_over_every_component_and_within_per_
         let verdict = judge(&case, &ps, &ours);
         assert!(
             matches!(&verdict, Verdict::Fail(m) if m.contains("1 of 2 points past the tight bound")),
+            "{dims}D: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn a_gradient_case_takes_the_gradient_call_and_a_bit_off_names_point_and_component() {
+    for dims in [2, 3] {
+        let mut case = case_with(&[("noise_type", "PERLIN")], "gradient");
+        let axes = [vec![1000.0, 2.0], vec![3.0, -4.5], vec![5.0, 6.25]];
+        let ps = common::PointSet {
+            name: "two".into(),
+            dims,
+            count: 2,
+            axes: axes[..dims].to_vec(),
+            from: None,
+        };
+        let sampler = hog_noise::Sampler::new(&case.params).unwrap();
+        let ours = common::sample(&case, &ps, &sampler).unwrap();
+        // The gradient call's out_gradient, dims per point: not the noise's one value per point
+        let mut gradient = vec![0.0f32; dims * 2];
+        let mut out = [0.0f32; 2];
+        if dims == 3 {
+            sampler
+                .sample_points_with_gradient(&axes[0], &axes[1], &axes[2], &mut out, &mut gradient)
+                .unwrap();
+        } else {
+            sampler
+                .sample_points_with_gradient_2d(&axes[0], &axes[1], &mut out, &mut gradient)
+                .unwrap();
+        }
+        assert_eq!(
+            ours.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            gradient.iter().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            "{dims}D"
+        );
+        case.values = ours.clone();
+        assert_eq!(judge(&case, &ps, &ours), Verdict::Pass, "{dims}D");
+        let last = dims + dims - 1;
+        case.values[last] = f32::from_bits(case.values[last].to_bits() ^ 1);
+        let verdict = judge(&case, &ps, &ours);
+        assert!(
+            matches!(&verdict, Verdict::Fail(m) if m.contains("1 of") && m.contains(&format!("point 1, component {}", dims - 1))),
             "{dims}D: {verdict:?}"
         );
     }

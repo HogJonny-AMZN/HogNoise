@@ -8,6 +8,7 @@
 mod cellular;
 mod fns;
 mod fractal;
+mod gradient;
 mod hash;
 mod noise;
 pub mod params;
@@ -18,7 +19,7 @@ pub mod tables;
 mod transform;
 mod warp;
 
-pub use sampler::{LengthError, Sampler};
+pub use sampler::{GradientError, LengthError, Sampler};
 
 /// The README's example, compiled and run by `cargo test` so it cannot drift.
 #[cfg(doctest)]

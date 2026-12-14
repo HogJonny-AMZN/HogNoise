@@ -1,6 +1,7 @@
 # The Rust port, increment 3: the gradients and the slope-damped fractal
 
-**Status:** Proposed 2026-12-13. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
+**Status:** Accepted 2026-12-13 by the owner's merge of [PR #107](https://github.com/HogJonny-AMZN/HogNoise/pull/107)
+(`ad7a265`), Q9 to Q13 as recommended; built in [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108). Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
 [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)), its sections *What increment 1's build found* and *What
 increment 2's build found*, and [increment 2's plan](2026-12-13-rust-port-increment-2.md) as built in
 [PR #102](https://github.com/HogJonny-AMZN/HogNoise/pull/102). Its trial was probes (*The trial*). The build ticks each
@@ -115,74 +116,95 @@ Each is a place a natural Rust line gives other bits. Line numbers at `329449b`.
 
 ### Task 1: the call, its refusals, and the harness
 
-- [ ] Test first, in `tests/sampler.rs`: `sample_points_with_gradient` and `_2d` exist, refuse in
+- [x] Test first, in `tests/sampler.rs`: `sample_points_with_gradient` and `_2d` exist, refuse in
   `gradient_refusal`'s order with its messages (one test per reason: white noise, a warp, a perturb, cellular,
   PingPong, RigidMulti, slope-damped), refuse before checking lengths, and refuse unequal slices with
   `GradientError::Length` before writing (`out_gradient` must be `dims` times the points). Each fails on a stub that
-  accepts everything.
-- [ ] `tests/common/mod.rs`: a gradient case goes through `sample_points_with_gradient(_2d)` and compares its
+  accepts everything. *Built in `c0ae30d`: the three tests failed on calls that accepted everything, then passed. The
+  slope-damped case joined in Task 5, since `Sampler::new` refused that fractal until then.*
+- [x] `tests/common/mod.rs`: a gradient case goes through `sample_points_with_gradient(_2d)` and compares its
   `out_gradient` by bits, a miss naming the point and the component as the warp's do. A synthetic 2D and 3D case with
   one component off by a bit fails, naming both. `"gradient"` stays out of `OUTPUTS_PORTED` until Task 3, and
   `output:gradient` stays in `PENDING`, so the committed tree is green; Tasks 2 and 3 run their cases with it added
-  locally, and record the counts in the tick.
+  locally, and record the counts in the tick. *Built: `common::sample` holds the dispatch; the harness test failed on a
+  dispatch that fell to the noise path. With `gradient` added locally, all 64 gradient cases failed on a stub of zeros
+  (419 pass, 64 fail).*
 
 ### Task 2: the 2D gradients
 
-- [ ] `src/gradient.rs`: `_grad_vec2`, `_kernel_term2`, `_d_interp_hermite`, `_d_interp_quintic`, `_d_cubic_lerp`,
+- [x] `src/gradient.rs`: `_grad_vec2`, `_kernel_term2`, `_d_interp_hermite`, `_d_interp_quintic`, `_d_cubic_lerp`,
   `_sign`, `simplex2_gradient`, `simplex2s_gradient`, `perlin2_gradient`, `value2_gradient`, `value_cubic2_gradient`
   (with `_cubic_row_with_d2`), `simplex_classic2_gradient` (through the 3D one, so with Task 3's classic port; or a
   stub until then, said in the tick), `noise_gradient2` and `_transform2_gradient`; and `fractal2_with_gradient`'s
   `NONE` branch. The six 2D fractal-none gradient cases fail on a stub of zeros, then pass in debug and release.
+  *Built in `af6d667`, classic Simplex's 3D twin with it (and the transforms in Task 1's commit); `_sign` waited for
+  Task 4, its first caller. The six passed at the first run: 425 pass, 58 fail, in debug and release.*
 
 ### Task 3: the 3D gradients
 
-- [ ] `_grad_vec3`, `_fns_grad_sign3`, `_kernel_term3`, `opensimplex2_3_gradient`, `opensimplex2s_3_gradient` (with
+- [x] `_grad_vec3`, `_fns_grad_sign3`, `_kernel_term3`, `opensimplex2_3_gradient`, `opensimplex2s_3_gradient` (with
   `_os2s_add`), `perlin3_gradient` (with `_perlin3_edge`, `_trilinear_gradient`), `value3_gradient` (with
   `_value3_edge`), `value_cubic3_gradient` (with its row and plane helpers), `simplex_classic3_gradient` (with
   `_classic_term`), `noise_gradient3`, `_transform3_gradient`; `fractal3_with_gradient`'s `NONE` branch. The six 3D
   fractal-none gradient cases fail on a stub, then pass. Then `"gradient"` into `OUTPUTS_PORTED` and `output:gradient`
   out of `PENDING`: every fractal-none case passes, and the cases under a fractal fail until Task 4 (the only commit in
-  this plan that is not green on its own; say so in its message).
+  this plan that is not green on its own; say so in its message). *Built in `6db602e`, folded with Task 4 so every
+  commit is green. The six failed on the zeros stub and passed at the first run; that tree gave 431 pass, 52 fail.*
 
 ### Task 4: the fractals with their gradient
 
-- [ ] `fractal2_with_gradient` and `fractal3_with_gradient`, FBm, Ridged and Billow, as *The traps* say. The 52
+- [x] `fractal2_with_gradient` and `fractal3_with_gradient`, FBm, Ridged and Billow, as *The traps* say. The 52
   gradient cases under a fractal fail on the Task 3 tree, then pass in debug and release: all 64 gradient cases pass.
-- [ ] `tests/sampler.rs`: for every gradient case's configuration, the values `sample_points_with_gradient(_2d)`
+  *Built in `6db602e`: one loop over `N` axes, FBm's clamp its one difference. 483 pass, 0 fail, 24 unsupported, in
+  debug and release, at the first run.*
+- [x] `tests/sampler.rs`: for every gradient case's configuration, the values `sample_points_with_gradient(_2d)`
   writes to `out` equal `sample_points(_2d)`'s bit for bit at the case's points. It fails on a stub that writes the
-  value of the octave sum without the weighting.
-- [ ] The extreme-coordinate test samples every gradient noise under each of the four fractals at ±inf, NaN, ±1e30 and
+  value of the octave sum without the weighting. *Built: all 64; it failed with the amplitude never weighted, at the
+  first weighted case.*
+- [x] The extreme-coordinate test samples every gradient noise under each of the four fractals at ±inf, NaN, ±1e30 and
   3e38, in both profiles, without a panic. It fails first on an unguarded product (classic Simplex's floor times its
-  prime is the likely one).
+  prime is the likely one). *Built: it failed first on `opensimplex2s_3_gradient`'s `jp + py2`, an add the twin
+  reaches because it builds every corner's lattice before the mask. The three sums with a negative mask are
+  `wrapping_add`. Then classic Simplex's product, unwrapped, failed it as predicted.*
 
 ### Task 5: the slope-damped fractal
 
-- [ ] `slope_damping` into `Octaves`; the slope-damped branch in `fractal2` and `fractal3` as *The traps* say; remove
+- [x] `slope_damping` into `Octaves`; the slope-damped branch in `fractal2` and `fractal3` as *The traps* say; remove
   `fractal:SLOPE_DAMPED` from `PENDING`, which is now empty, and the not-ported path (Q11). The 24 cases fail on a
-  stub that runs FBm, then pass in debug and release. The extreme-coordinate test covers the fractal.
-- [ ] A unit test holds the dimensions' difference: on one OpenSimplex2 point, 2D's octave gradient is the transformed
-  one and 3D's is not. It fails when 3D also transforms.
-- [ ] `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`, in debug and release.
+  stub that runs FBm, then pass in debug and release. The extreme-coordinate test covers the fractal. *Built in
+  `3b2e98c`: on the FBm stub the 24 failed and the stale-entry rule named `fractal:SLOPE_DAMPED`. The harness fails any
+  case `Sampler::new` refuses; a test of that failed first on a refusal that named nothing.*
+- [x] A unit test holds the dimensions' difference: on one OpenSimplex2 point, 2D's octave gradient is the transformed
+  one and 3D's is not. It fails when 3D also transforms. *Built, with one change: the 3D transforms are rotations, so
+  one point gave the same bits either way. The test holds 3D over 64 points, at least one of which tells each
+  rotation apart by rounding. It failed with 3D transforming; the vectors did not (507 pass).*
+- [x] `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`, in debug and release.
 
 ### Task 6: the mutation, and the documents
 
-- [ ] The mutation (Q12), reverted by editing: `cargo test --release --test vectors`, its summary line and first `FAIL`
-  line pasted into the pull request. It fails exactly the 11 cases Q12 names.
-- [ ] The crate's `README.md`: the gradient calls with an example (its doctest passes), that the crate now covers the
+- [x] The mutation (Q12), reverted by editing: `cargo test --release --test vectors`, its summary line and first `FAIL`
+  line pasted into the pull request. It fails exactly the 11 cases Q12 names. *Built in `acff1c4`, with one change:
+  the literal's lowest bit failed nothing (507 pass), since 1e-16 relative never reaches an `f32` output. Its mantissa
+  bit 32 (2^-20 relative) failed exactly the 11: `496 pass, 11 fail`. Reverted from a copy; 507 again.*
+- [x] The crate's `README.md`: the gradient calls with an example (its doctest passes), that the crate now covers the
   whole hog set, and what the gradient call refuses. The spec's new section *What increment 3's build found*.
-  `uv run python tools/check.py --only docs` passes.
+  `uv run python tools/check.py --only docs` passes. *Built; the root README's line on the crate, stale since
+  increment 2, now says all 456 hog cases.*
 
 ### Task 7: close-out
 
-- [ ] Read the GPU holds file; `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not
+- [x] Read the GPU holds file; `make check`, unpiped: every stage passes, with `test_rust_crate.py` passed and not
   skipped; note the tests stage's time against increment 2's. CI is green on every leg, and both required legs' logs
-  show the Rust tests ran.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` (the Rust port's last
+  show the Rust tests ran. *Ran at `acff1c4` with no hold open: `All 9 stages passed at acff1c4 (clean)`, `5967
+  passed, 504 skipped`, no skip naming the Rust test, which also passed alone (38 tests). The tests stage took
+  248.8 s, pytest itself 207.6 s, against increment 2's 154 s run alone; whether other sessions' builds ran alongside
+  was not checked. CI: in the pull request.*
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` (the Rust port's last
   increment built; its follow-ups, the PyO3 rung and the rest, stay their own tickets), the handoff's ports row and the
   journal.
-- [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
+- [x] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
   else the deliberate review. Message the coordinator with its link, and anything the spec got wrong. Never merge.
-  After the merge, clean up (the worktree, the local and remote branch, a prune).
+  After the merge, clean up (the worktree, the local and remote branch, a prune). *Opened as [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108); the deliberate review goes in its Review section before it leaves draft.*
 
 ## The trial
 

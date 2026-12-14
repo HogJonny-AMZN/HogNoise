@@ -77,7 +77,7 @@ The same formats as `python.md`, for the same reasons:
   and the caller owns the output. Its errors carry what a log would have said. A Rust binary, if one is ever added,
   logs as `python.md`'s *What a log is for* says. Taking a logging crate for it is a decision, made in its design.
 - **No `todo!`, `unimplemented!` or `dbg!` merged.** A feature not yet built is refused through a `Result`, as the
-  crate's `Sampler::new` refuses an unported capability.
+  crate's gradient call refuses a configuration with no gradient (`GradientError::NoGradient`).
 
 ## Structure
 
