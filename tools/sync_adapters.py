@@ -23,8 +23,26 @@ The checks, each named in its finding (``[name] location: what is wrong``):
                with a real, not-future date and a name, or no matching passed entry in the probe log
 ``neutral``    a managed document names a harness outside the matrix and the probes document (the framework is
                harness-neutral; a name in prose is how an assumption gets in)
+``permissions`` an enabled harness that takes permission rules has a settings file without a generated deny (an
+               agent's merge, or a force-push), with a merge deny the merge policy lifts, or one that cannot hold
+               the rules (not JSON, not an object, ``permissions.deny`` not a list of strings)
 ``corpus``     a check that could not see what it checks: no skills to mirror, no matrix, no managed document to read,
                a folder that could not be listed
+
+**The harness denies.** Where the matrix documents that a harness takes permission rules from a settings file in the
+repository, ``--write`` adds to its ``permissions.deny`` a rule per shell tool for an agent's merge
+(``MERGE_COMMANDS``) and for a force-push (``FORCE_PUSH_COMMANDS``), and keeps every other setting and rule. The merge
+deny is left out while the merge policy (``framework_config.may_merge``) lets that harness's agent merge: a policy that
+names the harness by its key, or one that names an installed layer's agent (any other name), since a deny in a shared
+settings file binds every agent the harness runs and none can be allowed what it denies; the layer then denies a
+merge to its other agents in their own settings. The force-push deny is never left out: a merge policy declares a
+merge, not a rewrite of history. A deny matches the command an agent writes, not every way to run the program, so it is
+a guard against a slip and not a lock. The harness matches a rule against each subcommand of a compound command
+(``&&``, ``||``, ``;``, ``|``), so ``git push * -f*`` does not refuse ``git push -u origin x && tail -f log``. Not
+matched, and so not refused: a combined short flag (``-uf``), a quoted refspec (``"+main"``), ``--mirror``, and git
+given an option before ``push`` (``git -C . push --force``). Refused though it is no force-push: a push whose quoted
+argument holds `` +`` or `` -f`` (``-o title="a + b"``). A rule has only ``*``, so neither can be tightened without
+losing a spelling it must refuse; ``tests/test_sync_adapters.py`` pins each, read the way the harness reads a rule.
 
 Run standalone (exit code 0 clean or written, 1 findings, 2 the configuration or the arguments are unusable)::
 
@@ -54,8 +72,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.sync_adapters"
-__version__ = "0.2.1"
-__updated__ = "2026-11-07"
+__version__ = "0.3.1"
+__updated__ = "2026-12-07"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -92,11 +110,23 @@ class Harness:
     content: str | None
     mirror: str | None
     shared: bool = False
+    #: The settings file in the repository that holds its permission rules, where the matrix documents one.
+    permissions: str | None = None
+    #: The tools a permission rule names for a shell command, each written ``Tool(command)``.
+    rule_tools: tuple[str, ...] = ()
 
 
 #: Every harness the framework knows, in ``fc.HARNESSES`` order. A test holds the two lists to each other.
 HARNESS_TABLE: tuple[Harness, ...] = (
-    Harness("claude", "Claude Code", "CLAUDE.md", CLAUDE_MD, ".claude/skills"),
+    Harness(
+        "claude",
+        "Claude Code",
+        "CLAUDE.md",
+        CLAUDE_MD,
+        ".claude/skills",
+        permissions=".claude/settings.json",
+        rule_tools=("Bash", "PowerShell"),
+    ),
     Harness("gemini", "Gemini CLI", ".gemini/settings.json", GEMINI_JSON, None, shared=True),
     Harness("copilot", "GitHub Copilot", ".github/copilot-instructions.md", COPILOT_MD, None),
     Harness("codex", "Codex", None, None, None),
@@ -131,6 +161,12 @@ SKIPPED_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__", "logs"
 NEUTRAL_SUFFIXES = (".md", ".json")
 #: Files compared with their line endings normalised; any other file in a mirror is compared byte for byte.
 TEXT_SUFFIXES = (".md", ".json", ".txt", ".toml", ".yml", ".yaml", ".py", ".sh")
+
+#: The commands a harness deny refuses an agent, as permission-rule patterns (``*`` is any text; a trailing `` *``
+#: also matches the bare command). A merge, unless the merge policy names the agent; a force-push, in each spelling
+#: git takes on the command line (what is not matched, and what is matched though harmless, is the module's docstring).
+MERGE_COMMANDS = ("gh pr merge *",)
+FORCE_PUSH_COMMANDS = ("git push *--force*", "git push -f*", "git push * -f*", "git push * +*", "git push +*")
 
 _PROBE_RE = re.compile(r"^passed (\d{4}-\d{2}-\d{2}) by (\S.*)$")
 _KEY_RE = re.compile(r"^`([a-z]+)`$")
@@ -472,6 +508,93 @@ def check_neutral(root: Path, overridden: frozenset[str] = frozenset()) -> list[
     return found
 
 
+def merge_lifted(config: fc.FrameworkConfig, harness: Harness) -> fc.MergePolicy | None:
+    """The merge policy in force that lets ``harness``'s agent merge, or None: one naming the harness by its key, else
+    one naming an installed layer's agent (a name that is no harness key), which may run under any harness."""
+    named = fc.may_merge(config, harness.key)
+    if named is not None:
+        return named
+    return next((p for p in fc.merge_policy_in_force(config) if p.who.lower() not in fc.HARNESSES), None)
+
+
+def merge_rules(harness: Harness) -> tuple[str, ...]:
+    """The merge denies of ``harness``, one per shell tool and command."""
+    return tuple(f"{tool}({command})" for tool in harness.rule_tools for command in MERGE_COMMANDS)
+
+
+def denied_rules(harness: Harness, config: fc.FrameworkConfig) -> tuple[str, ...]:
+    """The denies ``harness``'s settings must hold: the force-push denies always, the merge denies unless lifted."""
+    merge = () if merge_lifted(config, harness) else merge_rules(harness)
+    force = tuple(f"{tool}({command})" for tool in harness.rule_tools for command in FORCE_PUSH_COMMANDS)
+    return merge + force
+
+
+def _settings_problem(settings: object) -> str | None:
+    """Why a decoded settings file cannot hold permission rules, or None when it can."""
+    if not isinstance(settings, dict):
+        return "is not a JSON object"
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        return "'permissions' is not an object"
+    deny = permissions.get("deny", [])
+    if not isinstance(deny, list) or not all(isinstance(rule, str) for rule in deny):
+        return "'permissions.deny' is not a list of strings"
+    return None
+
+
+def _read_settings(path: Path) -> tuple[dict | None, str | None]:
+    """``(settings, None)``, ``(None, None)`` when the file is not there, or ``(None, why it is unusable)``."""
+    data = _bytes(path, text=True)
+    if data is None:
+        return None, None
+    try:
+        settings = json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError) as e:
+        return None, f"is not valid JSON ({type(e).__name__}: {e})"
+    problem = _settings_problem(settings)
+    return (None, problem) if problem else (settings, None)
+
+
+def check_permissions(root: Path, config: fc.FrameworkConfig) -> list[Finding]:
+    """Each enabled harness that takes permission rules denies what ``denied_rules`` says, and no merge the merge
+    policy lifts. Only the generated rules are read; the project's own stay its own."""
+    found: list[Finding] = []
+    for harness in HARNESS_TABLE:
+        if harness.key not in config.harnesses or harness.permissions is None:
+            continue
+        settings, problem = _read_settings(root / harness.permissions)
+        if problem:
+            found.append(Finding("permissions", harness.permissions, f"{problem}, so it cannot hold the denies"))
+            continue
+        if settings is None:
+            found.append(
+                Finding(
+                    "permissions",
+                    harness.permissions,
+                    "is missing, so nothing denies an agent's merge or force-push: run make adapters",
+                )
+            )
+            continue
+        deny = settings.get("permissions", {}).get("deny", [])
+        for rule in denied_rules(harness, config):
+            if rule not in deny:
+                found.append(Finding("permissions", harness.permissions, f"does not deny {rule}: run make adapters"))
+        lifted = merge_lifted(config, harness)
+        if lifted is not None:
+            for rule in merge_rules(harness):
+                if rule in deny:
+                    found.append(
+                        Finding(
+                            "permissions",
+                            harness.permissions,
+                            f"denies {rule}, but {lifted.who} may merge (the merge policy, '{lifted.module}'): "
+                            "run make adapters",
+                        )
+                    )
+        _LOGGER.info(f"permissions {harness.permissions}: {len(deny)} deny rule(s)")
+    return found
+
+
 def run_checks(root: Path) -> list[Finding]:
     """Every finding, in a stable order. Raises ``AdapterError`` (and ``fc.ConfigError``) when it cannot run."""
     config = fc.load_framework(root / "framework.toml")
@@ -481,6 +604,7 @@ def run_checks(root: Path) -> list[Finding]:
         *check_probes(root, enabled),
         *check_adapters(root, enabled),
         *check_mirrors(root, enabled),
+        *check_permissions(root, config),
         *check_neutral(root, frozenset(o.target for o in config.overrides)),
     ]
 
@@ -509,10 +633,35 @@ def _merged_gemini(existing: bytes) -> bytes:
     return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
+def _merged_permissions(harness: Harness, config: fc.FrameworkConfig, existing: bytes | None) -> bytes | None:
+    """The settings file with the denies of ``denied_rules`` added after the project's own and a lifted merge deny
+    removed, every other setting kept; None when nothing changes. Raises ``AdapterError`` for a file it cannot read."""
+    assert harness.permissions is not None
+    settings: dict = {}
+    if existing is not None:
+        try:
+            settings = json.loads(existing.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError) as e:
+            raise AdapterError(f"{harness.permissions} cannot be read, so it is not overwritten ({e})") from e
+        problem = _settings_problem(settings)
+        if problem:
+            raise AdapterError(f"{harness.permissions} {problem}, so it is not overwritten")
+    permissions = settings.setdefault("permissions", {})
+    deny = list(permissions.get("deny", []))
+    wanted = denied_rules(harness, config)
+    lifted = set(merge_rules(harness)) if merge_lifted(config, harness) else set()
+    merged = [rule for rule in deny if rule not in lifted] + [rule for rule in wanted if rule not in deny]
+    if existing is not None and merged == deny:
+        return None
+    permissions["deny"] = merged
+    return (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
 def write_all(root: Path) -> list[str]:
-    """Generate the adapters and mirrors of the enabled harnesses. Returns what was written; refuses (``AdapterError``)
-    when an enabled harness's probe has not passed."""
-    enabled = fc.load_framework(root / "framework.toml").harnesses
+    """Generate the adapters, mirrors and denies of the enabled harnesses. Returns what was written; refuses
+    (``AdapterError``) when an enabled harness's probe has not passed."""
+    config = fc.load_framework(root / "framework.toml")
+    enabled = config.harnesses
     unproven = check_probes(root, enabled)
     if unproven:
         raise AdapterError("; ".join(str(f) for f in unproven))
@@ -546,6 +695,11 @@ def write_all(root: Path) -> list[str]:
                 except OSError as e:
                     raise AdapterError(f"cannot remove {root / harness.mirror / rel}: {type(e).__name__}: {e}") from e
                 written.append(f"{harness.mirror}/{rel} (removed: not in {SKILLS_SOURCE})")
+        if harness.permissions:
+            data = _merged_permissions(harness, config, _bytes(root / harness.permissions, text=True))
+            if data is not None:
+                _write_atomic(root / harness.permissions, data)
+                written.append(harness.permissions)
     _LOGGER.info(f"wrote {len(written)} file(s)")
     return written
 

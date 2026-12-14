@@ -381,6 +381,18 @@ def test_the_reminder_appears_only_in_an_uninstalled_git_checkout_outside_ci(tmp
     assert check.hooks_note(tmp_path) == ""
 
 
+def test_the_reminder_for_a_pre_push_that_skips_git_lfs_says_what_fixes_it(tmp_path: Path, monkeypatch) -> None:
+    # #519's review: make hooks does not restore a pre-push, so "not installed; run: make hooks" would loop
+    import install_hooks
+
+    monkeypatch.delenv("CI", raising=False)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    monkeypatch.setattr(install_hooks, "status", lambda root: "lfs-pre-push-missing")
+    note = check.hooks_note(tmp_path)
+    assert "git lfs pre-push" in note and "restore the template's" in note
+    assert "not installed" not in note and "run: make hooks" not in note
+
+
 # ---- review fixes: an empty list, an interrupt, and the order of output on a pipe
 def test_list_with_no_stage_is_unusable_like_a_run_with_none(tmp_path: Path, capsys, monkeypatch) -> None:
     monkeypatch.setattr(check, "ALL_STAGES", ())
@@ -827,6 +839,121 @@ def test_a_real_checkout_answers_in_the_form_the_verdict_prints(tmp_path: Path) 
     (tmp_path / "sub" / "b.txt").write_text("another, longer\n", encoding="utf-8")
     after = check.tree_state(tmp_path)
     assert _label(after) == _label(before) and after != before
+
+
+def test_a_second_edit_inside_an_already_dirty_submodule_is_another_tree(tmp_path: Path) -> None:
+    """#470: the submodule's status line and git's file list are the same after a second edit inside it, so the
+    print folds in the submodule's own status and its files' size and mtime."""
+    inner, outer = tmp_path / "inner", tmp_path / "outer"
+    for repo in (inner, outer):
+        repo.mkdir()
+        _real_git(repo, "init", "-q", ".")
+        _real_git(repo, "config", "user.name", "t")
+        _real_git(repo, "config", "user.email", "t@example.org")
+    (inner / "f.txt").write_text("one\n", encoding="utf-8")
+    _real_git(inner, "add", "f.txt")
+    _real_git(inner, "commit", "-q", "-m", "one")
+    _real_git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.as_posix(), "sub")
+    _real_git(outer, "commit", "-q", "-m", "the submodule")
+    assert _label(check.tree_state(outer)).endswith("(clean)")
+    (outer / "sub" / "f.txt").write_text("two\n", encoding="utf-8")
+    first = check.tree_state(outer)
+    assert _label(first).endswith("(dirty: 1 path)")
+    (outer / "sub" / "f.txt").write_text("three, and longer\n", encoding="utf-8")
+    second = check.tree_state(outer)
+    assert _label(second) == _label(first) and second != first
+    (outer / "sub" / "new.txt").write_text("x\n", encoding="utf-8")  # untracked inside it: the line is S.MU now
+    third = check.tree_state(outer)
+    (outer / "sub" / "new.txt").write_text("x, longer\n", encoding="utf-8")
+    assert check.tree_state(outer) != third
+    assert check.tree_state(outer) == check.tree_state(outer)  # nothing moved: the same tree
+
+
+def test_a_submodule_whose_name_git_would_quote_is_read_and_its_second_edit_seen(tmp_path: Path) -> None:
+    """#470's review: without -z git C-quotes a name outside ASCII (``"s\\303\\274b"``), and the quoted text is no
+    folder, so the tree was unknown, for the wrong reason, where the old code labelled it."""
+    name = "s" + chr(0xFC) + "b"
+    inner, outer = tmp_path / "inner", tmp_path / "outer"
+    for repo in (inner, outer):
+        repo.mkdir()
+        _real_git(repo, "init", "-q", ".")
+        _real_git(repo, "config", "user.name", "t")
+        _real_git(repo, "config", "user.email", "t@example.org")
+    (inner / "f.txt").write_text("one\n", encoding="utf-8")
+    _real_git(inner, "add", "f.txt")
+    _real_git(inner, "commit", "-q", "-m", "one")
+    _real_git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner.as_posix(), name)
+    _real_git(outer, "commit", "-q", "-m", "the submodule")
+    (outer / name / "f.txt").write_text("two\n", encoding="utf-8")
+    first = check.tree_state(outer)
+    assert _label(first).endswith("(dirty: 1 path)")
+    (outer / name / "f.txt").write_text("three, and longer\n", encoding="utf-8")
+    second = check.tree_state(outer)
+    assert _label(second) == _label(first) and second != first
+
+
+def test_a_second_edit_inside_a_nested_submodule_is_another_tree(tmp_path: Path) -> None:
+    """#470's second review: the fold recurses, so an edit two submodules down, under paths with a space, is seen
+    each time. Without the recursion the outer print holds only the middle one's status, which says the same."""
+    deep, mid, outer = tmp_path / "deep", tmp_path / "mid", tmp_path / "outer"
+    for repo in (deep, mid, outer):
+        repo.mkdir()
+        _real_git(repo, "init", "-q", ".")
+        _real_git(repo, "config", "user.name", "t")
+        _real_git(repo, "config", "user.email", "t@example.org")
+    (deep / "f.txt").write_text("one\n", encoding="utf-8")
+    _real_git(deep, "add", "f.txt")
+    _real_git(deep, "commit", "-q", "-m", "one")
+    _real_git(mid, "-c", "protocol.file.allow=always", "submodule", "add", "-q", deep.as_posix(), "deep dir")
+    _real_git(mid, "commit", "-q", "-m", "the deep one")
+    _real_git(outer, "-c", "protocol.file.allow=always", "submodule", "add", "-q", mid.as_posix(), "mid sub")
+    _real_git(outer, "-c", "protocol.file.allow=always", "submodule", "update", "-q", "--init", "--recursive")
+    _real_git(outer, "commit", "-q", "-m", "the middle one")
+    assert _label(check.tree_state(outer)).endswith("(clean)")
+    edited = outer / "mid sub" / "deep dir" / "f.txt"
+    edited.write_text("two\n", encoding="utf-8")
+    first = check.tree_state(outer)
+    assert _label(first).endswith("(dirty: 1 path)")
+    edited.write_text("three, and longer\n", encoding="utf-8")
+    second = check.tree_state(outer)
+    assert _label(second) == _label(first) and second != first
+
+
+def test_a_submodule_folder_that_is_not_there_is_named_not_taken_for_a_missing_git(tmp_path: Path) -> None:
+    root = _checkout(tmp_path)
+    status = CLEAN + "1 .M S.M. 160000 160000 160000 a a gone\n"
+    records = "1 .M S.M. 160000 160000 160000 a a gone\0"
+
+    def run(argv, **kwargs):
+        if kwargs["cwd"] != root:
+            return subprocess.run(argv, **kwargs)  # the real thing: the folder is not there
+        out = (records if "-z" in argv else status) if argv[1] == "status" else ""
+        if "encoding" not in kwargs:  # asked for bytes
+            out = out.encode()
+        return SimpleNamespace(returncode=0, stdout=out, stderr="")
+
+    label = _label(check.tree_state(root, run=run))
+    assert label.startswith("an unknown tree (") and "gone" in label and "not there" in label, label
+    assert "git is not installed" not in label and "could not be run" not in label
+
+
+@pytest.mark.parametrize("raises", [None, subprocess.TimeoutExpired("git", 30)])
+def test_a_dirty_submodule_git_cannot_read_is_an_unknown_tree_never_a_clean_one(tmp_path: Path, raises) -> None:
+    root = _checkout(tmp_path)
+    status = CLEAN + "1 .M S.M. 160000 160000 160000 a a sub\n"
+    outer = _git_says(status)
+    (root / "sub").mkdir()  # there: its git is what fails
+
+    def run(argv, **kwargs):
+        if kwargs["cwd"] == root / "sub":  # the submodule's own git fails, or does not answer
+            if raises is not None:
+                raise raises
+            return SimpleNamespace(returncode=128, stdout="", stderr="fatal: not a git repository\n")
+        if "-z" in argv:  # the NUL-separated status the submodules' names are read from
+            return SimpleNamespace(returncode=0, stdout=b"1 .M S.M. 160000 160000 160000 a a sub\0", stderr=b"")
+        return outer(argv, **kwargs)
+
+    assert _label(check.tree_state(root, run=run)).startswith("an unknown tree (git ")
 
 
 def test_a_repository_set_to_hide_untracked_files_is_still_dirty(tmp_path: Path) -> None:

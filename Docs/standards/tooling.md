@@ -11,7 +11,7 @@ the rule.
 
 | Layer | Holds | Rule |
 | --- | --- | --- |
-| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`), the required checks' ruleset (`required_checks.py`), a pull request's review tier and its review (`review_policy.py`) | Cross-platform by construction; tested |
+| `tools/*.py` | All logic and all composition: the checks, the check runner, the hook installer, a newcomer's roster join (`roster_join.py`), the machine's readiness (`doctor.py`), the required checks' ruleset (`required_checks.py`), a pull request's review tier and its review (`review_policy.py`) | Cross-platform by construction; tested |
 | `Makefile` | Dispatch only | **Every recipe is a single `uv` invocation** |
 | `.githooks/*` | The git hooks | One `exec uv run python tools/...` line each |
 
@@ -38,8 +38,25 @@ found on Windows and macOS) lacks. A project adds its own targets to the Makefil
 | `make` | Typing only | Run the recipe's one `uv` line (`make check` is `uv run python tools/check.py`) |
 | The forge's command line (`gh` on GitHub), signed in | Opening a pull request, reading its checks and reviews, `framework_sync.py --upstream` | The `review-and-pr` skill says what to do without it |
 
-Then, once per clone: `uv sync`, and `make hooks`. Run the tests through `uv run` (`make check`, or `uv run pytest`): a
-bare `pytest` finds neither the workspace's own packages nor the plugins the configuration names, and fails at
+Then, once per clone: `uv sync`, and `make hooks`. **`make doctor`** (`uv run python tools/doctor.py`) then says
+whether the machine is ready, one line each: git and its version; `uv` at the floor; the forge's command line signed
+in to the host of the `origin` remote; the hooks installed; the command line of each enabled harness; and each
+module's own checks. Each line is `PASS`, `WARN` (work can go on: no forge CLI, a harness run from an editor) or
+`FAIL` (it cannot: no git, `uv` below the floor, the hooks not installed, a module's check failing), and it exits 1
+on a `FAIL`. It changes nothing itself. A module, or an installed layer, declares its own checks as data in
+`framework.toml`:
+
+```toml
+[[doctor_check]]
+name = "agent folders"                        # the line reads "ai-studio: agent folders"
+module = "ai-studio"                          # a template module (run while it is on) or an installed layer
+command = ["python", "framework/doctor.py"]   # run in the root, without a shell; exit 0 passes
+level = "warn"                                # optional: what a failure counts as, "fail" (the default) or "warn"
+```
+
+A table that breaks this is one `FAIL` line naming the key. Doctor runs each `command` the repository declares, as it
+is written, so whatever a clone's `framework.toml` says runs on your machine: run `make doctor` only in a clone you
+trust, as you would its tests. Run the tests through `uv run` (`make check`, or `uv run pytest`): a bare `pytest` finds neither the workspace's own packages nor the plugins the configuration names, and fails at
 collection.
 
 **The other operating system.** CI runs a Linux leg and a Windows leg, and a person or an agent works on one of them.
@@ -63,7 +80,8 @@ or untracked. A verdict pasted into a pull request then carries its own evidence
 the pull request's head. Every untracked file counts, whatever the machine's git settings hide. The tree is read
 before the first stage and after the last: when the two differ the line names both and a note says the result is of
 neither. The two readings compare contents as well as the count (the staged ids, and each changed file's size and
-time), so a second edit to a file that was already changed is seen though the words on the line are the same. `an unknown tree (...)` means git could not say, with why; it is never
+time, and the same again inside each submodule whose own files are changed), so a second edit to a file that was
+already changed is seen though the words on the line are the same. `an unknown tree (...)` means git could not say, with why; it is never
 printed as clean. A folder that is not a checkout gets the line without a tree. In CI the commit is the one the
 workflow checked out, which for a pull request is the forge's merge of it and not its head.
 
@@ -76,8 +94,8 @@ workflow checked out, which for a pull request is the forge's merge of it and no
 | `log-format` | `uv run python tools/check_log_format.py` | python-uv | yes | A log call is not an f-string |
 | `graph` | `uv run python tools/render_framework_graph.py --check` | graph | yes | The framework graph is malformed or its page is stale |
 | `process-map` | `uv run python tools/render_process_map.py --check` | process-map | yes | The process map's data is malformed or its page is stale |
-| `adapters` | `uv run python tools/sync_adapters.py --check` | harness-adapters | yes | An adapter or skills mirror is not the generated one, an enabled harness has no passing probe, or a managed document names a harness |
-| `sync` | `uv run python tools/framework_sync.py --check` | core | yes | A managed file differs from the lock without an override in `framework.toml`, or is missing, or the lock cannot be read; or a module is on with none of its managed files in the lock (`module-absent`: it was switched on without being installed, [#483](https://github.com/HogJonny-AMZN/ai-first-template/issues/483)) |
+| `adapters` | `uv run python tools/sync_adapters.py --check` | harness-adapters | yes | An adapter, skills mirror or harness deny is not the generated one, an enabled harness has no passing probe, or a managed document names a harness |
+| `sync` | `uv run python tools/framework_sync.py --check` | core | yes | A managed file differs from the lock without an override in `framework.toml`, or is missing, or the lock cannot be read, or a merge policy names a template module that is off or planned (`merge-policy-off`); or a module is on with none of its managed files in the lock (`module-absent`: it was switched on without being installed, [#483](https://github.com/HogJonny-AMZN/ai-first-template/issues/483)) |
 | `tests` | `uv run pytest -q` | python-uv | no | Behaviour is broken |
 | `payload` | `uv run python scripts/check_payload.py` | payload-suite | no | The template's own: the payload's lint or suite fails, for a change under `payload/` (nothing differing there is a skip, and says so) |
 
@@ -85,6 +103,31 @@ The `sync` stage needs `framework.lock`: a repository without one fails it with 
 refuses commits in a repository that is mid-adoption until the lock exists (`init adopt --apply` writes it). It holds a
 repository to its own record; it cannot notice that someone edited a file and regenerated the lock too, and the CI
 workflow is the project's own file. Whether the record is the template's is `--upstream`'s question.
+
+**The merge policy** is `framework.toml`'s `[[merge_policy]]` tables, a repository's declared exception to "an agent
+never merges" ([definition-of-done.md](definition-of-done.md), *Who merges and who decides*):
+
+```toml
+[[merge_policy]]
+who = "coordinator"       # an agent's name: letters, digits, '.', '_' and '-'; one table per agent
+module = "ai-studio"      # a template module (applies while it is on) or an installed layer (applies while declared)
+when = "its review passed and the gate's sign-off, or a recorded delegation, is on the pull request"
+reason = "the ai-studio's coordinator merges after Testing's PASS; its measured runs depend on it"
+```
+
+Every key is required and one line of text; a missing or wrong one is refused with its name. `uv run python
+tools/framework_config.py merge-policy [path/to/framework.toml]` prints who may merge and when, and what is declared but
+not in force; a tool asks `framework_config.may_merge(config, who)`. The sync check prints each policy in force on every
+run, as it prints the overrides, and fails a policy whose template module is off or planned (`merge-policy-off`): it
+lets nobody merge, and the file would say it did. A person on the roster may still merge anything.
+
+**The harness denies** follow it. Where a harness takes permission rules from a settings file in the repository
+(the compatibility matrix says which), `make adapters` (`tools/sync_adapters.py --write`) adds denies for an
+agent's merge (`gh pr merge`) and its force-push, and keeps the file's other settings and rules; the `adapters`
+stage fails on one that is missing (`permissions`). The merge deny is left out while the merge policy lets that
+harness's agent merge: a policy naming the harness's key, or one naming an installed layer's agent, since a deny in
+a shared settings file binds every agent the harness runs. The force-push deny is never left out. A deny matches
+the command as written, so it is a guard against a slip, not a lock.
 
 A repository that predates the template is brought under it by `init adopt`, not `init new`: [adopting.md](adopting.md).
 
@@ -143,13 +186,14 @@ stage. The rules within packages are in *Layers* in [python.md](python.md); the 
 
 ## The renderers
 
-Four tools write a page derived from the repository's own files. Each page is git-ignored or checked for being current, so it
+Five tools write a page derived from the repository's own files. Each page is git-ignored or checked for being current, so it
 cannot drift from its sources:
 
 | Tool | Writes | `make` | The rules |
 | --- | --- | --- | --- |
 | `tools/render_journal_index.py` | `Docs/journal/INDEX.md`, the journal's browsable index (git-ignored) | `make journal` | [journal.md](journal.md) |
 | `tools/render_board.py` | `Docs/plan/BOARD.md`, the board page from its ticket files (git-ignored) | `make board` | [workflow.md](workflow.md) |
+| `tools/render_streams.py` | `Docs/plan/STREAMS.html`, the streams page, with `--page` (git-ignored), from the ticket files on the default branch and the pushed branches; it prints the work streams, or with `--brief` the lines a session reads at its start | `make streams` | [pick-up-where-it-stopped](../../.agents/skills/pick-up-where-it-stopped/SKILL.md) |
 | `tools/render_framework_graph.py` | `Docs/knowledge/ai-first-framework-graph.md`, from the graph's data (committed; the `graph` stage holds it current) | none | this file's check runner |
 | `tools/render_process_map.py` | `Docs/knowledge/process-map.html`, the process map's page from its data (committed; the `process-map` stage holds it current; the `process-map` module only) | none | the `process-map` skill |
 
@@ -180,10 +224,33 @@ The hooks are in `.githooks/`, and **`make hooks` (once per clone) turns them on
 are. The check runner prints a reminder when it runs in a checkout where they are not. A hook nobody installed enforces
 nothing.
 
-| Hook | Runs | Stops the commit when |
+| Hook | Runs | Stops the commit or the push when |
 | --- | --- | --- |
 | `pre-commit` | `tools/check.py --fast` | A fast stage fails. It checks the working tree, not only what is staged, and the tests are not run here (they take longer than a commit should); CI and `make check` run them |
 | `commit-msg` | `tools/check_commit_msg.py` | The message carries an AI attribution, or lacks an accepted sign-off (the owner's, or a roster person's own) when the project requires one |
+| `pre-push` | `tools/check_push.py` | The push updates or deletes the default branch (`default_branch` in `project.json`), unless `ALLOW_DEFAULT_PUSH=1` is set for that command |
+
+**The pre-push guard.** Work reaches the default branch through a pull request, so a push to it is refused. When a
+push to it is meant, set the variable for that one command: `ALLOW_DEFAULT_PUSH=1 git push ...` in a POSIX shell or
+Git Bash, `$env:ALLOW_DEFAULT_PUSH = "1"; git push ...; Remove-Item Env:ALLOW_DEFAULT_PUSH` in PowerShell. Only `1`
+allows it; any other value is named in the refusal. The first push that creates the default branch on an empty remote
+goes (`init new` ends with one), a push of other branches and of tags goes, and records that cannot say which branch
+is the default stop the push, naming the file. Where a `.gitattributes` routes a path through `filter=lfs`, a push the
+guard lets go is handed to `git lfs pre-push` with the same arguments and lines, as git-lfs's own hook would hand it:
+git runs one `pre-push` hook, so git-lfs's own file is not kept beside it, and `git lfs install` reporting that the
+hook exists is expected. A `.gitattributes` that is there and cannot be read is not taken as "no LFS": the push is
+handed to `git lfs pre-push` all the same (it does nothing where the push has no LFS objects), and without git-lfs on
+the path it stops, naming the file. It is a guard against a slip, not a lock: `--no-verify` skips it and nothing in
+CI repeats it; the forge's branch protection is the lock.
+
+**Git LFS's other hooks.** Since `git lfs install` stops at the template's `pre-push` and writes none of its other
+three, `make hooks` writes git-lfs's `post-checkout`, `post-commit` and `post-merge` into `.githooks/` where a
+`.gitattributes` routes a path through `filter=lfs`, in git-lfs's own shape, and names them in the clone's
+`info/exclude`: like `core.hooksPath`, they belong to the clone, so `git status` does not list them and they are
+not committed. A hook already there is kept. `make hooks-check` fails, with the reason, where LFS is in use (or an
+attributes file cannot be read) and the `pre-push` runs no `git lfs pre-push`, or where one of the three is
+missing. It also fails, with or without LFS, where git-lfs's own `pre-push` stands in place of the template's,
+which drops the guard on the default branch, and names the way back: `git checkout -- .githooks/pre-push` ([#519](https://github.com/HogJonny-AMZN/ai-first-template/issues/519)).
 
 The commit-message rules are the definition of done's *Identity* section:
 
@@ -240,7 +307,7 @@ gate: two of its commands ask the forge.
 
 | Command | Does | Exit code |
 | --- | --- | --- |
-| `uv run python tools/review_policy.py tier [--base REF]` | Names the review tier from the diff between the merge base and the head (`BASE` and `HEAD` from the environment, else `origin/<default branch>`) | 0 the tier and its reason; 2 could not tell |
+| `uv run python tools/review_policy.py tier [--base REF]` | Names the review tier from the diff between the merge base and the head (`BASE` and `HEAD` from the environment, else `origin/<default branch>`); on a checkout's own head, a line on stderr when the tree holds work not committed, which the answer does not count | 0 the tier and its reason; 2 could not tell |
 | `uv run python tools/review_policy.py request <n>` | Asks the forge's automated review once, after every check passed. A forge write | 0 `requested`, or `refused: <reason>`; 1 `waiting`, `failed` or `already`; 2 could not tell |
 | `uv run python tools/review_policy.py remedied <n>` | Reads *Review* in the pull request's body and its review threads. Changes nothing | 0 `remedied`; 1 a line for each thing missing (`no tier`, `not posted`, `no reply`); 2 could not tell |
 

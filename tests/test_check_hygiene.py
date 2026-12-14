@@ -352,18 +352,33 @@ ANSWERS = {
 }
 
 
+#: Fixed answers to init's ``<command> --version`` (never the machine's own commands): none answers, so the payload's
+#: list is kept; or one harness answers, so the other is left out with its generated files.
+def _answering(*names: str):
+    def probe(argv: list[str], cwd: Path):
+        import init as ini
+
+        return ini.RunResult(0, f"{argv[0]} 1.0") if argv[0] in names else None
+
+    return probe
+
+
+MACHINES = {"none answers": _answering(), "claude only": _answering("claude"), "copilot only": _answering("copilot")}
+
+
 @pytest.mark.skipif(
     (ROOT / "project.json").exists(),
     reason="runs only against the template's payload, not in a repository made from it",
 )
-def test_a_repository_made_from_the_payload_passes_its_own_hygiene_check(tmp_path: Path, capsys) -> None:
+@pytest.mark.parametrize("machine", MACHINES)
+def test_a_repository_made_from_the_payload_passes_its_own_hygiene_check(tmp_path: Path, capsys, machine: str) -> None:
     import init as ini
 
     answers = tmp_path / "answers.json"
     answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
     target = tmp_path / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today="2026-10-12") == 0
+    assert ini.main(argv, source=ROOT, today="2026-10-12", probe=MACHINES[machine]) == 0
     code, out, _ = run(target, capsys)
     assert code == 0, out
     (target / "Docs" / "leak.md").write_text(f"the {LEAK} project\n", encoding="utf-8")
@@ -480,7 +495,18 @@ def test_a_submodule_is_reported_as_not_scanned(tmp_path: Path, capsys, caplog) 
     inner = tmp_path / "inner"
     inner.mkdir()
     (inner / "a.txt").write_text("x\n", encoding="utf-8")
-    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org"]
+    # no automatic maintenance: the commit's would hold a lock in inner/.git while it is copied below (issue 545)
+    git = [
+        "git",
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.org",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "gc.auto=0",
+    ]
     subprocess.run(["git", "init", "-q"], cwd=inner, check=True)
     subprocess.run([*git, "add", "-A"], cwd=inner, check=True)
     subprocess.run([*git, "commit", "-q", "-m", "x"], cwd=inner, check=True)

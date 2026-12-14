@@ -6,7 +6,9 @@ Every pull request, issue and file mentioned here is a link that opens: a file b
 relative path, which a description does not resolve (Docs/standards/workflow.md, "Every reference is a link that opens").
 -->
 
-**Board:** <!-- the ticket this lands, closes or adds, by its id, as a link to the ticket file on this branch (on GitHub: [`<ticket id>`](https://<host>/<owner>/<repo>/blob/<branch>/Docs/plan/board/<ticket id>.md)); "none (reason)" is an answer, an omission is not; a batch lists each of its tickets, and *What changed* has one block per ticket -->
+**Board:** <!-- the ticket this lands, closes or adds, by its id, as a link to the ticket file on this branch (on GitHub: [`<ticket id>`](https://<host>/<owner>/<repo>/blob/<branch>/Docs/plan/board/<ticket id>.md)); "none (reason)" is an answer, an omission is not; a batch lists each of its tickets, on this line or as a list directly under it (an item that opens with a bold label ends the list), and *What changed* has one block per ticket. This pull request changes each ticket it names, its State or its progress (a criterion ticked, a log line), so the record merges with the work: CI's commits job reports one it does not -->
+**Review round:** <!-- the round of review this pull request is in, from 1: a round is a review and the fixes it asks for. After the third that fails, the work goes to a person on the roster with what was tried, never a fourth round by the same author (the review-and-pr skill) -->
+**Person time (minutes):** <!-- each person's minutes on this pull request, review and decisions included: `@login 20, @login 5`. The cost an AI-first repository exists to bring down -->
 
 ## What changed
 
@@ -37,6 +39,15 @@ too big: split it. One-way doors do not belong here; they stop work and get aske
 | Decision | Alternative | Why | Reverse cost |
 | --- | --- | --- | --- |
 | | | | |
+
+## Open questions
+
+<!--
+Each question a person must answer before this merges, naming who answers by roster login: `Q1 (@login): ...`. The
+answer goes under it, naming who answered: `A1 (@login): ...`. Nothing merges with a question open: CI's commits job
+reports a question with no answer. It reads the description from the forge when its job runs, so re-run the failed job, or push again, after an answer is written.
+"None." when there are none.
+-->
 
 ## Wrong along the way
 

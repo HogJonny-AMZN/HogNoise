@@ -1372,6 +1372,33 @@ def test_an_adopted_repository_has_the_journal_rules_from_the_day_after_its_adop
     assert fs.report(target).findings == []
 
 
+@pytest.mark.parametrize("journal", ["on", "off"])
+def test_an_adopted_repository_has_the_stream_rules_from_the_same_day_whatever_the_journal(
+    source: Path, target: Path, answers: Path, journal: str
+) -> None:
+    seed = (source / "framework.toml").read_text(encoding="utf-8")
+    assert seed.count('journal = "planned"') == 1
+    (source / "framework.toml").write_text(seed.replace('journal = "planned"', 'journal = "on"'), encoding="utf-8")
+    off = ("--off", "journal") if journal == "off" else ()
+    code, _, _ = _adopt(source, target, answers, "--apply", *off)
+    assert code == 0
+    config = fc.load_framework(target / "framework.toml")
+    assert config.modules["journal"] == journal
+    assert config.journal_rules_from == config.stream_rules_from == "2026-10-17"  # _adopt runs on the 16th
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert 'journal_rules_from = "2026-10-17"\nstream_rules_from = "2026-10-17"\n' in text
+
+
+def test_an_adoption_over_an_existing_framework_toml_leaves_it_without_the_stream_rules_day(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    kept = "[checks]\nhandoff_max_lines = 150\n"
+    _write(target, {"framework.toml": kept})
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == 1 and "already has a framework.toml" in err
+    assert (target / "framework.toml").read_text(encoding="utf-8") == kept
+
+
 def test_an_adoption_with_the_journal_module_off_carries_the_line_and_the_rules_stay_silent(
     source: Path, target: Path, answers: Path
 ) -> None:

@@ -18,6 +18,12 @@ target, by the class the payload's ``framework-manifest.toml`` gives each file:
 - a file of a module that is not ``on`` in ``framework.toml`` is skipped, and the record says why.
 
 It writes ``project.json`` and ``framework.lock`` and, if the target has none, a ``framework.toml`` from the payload's.
+That new ``framework.toml`` enables only the payload's harnesses whose command answers ``<command> --version`` on this
+machine, as ``make doctor`` asks it (a command found on the path that exits non-zero does not answer); when none
+answers the payload's list is kept. A target that has a ``framework.toml`` is not asked: its harnesses are its own.
+A payload harness that a target's ``framework.toml`` does not enable gets no adapter and no skills mirror, on any
+run; its settings file and its hook stay, so enabling it later and ``make adapters`` makes it whole.
+
 It is idempotent (a second run over a finished target changes no file), refuses before writing anything when the
 answers are invalid, when an unrelated file or a file where a directory belongs is in the way, when a managed file was
 edited since the lock, or when the template version moved, and ends by running ``uv sync`` and the target's own gate
@@ -103,6 +109,8 @@ class RunResult(NamedTuple):
 
 
 Runner = Callable[[list[str], Path], RunResult]
+#: Runs a harness's ``<command> --version``: what it said, or None when it cannot be started.
+Probe = Callable[[list[str], Path], RunResult | None]
 Say = Callable[[str], None]
 
 
@@ -464,11 +472,18 @@ def plan_new(
     module_states: dict[str, str] | None = None,
     *,
     seed_roster: bool = False,
+    harnesses: tuple[str, ...] | None = None,
 ) -> Plan:
     """Decide everything ``init new`` would do, writing nothing. Reads the target; raises ConfigError/ManifestError.
 
     ``module_states`` sets module states for a target that has no ``framework.toml`` yet (``init adopt --off``); it is
     ignored when the target has one, which decides for itself.
+
+    ``harnesses`` (``init new`` alone sets it, from ``answering_harnesses``) is the payload's harnesses to enable in a
+    ``framework.toml`` this run creates; the others are left out of it. It is ignored when the target has a
+    ``framework.toml``. None, the default, keeps the payload's list. On every run, a payload harness that the chosen
+    ``framework.toml`` does not enable gets no adapter and no skills mirror (``harness_files``), so a second run over a
+    repository that left one out writes nothing new.
 
     ``seed_roster`` (``init new`` alone sets it) appends the owner's ``[[people]]`` row to a ``framework.toml`` this run
     creates, when the answers have a login. A target that has one keeps it, and the plan says no roster was seeded.
@@ -496,6 +511,11 @@ def plan_new(
         chosen = dataclasses.replace(template, modules={**template.modules, **module_states})
     else:
         chosen = template
+    if harnesses is not None and not (target / "framework.toml").is_file():
+        chosen = dataclasses.replace(chosen, harnesses=tuple(key for key in chosen.harnesses if key in harnesses))
+    # a payload harness the repository does not enable gets no adapter and no skills mirror, on any run
+    left_out = tuple(key for key in template.harnesses if key not in chosen.harnesses)
+    not_written = harness_files(left_out)
     lock = read_lock(target)
     if lock is not None and lock[0] != template.template_version:
         refusals.append(
@@ -527,6 +547,11 @@ def plan_new(
         state = chosen.modules[rule.module]
         if state != "on":
             actions.append(Action(rel, "skip", rule.kind, rule.module, f"module {rule.module} is {state}"))
+            continue
+        owner = _owner(rel, not_written)
+        if owner is not None:
+            note = f"harness {owner} is not enabled in framework.toml, so its adapter and skills mirror are not written"
+            actions.append(Action(rel, "skip", rule.kind, rule.module, note))
             continue
         raw = (source / rel).read_bytes()
         out = rel
@@ -596,9 +621,11 @@ def plan_new(
                 note = f"an earlier dated file exists ({earlier[0]}), so no second one is seeded"
                 actions.append(Action(out, "keep", rule.kind, rule.module, note))
                 continue
-        roster_note = rules_note = ""
+        roster_note = rules_note = harness_note = ""
         if out == "framework.toml" and not dest.is_file():
             data, rules_note = _seed_journal_rules(data, run_day)
+            if chosen.harnesses != template.harnesses:
+                data, harness_note = _seed_harnesses(data, chosen.harnesses, left_out)
         if seed_roster and out == "framework.toml":
             data, roster_note = _seed_roster(data, project, chosen.people if dest.is_file() else None)
         rendered[out] = data
@@ -612,7 +639,7 @@ def plan_new(
         except OSError as e:
             refusals.append(f"{out}: cannot be read in the target: {e}")
             continue
-        said = "; ".join(note for note in (action.note, roster_note, rules_note) if note)
+        said = "; ".join(note for note in (action.note, roster_note, rules_note, harness_note) if note)
         if said != action.note:
             action = dataclasses.replace(action, note=said)
         actions.append(action)
@@ -658,27 +685,143 @@ def plan_new(
     return Plan(actions, refusals, contents, generated, initialised, rendered, frozenset(executable))
 
 
-def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
-    """The seeded ``framework.toml`` with ``checks.journal_rules_from`` set to the day after ``run_day``, and the
-    plan's note that names the day.
+def probe_version(argv: list[str], cwd: Path) -> RunResult | None:
+    """Run a harness's ``<command> --version`` as ``make doctor`` does, with its time limit; None if it cannot start."""
+    import doctor  # only init new asks, and only for a target with no framework.toml of its own
 
-    :raises fc.ConfigError: the line cannot be added to the payload's file by plain lines, or the result is not the
-        same configuration with that one key (a fault in the payload, never in the target).
+    answer = doctor.run(argv, cwd)
+    return None if answer is None else RunResult(answer.code, answer.out)
+
+
+def answering_harnesses(enabled: tuple[str, ...], probe: Probe, cwd: Path) -> tuple[tuple[str, ...], list[str]]:
+    """The harnesses of ``enabled`` whose command answers ``--version`` (exits 0), in order, and a line on each for the
+    record. When none answers, ``enabled`` itself: a machine where no harness is found yet keeps the payload's list.
+
+    A command found on the path that exits non-zero does not answer (an editor can put a shim on the path that only
+    says how to install the real command), so finding it is not enough.
+    """
+    if not enabled:
+        return enabled, []
+    answering: list[str] = []
+    lines: list[str] = []
+    for key in enabled:
+        cli = fc.HARNESS_CLIS[key]
+        answer = probe([cli, "--version"], cwd)
+        if answer is None:
+            lines.append(f"  {key}: not on the path ({cli})")
+        elif answer.code != 0:
+            lines.append(f"  {key}: {cli} --version exited {answer.code}")
+        else:
+            answering.append(key)
+            lines.append(f"  {key}: {cli} answered ({_last_line(answer.output)})")
+    if not answering:
+        lines.append(f"  no harness command answered, so the payload's list is kept: {', '.join(enabled)}")
+        return enabled, lines
+    left = [key for key in enabled if key not in answering]
+    said = f"  enabled: {', '.join(answering)}"
+    if left:
+        said += f"; left out: {', '.join(left)} (enable one later in framework.toml, then make adapters)"
+    lines.append(said)
+    return tuple(answering), lines
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else "no output"
+
+
+def harness_files(keys: tuple[str, ...]) -> dict[str, str]:
+    """The files a harness left out does not get, each path to its harness: each one's adapter, and its skills mirror
+    as a folder ending in ``/``. The harness layer (``sync_adapters``) is the one table of them, read only when a
+    harness is left out. Its settings file is the project's (hooks wiring and keys beyond the permission rules
+    ``make adapters`` writes) and its hook is read by the hook's tests, so both stay."""
+    if not keys:
+        return {}
+    import sync_adapters  # it imports this module, so it is read here and not at the top
+
+    found: dict[str, str] = {}
+    for harness in sync_adapters.HARNESS_TABLE:
+        if harness.key in keys:
+            mirror = harness.mirror and harness.mirror + "/"
+            found.update({path: harness.key for path in (harness.adapter, mirror) if path})
+    return found
+
+
+def _owner(rel: str, files: dict[str, str]) -> str | None:
+    """The harness whose generated file ``rel`` is, of ``files`` (from ``harness_files``); else None."""
+    for path, key in files.items():
+        if rel == path or path.endswith("/") and rel.startswith(path):
+            return key
+    return None
+
+
+#: ``enabled = [...]`` on one line: what comes before the list, and what comes after it (a comment, the ending).
+_ENABLED_LINE_RE = re.compile(r"(\s*enabled\s*=\s*)\[[^\]\n]*\](.*)\Z", re.DOTALL)
+
+
+def _seed_harnesses(data: bytes, harnesses: tuple[str, ...], left_out: tuple[str, ...]) -> tuple[bytes, str]:
+    """The seeded ``framework.toml`` with ``[harnesses] enabled`` set to ``harnesses``, every other line as it was, and
+    the plan's note naming the ones left out.
+
+    Only the list between the brackets changes: the line's ending and any comment after it stay as the payload has
+    them, and a header may carry a comment.
+
+    :raises fc.ConfigError: the payload's file does not parse, has no single ``[harnesses]`` table with its
+        ``enabled`` list on one line, or the result is not the same configuration with that list (a fault in the
+        payload, never in the target); the message names the file.
+    """
+    text = data.decode("utf-8")
+    seeded = None
+    try:
+        want = dataclasses.replace(fc.parse_framework_text(text), harnesses=harnesses)
+        lines = text.splitlines(keepends=True)
+        headers = [i for i, line in enumerate(lines) if line.split("#", 1)[0].strip() == "[harnesses]"]
+        for i in range(headers[0] + 1, len(lines)) if len(headers) == 1 else ():
+            if lines[i].lstrip().startswith("["):
+                break
+            found = _ENABLED_LINE_RE.match(lines[i])
+            if found is not None:
+                listed = "[" + ", ".join(fc.toml_string(key) for key in harnesses) + "]"
+                lines[i] = found.group(1) + listed + found.group(2)
+                seeded = "".join(lines)
+                break
+        same = seeded is not None and fc.parse_framework_text(seeded) == want
+    except fc.ConfigError:  # the payload's file does not parse, or a list spread over lines left its rest behind
+        same = False
+    if not same or seeded is None:
+        raise fc.ConfigError(
+            "harnesses.enabled",
+            "cannot be set in the seeded framework.toml: the payload's file needs one [harnesses] table, headed on a "
+            "line of its own, with its enabled list on one line",
+        )
+    return seeded.encode("utf-8"), f"harnesses enabled: {', '.join(harnesses)}; left out: {', '.join(left_out)}"
+
+
+def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
+    """The seeded ``framework.toml`` with ``checks.journal_rules_from`` and ``checks.stream_rules_from`` both set to
+    the day after ``run_day``, whatever the modules' states, and the plan's note that names the day.
+
+    :raises fc.ConfigError: a line cannot be added to the payload's file by plain lines, or the result is not the
+        same configuration with those two keys (a fault in the payload, never in the target); the field names the key.
     """
     try:
         day = fc.day_after(run_day)
     except ValueError as e:  # the last day there is
         raise fc.ConfigError("today", f"{run_day} has no day after it") from e
     text = data.decode("utf-8")
-    seeded = fc.with_journal_rules_from(text, day)
-    expected = dataclasses.replace(fc.parse_framework_text(text), journal_rules_from=day)
-    if seeded is None or fc.parse_framework_text(seeded) != expected:
-        raise fc.ConfigError(
-            "checks.journal_rules_from",
-            "cannot be added to the seeded framework.toml: the payload's file needs one [checks] table, headed on a "
-            "line of its own, that does not have the key",
-        )
-    return seeded.encode("utf-8"), f"journal rules from {day}"
+    config = fc.parse_framework_text(text)
+    seeded = text
+    for key in ("journal_rules_from", "stream_rules_from"):
+        added = fc.with_checks_key(seeded, key, day)
+        config = dataclasses.replace(config, **{key: day})
+        if added is None or fc.parse_framework_text(added) != config:
+            raise fc.ConfigError(
+                f"checks.{key}",
+                "cannot be added to the seeded framework.toml: the payload's file needs one [checks] table, headed on "
+                "a line of its own, that does not have the key",
+            )
+        seeded = added
+    return seeded.encode("utf-8"), f"journal rules from {day}; stream rules from {day}"
 
 
 def _seed_roster(data: bytes, project: fc.ProjectConfig, kept: tuple[fc.Person, ...] | None) -> tuple[bytes, str]:
@@ -1003,7 +1146,9 @@ def closing_lines(target: Path, branch: str, said: dict[str, str]) -> list[str]:
     steps += [
         "git remote add origin <the repository's URL>",
         f"git push -u origin {branch}",
-        "uv run python tools/required_checks.py --apply"
+        # --apply speaks to github.com only (#473): the step says what it needs, and what to do on another forge
+        "on github.com: uv run python tools/required_checks.py --apply; "
+        "on another forge, import .github/rulesets/default-branch.json by hand"
         "   (a person, never an agent; once the first CI run has finished)",
     ]
     return [*lines, f"next, in {target}:", *(f"  {number}. {step}" for number, step in enumerate(steps, 1))]
@@ -1017,8 +1162,12 @@ def run_new(
     warn: Say,
     ask: Callable[[str], str],
     today: str | None = None,
+    probe: Probe = probe_version,
 ) -> int:
-    """Plan, refuse or apply ``init new``; ``say`` and ``warn`` are stdout and stderr writers, ``ask`` reads a reply."""
+    """Plan, refuse or apply ``init new``; ``say`` and ``warn`` are stdout and stderr writers, ``ask`` reads a reply.
+
+    ``probe`` runs each payload harness's ``--version`` when the target has no ``framework.toml`` (#476).
+    """
     target = Path(args.target).resolve()
     source = Path(source).resolve()
     if target == source:
@@ -1038,7 +1187,12 @@ def run_new(
         else:
             warn("refused: no --answers file and no terminal to ask on")
             return EXIT_REFUSED
-        plan = plan_new(source, target, project, today, seed_roster=True)
+        harnesses: tuple[str, ...] | None = None
+        heard: list[str] = []
+        if not (target / "framework.toml").is_file():  # only a new repository is asked; one with its own keeps it
+            payload_harnesses = fc.load_framework(source / "framework.toml").harnesses
+            harnesses, heard = answering_harnesses(payload_harnesses, probe, source)
+        plan = plan_new(source, target, project, today, seed_roster=True, harnesses=harnesses)
     except fc.ConfigError as e:
         warn(f"refused: {e}")
         return EXIT_REFUSED
@@ -1057,9 +1211,13 @@ def run_new(
     started = _dt.datetime.now(_dt.UTC).isoformat(timespec="seconds")
     lines = [f"init new, {started}", f"source {source}", f"target {target}", f"project {project.slug} ({project.name})"]
     lines.append(f"initialised {plan.initialised} (the UTC day of the first run, kept in framework.lock)")
+    if heard:
+        lines += ["harnesses (each command's --version):", *heard]
     lines += ["decisions:", *format_plan(plan)]
     if args.dry_run:
         say(f"init new into {target}: {len(plan.actions)} paths considered")
+        for line in heard:
+            say(line)
         for line in format_plan(plan):
             say(line)
         say("dry run: nothing written")
@@ -1093,7 +1251,11 @@ def run_new(
 
 
 def main(
-    argv: list[str] | None = None, source: Path = SOURCE, runner: Runner | None = None, today: str | None = None
+    argv: list[str] | None = None,
+    source: Path = SOURCE,
+    runner: Runner | None = None,
+    today: str | None = None,
+    probe: Probe = probe_version,
 ) -> int:
     """The command line: ``init new``; returns the exit code."""
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1128,7 +1290,7 @@ def main(
             args, source, runner or quiet_runner, print, lambda text: print(text, file=sys.stderr), input, today
         )
     return run_new(
-        args, source, runner or _default_runner, print, lambda text: print(text, file=sys.stderr), input, today
+        args, source, runner or _default_runner, print, lambda text: print(text, file=sys.stderr), input, today, probe
     )
 
 

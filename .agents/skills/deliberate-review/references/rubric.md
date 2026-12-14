@@ -68,4 +68,9 @@ in Docs/standards/testing.md that applies to it: the test that covers it, or "mi
 
 #### Verdict
 <pass | needs work> — <1–2 sentence summary>. Lowest applicable metric: <x>/10.
+
+Review result: <PASS | FAIL>
 ```
+
+**The result line** ends the report, with nothing after it, for a tool to read: `PASS` when the verdict is `pass`,
+`FAIL` when it is `needs work`.

@@ -43,6 +43,7 @@ from urllib.parse import quote
 
 import framework_config as fc
 import log_setup
+import process_tree as pt
 
 # -------------------------------------------------------------------------
 # module global scope
@@ -137,34 +138,6 @@ class Checked:
 
 # -------------------------------------------------------------------------
 # running git and gh
-def _end_tree(process: subprocess.Popen[str]) -> None:
-    """End ``process`` and every process under it, then reap it. A tree already gone is not an error.
-
-    On Windows ``gh`` and ``git`` may be wrappers that start the real program: ending the wrapper alone leaves the
-    real one running and holding the pipes, and the caller then waits for it however short the limit was."""
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        else:
-            os.killpg(process.pid, 9)  # SIGKILL, by number: signal.SIGKILL does not exist on Windows
-    except (OSError, subprocess.TimeoutExpired) as e:
-        _LOGGER.warning(f"could not end the process tree of {process.args[0]} ({process.pid}): {e}")
-    try:
-        process.kill()
-    except OSError:
-        pass
-    try:
-        process.communicate(timeout=10)
-    except subprocess.TimeoutExpired:
-        _LOGGER.warning(f"{process.args[0]} ({process.pid}) still holds its output after being ended")
-
-
 def run_ended(
     argv: list[str], *, input: str | None, timeout: float, env: dict[str, str]
 ) -> subprocess.CompletedProcess[str]:
@@ -174,10 +147,7 @@ def run_ended(
     :raises subprocess.TimeoutExpired: it did not finish in ``timeout`` seconds; its whole process tree was ended
         first.
     :raises OSError: the program could not start (``FileNotFoundError`` when it is not installed)."""
-    group: dict[str, Any] = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    )
-    process = subprocess.Popen(
+    process = pt.start(
         argv,
         stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -186,12 +156,11 @@ def run_ended(
         encoding="utf-8",
         errors="replace",
         env=env,
-        **group,
     )
     try:
         out, said = process.communicate(input, timeout=timeout)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):  # the child is in its own group: Ctrl-C does not reach it
-        _end_tree(process)
+        pt.end(process)
         raise
     return subprocess.CompletedProcess(argv, process.returncode, out, said)
 

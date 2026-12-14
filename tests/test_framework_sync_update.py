@@ -2029,8 +2029,9 @@ def test_the_last_day_there_is_gets_the_by_hand_note_and_not_a_traceback() -> No
 def _without_the_day_and_with_the_journal_on(repo: Path, inline: bool = False) -> None:
     toml = repo / "framework.toml"
     lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if not line.startswith("journal_rules_from")]
-    assert len(kept) == len(lines) - 1  # the repository was made with the day: this one stands for an older one
+    # the repository was made with both days (journal and streams): this one stands for an older one, made before
+    kept = [line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from"))]
+    assert len(kept) == len(lines) - 2
     text = _journal_on("".join(kept))
     if inline:
         assert text.count("[checks]\nhandoff_max_lines = 150\n") == 1
@@ -2122,3 +2123,69 @@ def test_an_update_of_a_repository_that_has_the_key_reads_it_at_every_step_and_l
     after = toml.read_text(encoding="utf-8")
     assert after == text.replace('template_version = "0.1.0"', 'template_version = "0.2.0"') and line in after
     assert "journal_rules_from" not in out
+
+
+# ---- the day the stream rules start: added where there is no key, whatever the journal module, and said in a note
+STREAM_LINE = 'stream_rules_from = "2027-01-01"'
+STREAM_ADDED = (
+    f"framework.toml: {STREAM_LINE} added: from that day a ticket in flight carries its Where it stopped section "
+    "(Docs/plan/board/README.md)"
+)
+STREAM_NOT_ADDED = (
+    "framework.toml: stream_rules_from could not be added by a plain edit; add it by hand (Docs/standards/updating.md)"
+)
+
+
+@pytest.mark.parametrize("journal", ["on", "off", "planned"])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_stream_rules_day_is_added_whatever_the_journal_module(newline: str, journal: str) -> None:
+    text = _toml().replace('journal = "planned"', f'journal = "{journal}"').replace("\n", newline)
+    out, note = fs._add_stream_rules(text, RULES_TODAY)
+    assert out == text.replace(
+        f"handoff_max_lines = 150{newline}", f"handoff_max_lines = 150{newline}{STREAM_LINE}{newline}"
+    )
+    assert note == STREAM_ADDED
+    assert _config(out).stream_rules_from == "2027-01-01"
+
+
+def test_the_stream_rules_day_goes_after_the_journal_rules_day_the_update_added() -> None:
+    text, journal_note = fs._add_journal_rules(_journal_on(_toml()), RULES_TODAY)
+    out, note = fs._add_stream_rules(text, RULES_TODAY)
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n" in out
+    assert (journal_note, note) == (ADDED, STREAM_ADDED)
+
+
+@pytest.mark.parametrize("value", ["2026-01-05", "off"])
+def test_with_a_stream_rules_day_or_off_nothing_is_done_or_said(value: str) -> None:
+    text = _toml().replace("handoff_max_lines = 150\n", f'handoff_max_lines = 150\nstream_rules_from = "{value}"\n')
+    assert fs._add_stream_rules(text, RULES_TODAY) == (text, None)
+
+
+def test_an_inline_checks_table_gets_the_stream_rules_by_hand_note_and_is_left() -> None:
+    text = "checks = { handoff_max_lines = 150 }\n" + _toml().replace("[checks]\nhandoff_max_lines = 150\n", "")
+    assert _config(text).stream_rules_from is None
+    assert fs._add_stream_rules(text, RULES_TODAY) == (text, STREAM_NOT_ADDED)
+
+
+def test_the_last_day_there_is_gets_the_stream_rules_by_hand_note() -> None:
+    text = _toml()
+    assert fs._add_stream_rules(text, datetime.date.max) == (text, STREAM_NOT_ADDED)
+
+
+def test_an_update_adds_both_days_the_journal_and_the_stream_rules_and_says_each_in_a_note_of_its_own(
+    made: Callable[..., Path],
+) -> None:
+    repo = made()
+    toml = repo / "framework.toml"
+    lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from"))]
+    assert len(kept) == len(lines) - 2  # the repository was made with both days: this one stands for an older one
+    toml.write_text(_journal_on("".join(kept)), encoding="utf-8")
+    _commit_all(repo)
+    code, out = _update(repo, today=RULES_TODAY)
+    assert code == 0, out
+    shown = [line.strip() for line in out.splitlines()]
+    assert f"note: {ADDED}" in shown and f"note: {STREAM_ADDED}" in shown  # two notes, each its own line
+    text = toml.read_text(encoding="utf-8")
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n" in text
+    assert gu.git(repo, "status", "--porcelain=v1").strip() == ""

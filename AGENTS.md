@@ -6,7 +6,9 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 ## Read first
 
 1. [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your own
-   `Docs/handoffs/people/<login>.md` if you have one (session truth: your branch, what you were mid-way through). Then
+   `Docs/handoffs/people/<login>.md` if you have one (session truth: your branch, what you were mid-way through).
+   Then follow the [pick-up-where-it-stopped](.agents/skills/pick-up-where-it-stopped/SKILL.md) skill: it says whether
+   a work stream changed or stalled since your last session, and says nothing when none did. Then
    [Docs/plan/BOARD.md](Docs/plan/BOARD.md), the tracker (rendered by `make board` from the ticket files under
    `Docs/plan/board/`, one file per ticket; read the tickets when the page is not there): the gates a person on the roster closes
    (nothing downstream of an open one may be committed to), what is in flight, what is blocked on whom, and the Icebox
@@ -41,8 +43,9 @@ and this is the map. It carries no status, counts or phase; the state is in the 
   picks before anything is designed or built.
 - **Two kinds of door.** A two-way door (cheap to reverse) is decided, recorded in the pull request's *Decisions* table,
   and continued past; more than eight in one pull request means split it. A one-way door (expensive to reverse,
-  outward-facing, or a person's call) is asked of the person you work for. Anyone on the roster merges, their own work
-  included, and the merge is the review; an agent never merges and never decides a one-way door.
+  outward-facing, or a person's call) is asked of the person you work for. Anyone on the roster merges anything, their
+  own work included, and the merge is the review. An agent never merges unless the repository's merge policy names it,
+  under its condition (`[[merge_policy]]` in `framework.toml`), and never decides a one-way door.
 - **Use the glossary vocabulary.** A new concept gets its word in the glossary first, in the same change and before the
   code that uses it. A concept with two names is retrieved by neither.
 - **Journal continuously**, not retrospectively, under `Docs/journal/`: at least one file per calendar day, one per
@@ -58,6 +61,8 @@ A procedure done twice becomes a plain-markdown skill under `.agents/skills/<nam
 before improvising. A skill here wins over a plugin's skill or hook for the same step: where a plugin says to use its
 own skill first, use the matching one here. These are in every repository, each for a stage of the workflow:
 
+- [pick-up-where-it-stopped](.agents/skills/pick-up-where-it-stopped/SKILL.md): a session's start, whether a work
+  stream changed or stalled since the last one, and handing a ticket over.
 - [think-it-through](.agents/skills/think-it-through/SKILL.md): a request that is just the gist, up to a locked design.
 - [write-a-plan](.agents/skills/write-a-plan/SKILL.md): an accepted spec, up to an accepted plan.
 - [build-test-first](.agents/skills/build-test-first/SKILL.md): a plan's tasks, or one change, each test seen to fail first.

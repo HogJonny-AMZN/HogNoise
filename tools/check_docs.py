@@ -63,6 +63,19 @@ Checks, in the order they run:
   and it has no unticked ``- [ ]`` item left without its ``(not done: reason)``
 - **ticket-kept**: every ticket file on the base (the pull request's base in CI, the merge base with the default branch
   locally) is still in the tree under the same name; ``main`` reads the base with git, and says when there is none
+- **ticket-status**, **ticket-depends**, **ticket-criteria**, **ticket-proof**, **ticket-question**, **ticket-log**,
+  **ticket-parent**, **ticket-field** (the pipeline's best, ``Docs/plan/board/README.md``): a ticket's ``State`` opens
+  with a ticket status that fits its section; its ``Depends on`` links tickets, forms no cycle and has landed before the
+  work starts; a Landed ticket has no unticked acceptance criterion and names its ``Proof``; a ``Question`` names who
+  answers, and a Blocked ticket asks one; an activity-log line on the base is never edited or removed (read with git,
+  skipped with none); a child ticket lives in its parent's folder and links it back; a declared line
+  (``[[ticket_field]]``, ``tools/ticket_schema.py``) holds its form and sections. A ticket written before them, with
+  none of the new lines, passes each, and a free-text ``State`` on it is a warning that does not fail the run: the
+  run prints one line with their count, and ``--ticket-status-list`` prints each, with the status it should open with
+- **ticket-stopped**: with ``checks.stream_rules_from`` a day in ``framework.toml``, a ticket in flight (``IN_FLIGHT``)
+  whose newest dated activity-log line is on or after it carries ``## Where it stopped`` before its log, with its
+  ``Line``, ``Half-built`` and ``Next`` lines once each, in that order, filled, and ``Line`` in its form; a gate, a
+  parent and a ticket with no dated log line are not held (``where_it_stopped`` reads the section)
 - **handoff**: the handoff exists, carries a real ``**Last updated:**`` date and is within ``handoff_max_lines``;
   a per-login handoff (``<handoff_people_dir>/<login>.md``, that person's session truth) is held to the same two rules,
   is named for a login that is on the roster when there is one, and nothing else lives in that directory
@@ -87,6 +100,14 @@ run: while it stays, the document can lose its status line again with no finding
 each entry holds back, grouped by reason, changes nothing and exits 0. The entry the framework's default supplies
 is in the report and is never a finding or a warning: the repository did not write it.
 
+**A session past midnight UTC is a warning** (``journal-midnight``, #315; ``journal_midnight``). Each of the branch's
+own commits (the base to ``HEAD``, merges left out) that adds a ``###`` section to a session file dated before the
+commit's committer day in UTC is printed as a warning, and the run's verdict does not change: the session went on past
+midnight UTC and kept writing to the day before's file. Only a new section counts: the ``Continued in:`` line, a fix
+inside a section, a reworded heading, a heading in fenced code or an HTML comment, and a file moved within the journal
+folder with its lines largely unchanged do not. With no base, or a git that fails, one line says it could not tell; a
+record it cannot read (a date no clock holds) is counted in one line, and never a crash.
+
 **What counts as a link, and what does not.** Markdown is not regular, so this reads the shapes documents actually use
 and says which it skips. Read: inline links and images (the destination may hold balanced parentheses, a ``<...>``
 form, a ``?query`` and a ``#fragment``, and is percent-decoded), reference definitions (not footnotes), a leading
@@ -100,6 +121,7 @@ span split across lines; a destination holding ``[`` or ``]`` outside the ``<...
 Run standalone (exit code 0 clean, 1 findings, 2 the configuration or the arguments are unusable)::
 
     uv run python tools/check_docs.py [-v] [root]
+    uv run python tools/check_docs.py --ticket-status-list [root]   # each free-text State; no verdict, exit 0
 
 ``-v`` logs what the run read and decided (the root, whether ``framework.toml`` was found, the modules in force, the
 file count and the findings per check) to standard error. ``tests/test_check_docs.py`` proves each check can fail, on
@@ -117,19 +139,20 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from functools import cached_property
 from pathlib import Path
 from urllib.parse import unquote
 
 import framework_config as fc
 import log_setup
+import ticket_schema as ts
 
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_docs"
-__version__ = "0.7.0"
-__updated__ = "2026-12-08"
+__version__ = "0.9.2"
+__updated__ = "2026-12-14"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The closed set of document statuses. A reader must be able to tell a decision from a hypothesis and a live document
@@ -162,7 +185,7 @@ _STATUS_LINE_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*\*\*Status(?::\*\*|\*\*:)[ \t]
 _LAST_UPDATED_RE = re.compile(r"^[ \t]*(?:>[ \t]*)*\*\*Last updated(?::\*\*|\*\*:)[ \t]*(\S*)", re.MULTILINE)
 _SESSION_FILE_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}-session-[0-9]{2}\.md\Z")  # ASCII digits, no trailing newline
 # the new form: a login (1 to 39 letters, digits and single hyphens), then the session's start, HHMM, in UTC
-_NEW_SESSION_RE = re.compile(
+NEW_SESSION_RE = re.compile(
     rf"[0-9]{{4}}-[0-9]{{2}}-[0-9]{{2}}-(?P<login>{fc.LOGIN_PATTERN})-(?P<hhmm>[0-9]{{4}})\.md\Z"
 )
 _DATED_RE = re.compile(r"^([0-9]{4}-[0-9]{2}-[0-9]{2})-")
@@ -226,7 +249,28 @@ _TICKET_FILE_RE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})-(?P<slug>[a-z
 TICKET_SLUG_MAX = 60
 #: ``**Name:** value`` in a ticket file's header, the colon inside or outside the bold.
 _TICKET_LINE_RE = re.compile(r"^\*\*(?P<name>[A-Za-z][A-Za-z ]*?)(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
-TICKET_NAMES = ("Section", "Owner", "State", "Decider", "Cost", "Verdict", "Raised", "Waits on", "Was owned by")
+#: The lines the pipeline's best added (the design *Tickets take the pipeline's best*, 1): optional on every section but
+#: a gate. A ticket that carries one of them, or one of ``NEW_TICKET_HEADINGS``, is written in the new form, and the
+#: rules that read a missing line (``ticket-proof``, ``ticket-question``, a free-text ``State``) hold it.
+NEW_TICKET_NAMES = ("Kind", "Parent", "Depends on", "Pull request", "Proof", "Rules", "Tests", "Question")
+TICKET_NAMES = (
+    "Section",
+    "Owner",
+    "State",
+    "Decider",
+    "Cost",
+    "Verdict",
+    "Raised",
+    "Waits on",
+    "Was owned by",
+    *NEW_TICKET_NAMES,
+)
+#: The body sections a ticket may carry: its checklist (``ticket-criteria``), where its work stopped
+#: (``ticket-stopped``), and its history (``ticket-log``).
+CRITERIA_HEADING = "## Acceptance criteria"
+WHERE_HEADING = "## Where it stopped"
+LOG_HEADING = "## Activity log"
+NEW_TICKET_HEADINGS = (CRITERIA_HEADING, WHERE_HEADING, LOG_HEADING)
 #: Which lines each section requires, allows, and refuses. A ticket pulled forward from the Icebox is moved, not copied,
 #: so it keeps its ``Verdict``; a ``Waits on`` line is decided before a ticket reaches *Now*.
 _TICKET_REQUIRED = {
@@ -238,11 +282,33 @@ _TICKET_REQUIRED = {
 }
 _TICKET_ALLOWED = {
     "gate": ("Decider", "Raised", "Was owned by"),
-    "now": ("Cost", "Verdict", "Raised", "Was owned by"),
-    "next": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by"),
-    "blocked": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by"),
-    "icebox": ("Waits on", "Was owned by"),
+    "now": ("Cost", "Verdict", "Raised", "Was owned by", *NEW_TICKET_NAMES),
+    "next": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by", *NEW_TICKET_NAMES),
+    "blocked": ("Cost", "Verdict", "Raised", "Waits on", "Was owned by", *NEW_TICKET_NAMES),
+    "icebox": ("Waits on", "Was owned by", *NEW_TICKET_NAMES),
 }
+#: The ticket statuses (1.1): the word a ``State`` opens with, and the sections each fits. A gate closes by a decision
+#: and is outside the list (``ticket-status`` does not read a gate); ``Landed``'s section is ``board-state``'s finding.
+TICKET_STATUSES = {
+    "Draft": ("next", "icebox"),
+    "Ready": ("next", "now"),
+    "In progress": ("now",),
+    "In review": ("now",),
+    "Changes requested": ("now",),
+    "Blocked": ("blocked",),
+    "Landed": ("now",),
+    "Closed": BOARD_SECTIONS,
+    "Dropped": BOARD_SECTIONS,
+}
+_STATUS_RE = re.compile(
+    r"^(?P<word>" + "|".join(word.replace(" ", r"[ \t]+") for word in TICKET_STATUSES) + r")(?![\w-])", re.IGNORECASE
+)
+#: The statuses of work that has started and is not done: a ticket in one of them has its dependencies landed.
+STARTED_STATUSES = ("In progress", "In review", "Changes requested")
+#: A ticket in flight: one whose work has started and is not done, which carries its *Where it stopped*.
+IN_FLIGHT = ("In progress", "Changes requested", "In review", "Blocked")
+#: The status a free-text ``State`` is told to open with, by section.
+_STATUS_FOR_SECTION = {"now": "In progress", "next": "Ready", "blocked": "Blocked", "icebox": "Draft"}
 #: The first word of a state, for ``board-state``: the section a ticket with that state belongs in, or must leave.
 _STATE_WORD_RE = re.compile(r"^(?P<word>landed|queued|pulled forward)\b", re.IGNORECASE)
 #: A done word, capitalised, opening a later clause of a state: it reads as the state, and is not one.
@@ -291,8 +357,15 @@ class Context:
     branch_changed: frozenset[str] | None = None
     branch_authors: frozenset[str] = frozenset()
     branch_staged: frozenset[str] = frozenset()  # the paths in the index: the commit being made
+    #: What the modules declare for tickets, the declarations of modules that are off already left out.
+    schema: ts.TicketSchema = ts.TicketSchema()
+    #: Each ticket file's activity-log lines on the base, by path (a ticket with no log there is absent); ``None``: no
+    #: base was read, so ``ticket-log`` is skipped.
+    base_logs: Mapping[str, tuple[str, ...]] | None = None
     #: ``checks.journal_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
     journal_rules_from: str | None = None
+    #: ``checks.stream_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
+    stream_rules_from: str | None = None
     _listings: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
     def text(self, rel: str) -> str:
@@ -315,11 +388,23 @@ class Context:
             return None
         return day
 
+    @property
+    def stream_rules_day(self) -> str | None:
+        """The day from which ``ticket-stopped`` holds a ticket in flight, as ``YYYY-MM-DD``; ``None`` when it is
+        silent: no key, or ``off``. No module condition: the board is the core's."""
+        day = self.stream_rules_from
+        return None if day is None or day == fc.STREAM_RULES_OFF else day
+
     @cached_property
     def board_is_directory(self) -> bool:
         """The board is a directory of ticket files (at least one exists under ``board_dir``): the page is rendered, a
         link to it resolves unrendered, and the ticket rules apply. Decided once per run from the corpus."""
         return board_in_directory_form(self.files, self.docs)
+
+    @cached_property
+    def ticket_paths(self) -> tuple[str, ...]:
+        """The ticket files of the corpus, children included (``ticket_files``), decided once per run."""
+        return tuple(_ticket_paths(self))
 
     def listing(self, directory: Path) -> frozenset[str]:
         """The names in a directory, cached for the run (case-exact link resolution asks the same ones often)."""
@@ -399,18 +484,19 @@ def load_context(root: Path) -> Context:
     if config_path.exists():
         config = fc.load_framework(config_path)
         docs, limit, modules, people = config.docs, config.handoff_max_lines, config.modules, config.people
-        rules_from = config.journal_rules_from
+        rules_from, stream_from = config.journal_rules_from, config.stream_rules_from
         if rules_from is None:
             rules = "no journal rules day"
         else:
             rules = "journal rules off" if rules_from == fc.JOURNAL_RULES_OFF else f"journal rules from {rules_from}"
         _LOGGER.info(
             f"read {config_path}: handoff limit {limit}, journal {modules['journal']}, {rules}, "
+            f"stream rules {stream_from or 'none'}, "
             f"{len(people)} on the roster"
         )
     else:
         docs, limit, modules = fc.DocsConfig(), fc.DEFAULT_HANDOFF_MAX_LINES, {"core": "on", "journal": "on"}
-        people, rules_from = (), None
+        people, rules_from, stream_from = (), None, None
         _LOGGER.info(f"no framework.toml under {root}: the framework's defaults apply (handoff limit {limit})")
     texts: dict[str, str] = {}
     unreadable: dict[str, str] = {}
@@ -429,9 +515,27 @@ def load_context(root: Path) -> Context:
             _LOGGER.warning(f"skipped {rel}: it could not be read ({type(e).__name__}); the corpus check reports it")
     excluded = ", ".join((*docs.exclude_parts, *ALWAYS_EXCLUDED, derived))
     _LOGGER.info(f"read {len(texts)} markdown file(s) under {root}, excluding {excluded}")
+    schema = load_ticket_schema(config_path).active(modules)
     return Context(
-        root, docs, limit, modules, tuple(texts), texts, unreadable, instructions, people, journal_rules_from=rules_from
+        root,
+        docs,
+        limit,
+        modules,
+        tuple(texts),
+        texts,
+        unreadable,
+        instructions,
+        people,
+        schema=schema,
+        journal_rules_from=rules_from,
+        stream_rules_from=stream_from,
     )
+
+
+def load_ticket_schema(config_path: Path) -> ts.TicketSchema:
+    """The ticket declarations of the ``framework.toml`` at ``config_path``, every module's (``TicketSchema.active``
+    keeps those that apply); none when there is no file. Raises ``ConfigError``."""
+    return ts.load_schema(config_path, reserved=TICKET_NAMES, sections=BOARD_SECTIONS)
 
 
 # -------------------------------------------------------------------------
@@ -661,7 +765,7 @@ def _real_day(text: str) -> date | None:
 
 def _new_form_time(name: str) -> str | None:
     """The ``HHMM`` of a name in the new form's shape, or ``None`` if the name has another shape or a bad login."""
-    match = _NEW_SESSION_RE.match(name)
+    match = NEW_SESSION_RE.match(name)
     if match is None or len(match.group("login")) > fc.LOGIN_MAX:
         return None
     return match.group("hhmm")
@@ -705,7 +809,7 @@ def _journal_place(rel: str, journal_dir: str) -> str | None:
     return "month" if _month_folder(rel, journal_dir) is not None else None
 
 
-def _well_placed(rel: str, journal_dir: str) -> bool:
+def well_placed(rel: str, journal_dir: str) -> bool:
     """A session file where it belongs: an old-form file at the top, a new-form file in its own month folder."""
     place = _journal_place(rel, journal_dir)
     form = journal_file_form(posixpath.basename(rel))
@@ -719,7 +823,7 @@ def _well_placed(rel: str, journal_dir: str) -> bool:
 def _session_files(ctx: Context) -> list[str]:
     """The session files in their places: old-form files at the top of the journal directory, new-form files in their
     month folders (the day in a name may not be real). A session-shaped file anywhere else is ``journal-index``'s."""
-    return [rel for rel in ctx.files if _well_placed(rel, ctx.docs.journal_dir)]
+    return [rel for rel in ctx.files if well_placed(rel, ctx.docs.journal_dir)]
 
 
 def _is_session_file(rel: str) -> bool:
@@ -1489,7 +1593,7 @@ def _session_day_and_login(rel: str) -> tuple[str, str | None] | None:
     name = posixpath.basename(rel)
     if _real_day(name[:10]) is None:
         return None
-    match = _NEW_SESSION_RE.match(name)
+    match = NEW_SESSION_RE.match(name)
     return name[:10], (match.group("login") if match else None)
 
 
@@ -1564,7 +1668,7 @@ def check_journal_branch(ctx: Context) -> list[Finding]:
     if ctx.branch_authors and ctx.branch_authors <= frozenset(BOT_AUTHORS):
         return []
     present = frozenset(ctx.files)
-    if any(rel in present and _well_placed(rel, ctx.docs.journal_dir) for rel in changed | ctx.branch_staged):
+    if any(rel in present and well_placed(rel, ctx.docs.journal_dir) for rel in changed | ctx.branch_staged):
         return []
     return [
         Finding(
@@ -1761,7 +1865,10 @@ def check_journal_intent(ctx: Context) -> list[Finding]:
     that day or later) says what the session meant to do: the five intent lines in its header, each once filled and
     within ``HEADER_LINE_MAX``, the slices and their outcomes in pairs, and no outcome left ``open`` once a later
     slice, or a later day's file of the same login, has started. Silent with no day, with ``off``, or with the
-    journal module off. It needs no roster."""
+    journal module off. It needs no roster.
+
+    A file whose entries name tickets (``_tickets_named``) is held by the ticket rule instead of the login rule:
+    ``_still_open_on_tickets`` says when its open outcome is a finding."""
     start = ctx.journal_rules_day
     if start is None:
         return []
@@ -1774,6 +1881,7 @@ def check_journal_intent(ctx: Context) -> list[Finding]:
         day, login = day_and_login
         days.setdefault(login.lower(), []).append(day)
         dated.append((rel, day, login))
+    named = _tickets_named(ctx, [rel for rel, _, _ in dated])
     findings: list[Finding] = []
     held = 0
     for rel, day, login in dated:
@@ -1781,6 +1889,10 @@ def check_journal_intent(ctx: Context) -> list[Finding]:
             continue
         held += 1
         problems, still_open = _journal_intent_findings(session_intent(ctx.text(rel)))
+        if still_open and named[rel]:
+            problem = _still_open_on_tickets(ctx, rel, day, login, dated, named)
+            problems += [problem] if problem is not None else []
+            still_open = False
         later = min((other for other in days[login.lower()] if other > day), default=None) if still_open else None
         if later is not None:
             problems.append(
@@ -1790,6 +1902,59 @@ def check_journal_intent(ctx: Context) -> list[Finding]:
         findings.extend(Finding("journal-intent", rel, problem) for problem in problems)
     _LOGGER.debug(f"journal-intent: held {held} new session file(s) to the intent lines")
     return findings
+
+
+def _tickets_named(ctx: Context, rels: list[str]) -> dict[str, frozenset[str]]:
+    """The ticket ids each session file in ``rels`` names: the ``Board:`` lines of its entries' headers, each link
+    resolved against the tree's ticket files. ``none (reason)`` names none, and a link that reaches no ticket names
+    nothing here (``ticket-ref`` reports it). A hand-kept board has no ticket ids, so every file names none."""
+    tickets = set(ticket_files(ctx)) if ctx.board_is_directory else set()
+    named: dict[str, frozenset[str]] = {}
+    for rel in rels:
+        ids: set[str] = set()
+        for header in entry_headers(ctx.text(rel)) if tickets else ():
+            for value in _board_values(header):
+                links, _ = board_refs(value)
+                ids.update(found for _, dest in links if (found := _ticket_id_of(rel, dest, tickets)) is not None)
+        named[rel] = frozenset(ids)
+    return named
+
+
+def _still_open_on_tickets(
+    ctx: Context,
+    rel: str,
+    day: str,
+    login: str,
+    dated: list[tuple[str, str, str]],
+    named: dict[str, frozenset[str]],
+) -> str | None:
+    """Why the open outcome of ``rel`` (dated ``day``, by ``login``), a file that names tickets, is a finding, or
+    ``None``. The first case that holds: (1) a later-day file of the same login names one of the same tickets; (2) one
+    of its tickets is done in the tree, and the same login has a session file dated after both ``day`` and the
+    ticket's done day, its newest ``log_days`` day (a done ticket with no dated log line flags nothing here)."""
+    own = sorted((other_day, other) for other, other_day, who in dated if who.lower() == login.lower())
+    for other_day, other in own:
+        shared = sorted(named[rel] & named[other])
+        if other_day > day and shared:
+            return (
+                f"**Outcome:** is still open, and @{login}'s session file dated {other_day} names {shared[0]} too: "
+                "say whether it landed and what is left"
+            )
+    paths = {ticket_id(path): path for path in ticket_files(ctx)}
+    for ticket_name in sorted(named[rel]):
+        ticket = read_ticket(ctx, paths[ticket_name])
+        done_days = log_days(ctx.text(ticket.rel))
+        if not ticket.done or not done_days:
+            continue
+        after = max(day, max(done_days))
+        later = next((other_day for other_day, _ in own if other_day > after), None)
+        if later is not None:
+            status = ticket.status or ticket.state.split()[0]
+            return (
+                f"**Outcome:** is still open, and {ticket_name} is {status}; @{login} has a session file dated "
+                f"{later}: say whether it landed and what is left"
+            )
+    return None
 
 
 #: Said after a file name's or an entry's login that is not on the roster: a newcomer's first commit can meet this
@@ -1803,7 +1968,7 @@ _JOIN_HINT = (
 def _journal_author_findings(rel: str, text: str, roster: frozenset[str]) -> list[str]:
     """What is wrong with the authorship of one new-form session file, as detail strings (none: it is sound)."""
     problems: list[str] = []
-    login = _NEW_SESSION_RE.match(posixpath.basename(rel))
+    login = NEW_SESSION_RE.match(posixpath.basename(rel))
     if login is not None and login.group("login").lower() not in roster:
         problems.append(f"name's login '{login.group('login')}' is not on the roster{_JOIN_HINT}")
     lines = [line for _, line in prose_lines(text)[0]]
@@ -1886,6 +2051,12 @@ def ticket_file_name(name: str) -> tuple[str, str] | None:
     return (match.group("day"), match.group("slug")) if match else None
 
 
+def ticket_id(rel: str) -> str:
+    """A ticket's id: its file name without ``.md``, a child's as a top-level ticket's (ids are unique on the board)."""
+    name = posixpath.basename(rel)
+    return name[: -len(".md")] if name.endswith(".md") else name
+
+
 @dataclass(frozen=True)
 class Ticket:
     """One ticket file as read: its title, its header lines, and what was wrong with its shape."""
@@ -1899,6 +2070,12 @@ class Ticket:
     #: Header-named lines (``**Waits on:** ...``) found below the header, in the body: the first of each name, in the
     #: order written, whether or not the header has the name too.
     below: dict[str, str] = field(default_factory=dict)
+    #: The body's level-two headings, as written (``## Acceptance criteria``), in order.
+    headings: tuple[str, ...] = ()
+
+    @property
+    def id(self) -> str:
+        return ticket_id(self.rel)
 
     @property
     def section(self) -> str:
@@ -1916,16 +2093,36 @@ class Ticket:
     def done(self) -> bool:
         return _DONE_RE.match(self.state) is not None
 
+    @property
+    def status(self) -> str | None:
+        """The ticket status ``State`` opens with, spelled as ``TICKET_STATUSES`` spells it, or ``None``."""
+        match = _STATUS_RE.match(self.state)
+        if match is None:
+            return None
+        word = " ".join(match.group("word").split()).lower()
+        return next(s for s in TICKET_STATUSES if s.lower() == word)
 
-def parse_ticket(rel: str, text: str) -> Ticket:
+    @property
+    def new_form(self) -> bool:
+        """The ticket carries a line or a section the pipeline's best added, or a declared line: it was written after
+        the change, so the rules that read a missing line hold it. A ticket with none of them passes every one."""
+        added = set(NEW_TICKET_NAMES)
+        if any(name in added or name not in TICKET_NAMES for name in self.lines):
+            return True
+        return any(_heading_matches(h, wanted) for h in self.headings for wanted in NEW_TICKET_HEADINGS)
+
+
+def parse_ticket(rel: str, text: str, declared: Collection[str] = ()) -> Ticket:
     """Read a ticket file: the title is the first ``# `` heading, the header the run of ``**Name:** value`` lines
     directly after it (blank lines before the first allowed; the first blank line after it ends the header), and the
     body is the rest. A missing title, an unknown name and a name given twice are problems the ``board`` check reports;
-    the rules per section are ``ticket_problems``'s. A line in the body that reads as a header line with a known name is
-    kept in ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can
-    refuse it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept."""
+    the rules per section are ``ticket_problems``'s. ``declared`` are the names the modules declare (``ticket_field``),
+    known as the core names are. A line in the body that reads as a header line with a known name is kept in
+    ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can refuse
+    it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept."""
     name = posixpath.basename(rel)
     day, slug = ticket_file_name(name) or ("", "")
+    known = (*TICKET_NAMES, *declared)
     lines = [line for _, line in prose_lines(text)[0]]
     title, problems, header = "", [], {}
     start = next((i for i, line in enumerate(lines) if line.startswith("# ")), None)
@@ -1947,27 +2144,30 @@ def parse_ticket(rel: str, text: str) -> Ticket:
             end = index
             break
         key = " ".join(match.group("name").split())
-        canonical = next((n for n in TICKET_NAMES if n.lower() == key.lower()), None)
+        canonical = next((n for n in known if n.lower() == key.lower()), None)
         if canonical is None:
             problems.append(
-                f"unknown header line `{key}` (one of {', '.join(TICKET_NAMES)}); a typo would drop a required line"
+                f"unknown header line `{key}` (one of {', '.join(known)}); a typo would drop a required line"
             )
         elif canonical in header:
             problems.append(f"`{canonical}` is given twice")
         else:
             header[canonical] = match.group("value").strip()
     below: dict[str, str] = {}
+    headings: list[str] = []
     for line in rest[end:]:
+        if line.startswith("## "):
+            headings.append(line.strip())
         if line.startswith(("    ", "\t")):
             continue  # indented code, or a list item's continuation: an example, not the ticket's data
         match = _TICKET_LINE_RE.match(line.strip())
         if match is None:
             continue
         key = " ".join(match.group("name").split())
-        canonical = next((n for n in TICKET_NAMES if n.lower() == key.lower()), None)
+        canonical = next((n for n in known if n.lower() == key.lower()), None)
         if canonical is not None:
             below.setdefault(canonical, match.group("value").strip())
-    return Ticket(rel, day, slug, title, header, tuple(problems), below)
+    return Ticket(rel, day, slug, title, header, tuple(problems), below, tuple(headings))
 
 
 def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: bool) -> str | None:
@@ -1982,9 +2182,13 @@ def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: boo
     return None
 
 
-def ticket_problems(ticket: Ticket, logins: set[str]) -> list[str]:
+def ticket_problems(
+    ticket: Ticket, logins: set[str], declared: Collection[str] = (), scheme: ts.ChildIds | None = None
+) -> list[str]:
     """Everything wrong with a ticket file's name and header under the rules of its section, and any header line written
-    below its body, which nothing reads (#308)."""
+    below its body, which nothing reads (#308). A ``declared`` line's section is ``ticket-field``'s to judge, not this
+    one's. ``scheme`` is a child's id scheme when its parent's module declares one; the name is held to it instead of
+    ``YYYY-MM-DD-<slug>``."""
     problems = list(ticket.problems)
     for name in ticket.below:
         if name in ticket.lines:
@@ -1997,7 +2201,10 @@ def ticket_problems(ticket: Ticket, logins: set[str]) -> list[str]:
                 "ends at its first blank line or at a line that is not a header line (a header line wrapped onto "
                 "two ends it)"
             )
-    if not ticket.day:
+    if scheme is not None:
+        if scheme.regex.fullmatch(ticket.id) is None:
+            problems.append(f"not a child ticket file: the name is its folder's scheme, `{scheme.pattern}`, and `.md`")
+    elif not ticket.day:
         problems.append(
             "not a ticket file: the name is `YYYY-MM-DD-<slug>.md` (a real day; the slug lowercase letters, digits and "
             "single hyphens)"
@@ -2022,6 +2229,8 @@ def ticket_problems(ticket: Ticket, logins: set[str]) -> list[str]:
             article = "an" if section[0] in "aeiou" else "a"
             problems.append(f"no `**{name}:**` line, which {article} {section} ticket needs")
     for name in ticket.lines:
+        if name in declared:
+            continue
         if name not in _TICKET_REQUIRED[section] and name not in _TICKET_ALLOWED[section]:
             problems.append(f"`{name}` is not allowed on a {section} ticket")
     if "Owner" in ticket.lines:
@@ -2059,22 +2268,73 @@ def ticket_problems(ticket: Ticket, logins: set[str]) -> list[str]:
     return problems
 
 
+# ---- the board's folders: a parent ticket's children (1.3)
+def _child_folder(rel: str, board_dir: str) -> str | None:
+    """The parent id whose folder ``rel`` is directly in (``<board_dir>/<parent id>/<name>``), or ``None``."""
+    if not _in_scope(rel, board_dir, True):
+        return None
+    parts = rel[len(board_dir) + 1 :].split("/")
+    return parts[0] if len(parts) == 2 else None
+
+
+def child_scheme(schema: ts.TicketSchema, parent_text: str | None) -> ts.ChildIds | None:
+    """The id scheme of the children of a parent ticket whose text is ``parent_text``: its module's when the parent's
+    ``Kind`` is one a module declares with a ``[[child_ids]]`` scheme, else ``None`` (the default scheme,
+    ``YYYY-MM-DD-<slug>``).
+    A folder with no parent ticket (``None``) has the default scheme."""
+    if parent_text is None or not schema.child_ids:
+        return None
+    kind = parse_ticket("", parent_text, schema.field_names).lines.get("Kind", "")
+    return schema.child_ids_for(kind) if kind else None
+
+
+def is_child_name(name: str, scheme: ts.ChildIds | None) -> bool:
+    """``name`` is a child ticket file's name under ``scheme`` (``None``: the default scheme)."""
+    if name == "README.md" or not name.endswith(".md"):
+        return False
+    if scheme is None:
+        return ticket_file_name(name) is not None
+    return scheme.regex.fullmatch(name[: -len(".md")]) is not None
+
+
+def _ticket_paths(ctx: Context) -> list[str]:
+    board_dir = ctx.docs.board_dir
+    top = [
+        rel
+        for rel in ctx.files
+        if _in_scope(rel, board_dir, False) and ticket_file_name(posixpath.basename(rel)) is not None
+    ]
+    schemes: dict[str, ts.ChildIds | None] = {}
+    children: list[str] = []
+    for rel in ctx.files:
+        parent = _child_folder(rel, board_dir)
+        if parent is None:
+            continue
+        if parent not in schemes:
+            parent_rel = posixpath.join(board_dir, f"{parent}.md")
+            schemes[parent] = child_scheme(ctx.schema, ctx.texts.get(parent_rel))
+        if is_child_name(posixpath.basename(rel), schemes[parent]):
+            children.append(rel)
+    return sorted(top + children)
+
+
+def ticket_files(ctx: Context) -> list[str]:
+    """The ticket files of the corpus: readable markdown files directly in the board directory whose name is a
+    ticket's, and the child tickets in a parent's folder (``<board_dir>/<parent id>/``), named by its scheme."""
+    return list(ctx.ticket_paths)
+
+
+def read_ticket(ctx: Context, rel: str) -> Ticket:
+    """``rel`` parsed with the lines the modules declare known."""
+    return parse_ticket(rel, ctx.text(rel), ctx.schema.field_names)
+
+
 def _board_entries(ctx: Context) -> list[str]:
     """Everything in the board directory, listed from disk (the corpus is markdown, so a stray file of any kind is
     seen), as repository-relative paths, with the readable markdown files of the corpus added."""
     directory = ctx.docs.board_dir
     listed = {posixpath.join(directory, name) for name in ctx.listing(ctx.root / directory)}
     return sorted(listed | {rel for rel in ctx.files if _in_scope(rel, directory, False)})
-
-
-def ticket_files(ctx: Context) -> list[str]:
-    """The ticket files of the corpus: readable markdown files directly in the board directory whose name is a
-    ticket's."""
-    return [
-        rel
-        for rel in ctx.files
-        if _in_scope(rel, ctx.docs.board_dir, False) and ticket_file_name(posixpath.basename(rel)) is not None
-    ]
 
 
 def board_in_directory_form(files: tuple[str, ...] | list[str], docs: fc.DocsConfig) -> bool:
@@ -2087,26 +2347,57 @@ def board_in_directory_form(files: tuple[str, ...] | list[str], docs: fc.DocsCon
 
 def _is_ticket_file(ctx: Context, rel: str) -> bool:
     """A file the ``board`` check owns once the board is a directory: any markdown file directly in the board
-    directory but its README. A ticket file's status is its ``State:`` line and the rendered page reaches it; a stray
-    file there is the board check's one finding, not a status and an orphan finding as well."""
+    directory but its README, or in a folder of it. A ticket file's status is its ``State:`` line and the rendered page
+    reaches it; a stray file there is the board check's one finding, not a status and an orphan finding as well."""
+    if _child_folder(rel, ctx.docs.board_dir) is not None:
+        return ctx.board_is_directory
     if not _in_scope(rel, ctx.docs.board_dir, False) or posixpath.basename(rel) == "README.md":
         return False
     return ctx.board_is_directory
 
 
+def _folder_findings(ctx: Context, rel: str, logins: set[str]) -> list[Finding]:
+    """A folder in the board directory: a parent's folder (named for a ticket id) holds child ticket files only, each
+    checked as a ticket is, by the folder's id scheme; any other folder is a finding. A folder named for a ticket with
+    no ticket file is ``ticket-parent``'s finding, and its files are still read."""
+    parent = posixpath.basename(rel)
+    if ticket_file_name(f"{parent}.md") is None:
+        return [
+            Finding("board", rel, "a folder in the board directory; nothing lives there but ticket files and README.md")
+        ]
+    scheme = child_scheme(ctx.schema, ctx.texts.get(f"{rel}.md"))
+    findings: list[Finding] = []
+    declared = ctx.schema.field_names
+    for name in sorted(ctx.listing(ctx.root / rel)):
+        child = posixpath.join(rel, name)
+        if (ctx.root / child).is_dir():
+            findings.append(
+                Finding("board", child, "a folder in a parent's folder; a child ticket has no children of its own")
+            )
+            continue
+        if not is_child_name(name, scheme):
+            wanted = f"`{scheme.pattern}.md`" if scheme is not None else "`YYYY-MM-DD-<slug>.md`"
+            findings.append(
+                Finding("board", child, f"not a child ticket file: a parent's folder holds its children only, {wanted}")
+            )
+            continue
+        if child not in ctx.texts:
+            continue  # unreadable: the corpus check's finding
+        ticket = read_ticket(ctx, child)
+        findings += [Finding("board", child, p) for p in ticket_problems(ticket, logins, declared, scheme)]
+    return findings
+
+
 def _check_ticket_files(ctx: Context) -> list[Finding]:
-    """The directory form: every entry is a ticket file or the README, every ticket file has what its section needs, and
-    no hand-kept page sits beside the tickets."""
+    """The directory form: every entry is a ticket file, a parent's folder or the README, every ticket file has what its
+    section needs, ticket ids are unique on the board, and no hand-kept page sits beside the tickets."""
     findings: list[Finding] = []
     logins = {person.login.lower() for person in ctx.people}
+    declared = ctx.schema.field_names
     for rel in _board_entries(ctx):
         name = posixpath.basename(rel)
-        if (ctx.root / rel).is_dir():  # a folder, whatever its name: the corpus never sees it, the renderer would
-            findings.append(
-                Finding(
-                    "board", rel, "a folder in the board directory; nothing lives there but ticket files and README.md"
-                )
-            )
+        if (ctx.root / rel).is_dir():  # a parent's folder, or a stray one: the corpus never sees an empty one
+            findings += _folder_findings(ctx, rel, logins)
             continue
         if name == "README.md":
             continue
@@ -2119,14 +2410,22 @@ def _check_ticket_files(ctx: Context) -> list[Finding]:
                 detail = "not a ticket file: the slug is lowercase letters, digits and single hyphens"
             findings.append(
                 Finding(
-                    "board", rel, detail + "; nothing else, file or folder, lives in the board directory but README.md"
+                    "board",
+                    rel,
+                    detail + "; nothing else, file or folder, lives in the board directory but README.md and a "
+                    "parent's folder",
                 )
             )
             continue
         if rel not in ctx.texts:
             continue  # unreadable: the corpus check's finding
-        ticket = parse_ticket(rel, ctx.text(rel))
-        findings += [Finding("board", rel, problem) for problem in ticket_problems(ticket, logins)]
+        ticket = read_ticket(ctx, rel)
+        findings += [Finding("board", rel, problem) for problem in ticket_problems(ticket, logins, declared)]
+    seen: dict[str, str] = {}
+    for rel in ticket_files(ctx):
+        first = seen.setdefault(ticket_id(rel), rel)
+        if first != rel:
+            findings.append(Finding("board", rel, f"its id is {first}'s too: a ticket id is unique on the board"))
     page = ctx.root / ctx.docs.board
     if page.is_file():
         try:
@@ -2190,7 +2489,7 @@ def check_landed_rows(ctx: Context) -> list[Finding]:
         for rel in ticket_files(ctx):
             if rel not in ctx.texts:
                 continue
-            ticket = parse_ticket(rel, ctx.text(rel))
+            ticket = read_ticket(ctx, rel)
             if ticket.section == "gate" or not ticket.state.lower().startswith("landed"):
                 continue
             if _PR_REF_RE.search(ticket.state) or _NO_PR_RE.search(ticket.state):
@@ -2251,7 +2550,7 @@ def check_board_state(ctx: Context) -> list[Finding]:
     for rel in ticket_files(ctx):
         if rel not in ctx.texts:
             continue
-        ticket = parse_ticket(rel, ctx.text(rel))
+        ticket = read_ticket(ctx, rel)
         if ticket.section not in BOARD_SECTIONS:
             continue
         late = None if ticket.done else _LATE_DONE_RE.search(ticket.state)
@@ -2313,6 +2612,18 @@ def _wait_destinations(value: str, ticket_text: str) -> tuple[list[str], list[st
     return destinations, undefined
 
 
+def header_line_links(rel: str, value: str, ticket_text: str) -> tuple[list[tuple[str, str | None]], list[str]]:
+    """The links of a ticket's header line ``value`` (``Waits on``, ``Depends on``) in the ticket at ``rel``, read as
+    ``waits-on`` reads its line: each destination as written with the repository-relative path it reaches (``None``
+    for a URL), and the reference labels the ticket defines nowhere."""
+    destinations, undefined = _wait_destinations(value, ticket_text)
+    links: list[tuple[str, str | None]] = []
+    for destination in destinations:
+        path = unquote(destination.strip().split("#")[0].split("?")[0].strip())
+        links.append((destination.strip(), None if _URL_RE.match(path) else _resolve(rel, path)))
+    return links, undefined
+
+
 def check_waits_on(ctx: Context) -> list[Finding]:
     """A ticket file's ``Waits on`` line links tickets on the board that are not done.
 
@@ -2334,7 +2645,7 @@ def check_waits_on(ctx: Context) -> list[Finding]:
     for rel in sorted(tickets):
         if rel not in ctx.texts:
             continue
-        ticket = parse_ticket(rel, ctx.text(rel))
+        ticket = read_ticket(ctx, rel)
         value, where = ticket.lines.get("Waits on"), ""
         if value is None and "Waits on" in ticket.below:
             value, where = ticket.below["Waits on"], " (the line is below the body; move it into the header)"
@@ -2355,7 +2666,7 @@ def check_waits_on(ctx: Context) -> list[Finding]:
             if target not in tickets or target not in ctx.texts:
                 found.append(f"waits on {path[:60]}, which is nothing the board has")
                 continue
-            awaited = parse_ticket(target, ctx.text(target))
+            awaited = read_ticket(ctx, target)
             if awaited.done:
                 found.append(
                     f'waits on "{awaited.title[:60]}", which is done ({awaited.state[:40]}): decide this ticket again'
@@ -2746,7 +3057,7 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
     landed = {
         posixpath.basename(rel)[: -len(".md")]
         for rel in tickets
-        if rel in ctx.texts and parse_ticket(rel, ctx.text(rel)).state.lower().startswith("landed")
+        if rel in ctx.texts and read_ticket(ctx, rel).state.lower().startswith("landed")
     }
     adrs = frozenset(_adr_files(ctx))
     findings: list[Finding] = []
@@ -2811,6 +3122,7 @@ class Base:
     changed: frozenset[str] | None = None
     authors: frozenset[str] = frozenset()
     staged: frozenset[str] = frozenset()
+    ref: str | None = None  # the commit or ref the base is, for a check that reads a file there (ticket-log)
 
 
 #: Runs one git command and returns its exit code, standard output and standard error; raises ``OSError`` when git
@@ -2820,21 +3132,14 @@ GitRunner = Callable[[list[str]], tuple[int, str, str]]
 
 def run_git(argv: list[str]) -> tuple[int, str, str]:
     """Run git; a run that takes longer than ``GIT_TIMEOUT`` seconds raises ``TimeoutError``, an ``OSError``, as a git
-    that cannot be run at all does."""
+    that cannot be run at all does. Its output is read as UTF-8 with ``\\r\\n`` made ``\\n`` and nothing else changed:
+    a lone ``\\r`` stays, where Python's text mode would make it a line break and number a file's lines unlike git."""
     try:
-        proc = subprocess.run(
-            argv,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            check=False,
-            stdin=subprocess.DEVNULL,
-            timeout=GIT_TIMEOUT,
-        )
+        proc = subprocess.run(argv, capture_output=True, check=False, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
     except subprocess.TimeoutExpired as e:
         raise TimeoutError(f"git did not answer in {GIT_TIMEOUT} s: {' '.join(argv)}") from e
-    return proc.returncode, proc.stdout, proc.stderr
+    out, err = (stream.decode("utf-8", errors="replace").replace("\r\n", "\n") for stream in (proc.stdout, proc.stderr))
+    return proc.returncode, out, err
 
 
 #: Seconds one git command may take before the docs check gives up on it.
@@ -2843,12 +3148,21 @@ GIT_TIMEOUT = 60
 
 def _base_tickets(git: Callable[..., tuple[int, str, str]], base: str, board_dir: str) -> frozenset[str] | None:
     """The ticket ids in ``board_dir`` at ``base``, or ``None`` when git cannot list it. A base whose board directory is
-    absent or holds no ticket file has no tickets: an empty set, not an error."""
+    absent or holds no ticket file has no tickets: an empty set, not an error. A parent's folder (an entry named for a
+    ticket id) is listed too, and every ``.md`` in it but a README is a child ticket: the base passed the checks, so
+    its folders held children only."""
     code, out, _ = git("ls-tree", "--name-only", base, "--", f"{board_dir}/")
     if code != 0:
         return None
     names = [posixpath.basename(line.strip()) for line in out.splitlines() if line.strip()]
-    return frozenset(name[: -len(".md")] for name in names if ticket_file_name(name) is not None)
+    found = {name[: -len(".md")] for name in names if ticket_file_name(name) is not None}
+    for folder in (name for name in names if ticket_file_name(f"{name}.md") is not None):
+        code, out, _ = git("ls-tree", "--name-only", base, "--", f"{board_dir}/{folder}/")
+        if code != 0:
+            return None
+        children = [posixpath.basename(line.strip()) for line in out.splitlines() if line.strip()]
+        found |= {name[: -len(".md")] for name in children if name.endswith(".md") and name != "README.md"}
+    return frozenset(found)
 
 
 def _answer(git: Callable[..., tuple[int, str, str]], *args: str) -> str | None:
@@ -2915,7 +3229,7 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
                 f"the pull request's base {base} cannot be read, so ticket-kept cannot run; a shallow checkout has no "
                 "base: add `fetch-depth: 0` to the checkout step in .github/workflows/ci.yml"
             )
-        return Base(tickets, f"against {base}", changed, authors, staged)
+        return Base(tickets, f"against {base}", changed, authors, staged, base)
     try:
         code, out, err = git("rev-parse", "--show-toplevel")
         if code != 0:
@@ -2943,7 +3257,264 @@ def read_base(root: Path, board_dir: str, env: Mapping[str, str], run: GitRunner
         raise BaseError(f"git failed in {root} ({type(e).__name__}: {e})") from e
     if tickets is None:
         raise BaseError(f"git cannot list {board_dir} at {commit}, the merge base with {branch}")
-    return Base(tickets, f"against the merge base with {branch}", changed, authors, staged)
+    return Base(tickets, f"against the merge base with {branch}", changed, authors, staged, commit)
+
+
+# ---- journal-midnight (#315): a warning, never a finding
+MIDNIGHT = "journal-midnight"
+#: The git log that lists the branch's own commits with their committer time and their journal diff, pinned so no
+#: configuration of the person's changes its shape: no colour, no external diff or text conversion, no signature
+#: lines, the ``a/`` and ``b/`` prefixes, paths unquoted where git allows it, renames paired (a moved file shows only
+#: the lines it changed) and no context lines (an empty one, should ``GIT_DIFF_OPTS`` bring some, printed as a space).
+_MIDNIGHT_LOG = (
+    "-c",
+    "core.quotepath=false",
+    "-c",
+    "diff.suppressBlankEmpty=false",
+    "-c",
+    "log.showSignature=false",
+    "log",
+    "--no-merges",
+    "--no-color",
+    "--no-ext-diff",
+    "--no-textconv",
+    "--find-renames",
+    "--no-relative",
+    "--src-prefix=a/",
+    "--dst-prefix=b/",
+    "--unified=0",
+    "--patch",
+    "--format=%x00%H %ct",
+)
+_HUNK_RE = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+#: Reads a file as it was at a commit (``<commit>`` or ``<commit>^``, and the path); ``None`` when it cannot be read.
+BlobReader = Callable[[str, str], str | None]
+
+
+@dataclass(frozen=True)
+class Crossing:
+    """A commit, made on a UTC day after its journal file's day, that adds sections to that file."""
+
+    rel: str
+    commit: str
+    day: date
+    file_day: date
+    titles: tuple[str, ...]
+
+
+def unquote_git_path(text: str) -> str:
+    """A path as git wrote it in a diff header: as is, or, when git C-quoted it (a double quote, a backslash or a
+    control character in the name, or any byte past ASCII where ``core.quotePath`` is on), unquoted, its octal escapes
+    read as UTF-8 bytes."""
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return text
+    body, out, i = text[1:-1], bytearray(), 0
+    while i < len(body):
+        char = body[i]
+        if char != "\\" or i + 1 == len(body):
+            out += char.encode("utf-8")
+            i += 1
+        elif body[i + 1] in _C_ESCAPES:
+            out.append(_C_ESCAPES[body[i + 1]])
+            i += 2
+        elif body[i + 1 : i + 4].isdigit() and len(body[i + 1 : i + 4]) == 3:
+            out.append(int(body[i + 1 : i + 4], 8) & 0xFF)
+            i += 4
+        else:
+            out += char.encode("utf-8")
+            i += 1
+    return out.decode("utf-8", errors="replace")
+
+
+def _session_file_day(rel: str, journal_dir: str) -> date | None:
+    """The day in a session file's name, when ``rel`` is a session file in its place in the journal; else ``None``."""
+    if not well_placed(rel, journal_dir):
+        return None
+    return _real_day(posixpath.basename(rel)[:10])
+
+
+def _diff_path(header: str, prefix: str) -> str | None:
+    """The path a ``---`` or ``+++`` line names (``prefix``, ``a/`` or ``b/``, removed), or ``None`` for ``/dev/null``
+    or another prefix. git ends the line with a tab when the name holds a space, and quotes a name it must."""
+    target = unquote_git_path(header[4:].removesuffix("\t"))
+    return target[len(prefix) :] if target.startswith(prefix) else None
+
+
+#: One session file's change in one commit: its added ``###`` titles with their line numbers in the new file, the line
+#: numbers of the removed ones in the old file, and the old file's path (another one when the commit moved the file).
+Sections = tuple[list[tuple[str, int]], list[int], str]
+
+
+def _commit_sections(patch: list[str], journal_dir: str) -> dict[str, Sections]:
+    """For one commit's patch lines, the ``Sections`` of each session file it changes, by the file's new path.
+
+    A line is a header only between ``diff --git`` and the first ``@@``: every line of a hunk starts ``+``, ``-``, a
+    space for a context line (the log asks for none, but ``GIT_DIFF_OPTS`` outranks it; an empty one may be bare) or
+    ``\\`` for a missing newline, so content that reads ``++ b/x`` is a ``+++ b/x`` line inside a hunk, and is content.
+    Each hunk's header gives the first line number on each side, and a context line counts on both.
+
+    A file moved within the journal folder, its lines largely unchanged, is paired by git's rename detection: moved
+    with nothing changed it has no ``+++`` line and no hunk, so no sections; moved and changed it shows only the lines
+    it changed, and its ``---`` line names the old path. A move in from outside the folder (the log reads only the
+    folder), or one that changes more than git's similarity threshold allows, reads as a new file, every section
+    added."""
+    found: dict[str, Sections] = {}
+    rel: str | None = None
+    source: str | None = None
+    in_header = False
+    old_at = new_at = 0
+    for line in patch:
+        if line.startswith("diff --git "):
+            in_header, rel, source = True, None, None
+            continue
+        if line.startswith("@@"):
+            hunk = _HUNK_RE.match(line)
+            in_header = False
+            old_at, new_at = (int(hunk.group(1)), int(hunk.group(2))) if hunk else (0, 0)
+            continue
+        if in_header:
+            if line.startswith("--- "):
+                source = _diff_path(line, "a/")
+            elif line.startswith("+++ "):
+                rel = _diff_path(line, "b/")
+                if rel is not None and _session_file_day(rel, journal_dir) is None:
+                    rel = None
+            continue
+        sign = line[:1]
+        if sign in (" ", ""):  # context, only when GIT_DIFF_OPTS outranks --unified=0 (bare when empty): one each side
+            old_at, new_at = old_at + 1, new_at + 1
+            continue
+        if sign not in ("+", "-"):
+            continue
+        number = new_at if sign == "+" else old_at
+        if sign == "+":
+            new_at += 1
+        else:
+            old_at += 1
+        title = _entry_title(line[1:]) if rel is not None else None
+        if title is None or rel is None:
+            continue
+        added, removed, _ = found.setdefault(rel, ([], [], source or rel))
+        if sign == "+":
+            added.append((title, number))
+        else:
+            removed.append(number)
+    return found
+
+
+def _outside_fences(text: str | None, numbers: list[int]) -> list[int] | None:
+    """Those of ``numbers`` that are ``###`` headings in the prose of ``text`` (outside fenced code, and still a heading
+    once HTML comments are blanked); ``None`` when the text could not be read. Lines are numbered as git numbers them,
+    split on ``\\n`` alone: a lone ``\\r`` is read as a space, so it does not move the lines after it."""
+    if text is None:
+        return None
+    by_newline = text.replace("\r\n", "\n").replace("\r", " ")
+    prose_at = {number for number, line in prose_lines(by_newline)[0] if _entry_title(line) is not None}
+    return [number for number in numbers if number in prose_at]
+
+
+def midnight_scan(log: str, journal_dir: str, read: BlobReader | None = None) -> tuple[list[Crossing], int, int]:
+    """The crossings in the output of ``git log`` run with ``_MIDNIGHT_LOG``, how many records could not be read,
+    and how many candidates were judged: a session file, in a commit made on a later UTC day, with a heading added.
+
+    A crossing is a commit, by its committer time in UTC, that adds more ``###`` sections to a session file than it
+    removes, where the file's day is before the commit's. A reworded heading is one out and one in, and is no new
+    section; any other line (the ``Continued in:`` line, a fix inside a section) is no section at all. With ``read``,
+    a heading inside fenced code or a comment is no section either, judged on the file as it was on each side of the
+    commit; a file that cannot be read there makes its record unreadable. Without it, fences are not judged.
+
+    A record is unreadable when its first line is not a commit and a committer time, or the time is one no date holds
+    (past year 9999, or past what the platform takes): it is counted, never a crash. A stated limit: a commit that
+    adds one section and removes another nets to nothing, and is not warned. The day is the committer's, so an amend,
+    rebase or cherry-pick after midnight UTC re-dates the commit, and its sections are warned."""
+    crossings: list[Crossing] = []
+    unreadable = candidates = 0
+    for record in log.split("\0")[1:]:
+        lines = record.split("\n")
+        head = lines[0].split(" ")
+        try:
+            if len(head) != 2 or not head[0]:
+                raise ValueError(f"not a commit and a time: {lines[0][:80]!r}")
+            commit, day = head[0], datetime.fromtimestamp(int(head[1]), tz=UTC).date()
+        except (OverflowError, OSError, ValueError):
+            unreadable += 1
+            continue
+        found: list[Crossing] = []
+        readable = True
+        for rel, (added, removed, source) in sorted(_commit_sections(lines[1:], journal_dir).items()):
+            file_day = _session_file_day(rel, journal_dir)
+            if file_day is None or file_day >= day or not added:
+                continue
+            candidates += 1
+            if read is not None:  # the counts are compared only once fenced lines are out: one may hide on either side
+                kept = _outside_fences(read(commit, rel), [number for _, number in added])
+                gone = _outside_fences(read(f"{commit}^", source), removed) if removed else []
+                if kept is None or gone is None:
+                    readable = False
+                    break
+                added = [(title, number) for title, number in added if number in kept]
+                removed = gone
+            if len(added) <= len(removed):
+                continue
+            found.append(Crossing(rel, commit, day, file_day, tuple(title for title, _ in added)))
+        if readable:
+            crossings.extend(found)
+        else:
+            unreadable += 1
+    return crossings, unreadable, candidates
+
+
+def midnight_crossings(log: str, journal_dir: str, read: BlobReader | None = None) -> list[Crossing]:
+    """The crossings of ``midnight_scan``, the count of unreadable records left out."""
+    return midnight_scan(log, journal_dir, read)[0]
+
+
+def journal_midnight(ctx: Context, base: Base, run: GitRunner) -> list[str]:
+    """Warnings for the branch's own commits that add a section to a journal file dated before the commit's UTC day
+    (#315): a session that went on past midnight UTC and kept writing to the day before's file.
+
+    A warning, never a finding: the run's verdict does not change, and nothing it reads can make it raise. Only the
+    commits from the base to ``HEAD`` are read, merges left out, so lines already on the default branch are never
+    asked about (they are never moved). Silent with the journal module off. With no base, or a git that cannot be run
+    or fails, it prints one line saying it could not tell, and stands down; records it cannot read are counted in one
+    line, and the rest are still read."""
+    if not ctx.module_on("journal"):
+        return []
+    if base.ref is None:
+        return [f"{MIDNIGHT}: skipped: could not tell: {base.note or 'no base'}"]
+    try:
+        argv = ["git", "-C", str(ctx.root), *_MIDNIGHT_LOG, f"{base.ref}..HEAD", "--", ctx.docs.journal_dir]
+        code, out, err = run(argv)
+    except OSError as e:
+        return [f"{MIDNIGHT}: skipped: could not tell: git could not be run ({type(e).__name__}: {e})"]
+    if code != 0:
+        return [f"{MIDNIGHT}: skipped: could not tell: git log failed (exit {code}): {err.strip()[:200]}"]
+
+    def read(rev: str, rel: str) -> str | None:
+        try:
+            code, text, _ = run(["git", "-C", str(ctx.root), "cat-file", "blob", f"{rev}:{rel}"])
+        except OSError:
+            return None
+        return text if code == 0 else None
+
+    log = out.replace("\r\n", "\n")
+    crossings, unreadable, candidates = midnight_scan(log, ctx.docs.journal_dir, read)
+    _LOGGER.info(
+        f"{MIDNIGHT}: read {log.count(chr(0))} commit(s) from {base.ref}..HEAD: {candidates} candidate(s), "
+        f"{len(crossings)} warned, {unreadable} unreadable"
+    )
+    lines = [
+        f"{MIDNIGHT}: warning: {c.rel}: commit {c.commit[:12]} on {c.day.isoformat()} (UTC) adds the section "
+        f"{', '.join(f'`{t}`' for t in c.titles)} to the file for {c.file_day.isoformat()}: a session that crosses "
+        "midnight UTC closes the earlier file with `**Continued in:**` and opens `YYYY-MM-DD-<login>-HHMM.md` with "
+        "`**Preceded by:**` (journal.md); lines already merged are never moved"
+        for c in crossings
+    ]
+    if unreadable:
+        lines.append(f"{MIDNIGHT}: could not tell: {unreadable} record(s) of the git log unreadable")
+    return lines
 
 
 def check_ticket_kept(ctx: Context) -> list[Finding]:
@@ -3443,6 +4014,652 @@ def check_adr_refs(ctx: Context) -> list[Finding]:
     return findings
 
 
+# -------------------------------------------------------------------------
+# the pipeline's best (the design *Tickets take the pipeline's best*, 1.1 to 1.6). A ticket written before the change
+# has none of the new lines and passes every rule below: each fails only on a line that exists, and a rule that reads
+# a missing line (``ticket-proof``, ``ticket-question``, a ``State`` that opens with no status) holds a ticket in the
+# new form only (``Ticket.new_form``). On an old ticket a free-text ``State`` is a warning (``ticket_status_warnings``).
+_LEVEL_ONE_OR_TWO_RE = re.compile(r" {0,3}#{1,2}(?:[ \t]|$)")
+#: The roster logins a ``Question`` opens with, then a colon: who answers it.
+_QUESTION_RE = re.compile(rf"^(?P<logins>@{fc.LOGIN_PATTERN}(?:,[ \t]*@{fc.LOGIN_PATTERN})*)[ \t]*:[ \t]*\S")
+
+
+def question_of(ticket: Ticket) -> tuple[tuple[str, ...], str] | None:
+    """Who a ticket's ``Question`` asks (their logins, as written) and the question after the colon; ``None`` when it
+    has no ``Question`` or one that names no one (``ticket-question``'s finding)."""
+    value = ticket.lines.get("Question", "").strip()
+    match = _QUESTION_RE.match(value)
+    if match is None:
+        return None
+    logins = tuple(part.strip()[1:] for part in match.group("logins").split(","))
+    return logins, value[match.end("logins") :].lstrip(" \t")[1:].strip()
+
+
+def section_lines(text: str, heading: str) -> list[tuple[int, str]] | None:
+    """The prose lines of a ticket's body section ``heading`` (``## Activity log``), up to the next heading of level one
+    or two, with their numbers; ``None`` when the ticket has no such section."""
+    found: list[tuple[int, str]] | None = None
+    for number, line in prose_lines(text)[0]:
+        if found is None:
+            if line.startswith("## ") and _heading_matches(line, heading):
+                found = []
+            continue
+        if _LEVEL_ONE_OR_TWO_RE.match(line):
+            break
+        found.append((number, line))
+    return found
+
+
+def activity_log(text: str) -> tuple[str, ...] | None:
+    """A ticket's activity-log lines, blank lines left out and trailing white space removed; ``None`` with no log."""
+    lines = section_lines(text, LOG_HEADING)
+    return None if lines is None else tuple(line.rstrip() for _, line in lines if line.strip())
+
+
+def _ticket_links(ctx: Context, rel: str, value: str, what: str) -> tuple[list[str], list[str]]:
+    """The ticket files a ``what`` line links from ``rel``, and what is wrong with the line: a link that reaches no
+    ticket on the board, a URL, an undefined reference, or no link at all. Read as ``waits-on`` reads its line."""
+    tickets = set(ticket_files(ctx))
+    destinations, undefined = _wait_destinations(value, ctx.text(rel))
+    problems = [f"{what} [{label[:60]}], which is nothing the board has" for label in undefined]
+    if not destinations and not undefined:
+        problems.append(f"{what} {value[:60]!r}, which links nothing the board has")
+    targets: list[str] = []
+    for destination in destinations:
+        path = unquote(destination.strip().split("#")[0].split("?")[0].strip())
+        if _URL_RE.match(path):
+            problems.append(f"{what} {path[:60]}: a URL is not a ticket, so nothing the board has")
+            continue
+        target = _resolve(rel, path)
+        if target not in tickets or target not in ctx.texts:
+            problems.append(f"{what} {path[:60]}, which is nothing the board has")
+            continue
+        targets.append(target)
+    return targets, problems
+
+
+def _new_tickets(ctx: Context) -> list[Ticket]:
+    """Every readable ticket file of a board in directory form, read; none for a hand-kept board."""
+    if not ctx.board_is_directory:
+        return []
+    return [read_ticket(ctx, rel) for rel in ticket_files(ctx) if rel in ctx.texts]
+
+
+def _free_text_detail(ticket: Ticket) -> str:
+    word = _STATUS_FOR_SECTION.get(ticket.section, "Draft")
+    return (
+        f"`State` opens with no ticket status ({ticket.state[:40]!r}): write one of {', '.join(TICKET_STATUSES)} "
+        f"first, `{word}` here, and the free text after it"
+    )
+
+
+def check_ticket_status(ctx: Context) -> list[Finding]:
+    """A ticket's ``State`` opens with a ticket status that fits its section (``TICKET_STATUSES``).
+
+    A gate is not read: it closes by a person's decision, in place. ``Landed`` outside *Now* is ``board-state``'s
+    finding, not a second one here. A ``State`` that opens with no status fails on a ticket in the new form; on a ticket
+    written before the change it is a warning (``ticket_status_warnings``), which prints and does not fail the run.
+    """
+    findings: list[Finding] = []
+    for ticket in _new_tickets(ctx):
+        if ticket.section not in BOARD_SECTIONS or ticket.section == "gate" or not ticket.state:
+            continue
+        status = ticket.status
+        if status is None:
+            if ticket.new_form:
+                findings.append(Finding("ticket-status", ticket.rel, _free_text_detail(ticket)))
+            continue
+        if status != "Landed" and ticket.section not in TICKET_STATUSES[status]:
+            fits = ", ".join(TICKET_STATUSES[status])
+            findings.append(
+                Finding(
+                    "ticket-status",
+                    ticket.rel,
+                    f"`State` opens with {status}, which fits {fits}, not {ticket.section}: change the Section or the "
+                    "status",
+                )
+            )
+    return findings
+
+
+def ticket_status_warnings(ctx: Context) -> list[str]:
+    """One line for each ticket written before the change whose ``State`` opens with no ticket status. A warning, not a
+    finding: it passes for this release, and names the word to write."""
+    return [
+        f"ticket-status: warning: {ticket.rel}: {_free_text_detail(ticket)} (it passes for one release, and fails "
+        "from the release after the one that brings ticket statuses)"
+        for ticket in _new_tickets(ctx)
+        if ticket.section in BOARD_SECTIONS
+        and ticket.section != "gate"
+        and ticket.state
+        and ticket.status is None
+        and not ticket.new_form
+    ]
+
+
+#: The option that prints ``ticket_status_warnings`` one line a ticket; the ordinary run prints their count.
+TICKET_STATUS_LIST = "--ticket-status-list"
+
+
+def ticket_status_summary(warnings: list[str]) -> list[str]:
+    """The ordinary run's one line for ``ticket_status_warnings``: how many tickets, and the command that lists them; no
+    line when there are none. One line each made the template's own board print 82 (the owner, 2026-12-07)."""
+    if not warnings:
+        return []
+    count = len(warnings)
+    noun = "ticket" if count == 1 else "tickets"
+    return [
+        f"ticket-status: warning: {count} {noun} written before ticket statuses open `State` with free text; each "
+        "passes for one release, and fails from the release after the one that brings ticket statuses. The list, "
+        f"with the status each should open with: uv run python tools/check_docs.py {TICKET_STATUS_LIST}"
+    ]
+
+
+def _cycles(graph: Mapping[str, list[str]]) -> list[list[str]]:
+    """Each cycle of ``graph`` once, as the path from its least node back to it (``a -> b -> a``)."""
+    found: dict[frozenset[str], list[str]] = {}
+    state: dict[str, int] = {}  # 1: on the path; 2: done
+
+    def visit(node: str, path: list[str]) -> None:
+        state[node] = 1
+        path.append(node)
+        for nxt in graph.get(node, []):
+            if state.get(nxt) == 1:
+                cycle = path[path.index(nxt) :]
+                start = cycle.index(min(cycle))
+                ordered = cycle[start:] + cycle[:start]
+                found.setdefault(frozenset(ordered), [*ordered, ordered[0]])
+            elif nxt not in state:
+                visit(nxt, path)
+        path.pop()
+        state[node] = 2
+
+    for node in sorted(graph):
+        if node not in state:
+            visit(node, [])
+    return sorted(found.values())
+
+
+def check_ticket_depends(ctx: Context) -> list[Finding]:
+    """A ticket's ``Depends on`` line links tickets on the board, the dependencies form no cycle, and a ticket that has
+    started (``STARTED_STATUSES``) has every dependency Landed.
+
+    ``Depends on`` is execution order: this cannot start before that has landed. It is not ``Waits on`` (a decision
+    that changes when the other lands), and a ticket may carry both. Links are read as ``waits-on`` reads its line.
+    """
+    findings: list[Finding] = []
+    graph: dict[str, list[str]] = {}
+    for ticket in _new_tickets(ctx):
+        value = ticket.lines.get("Depends on")
+        if value is None:
+            continue
+        targets, problems = _ticket_links(ctx, ticket.rel, value, "depends on")
+        findings += [Finding("ticket-depends", ticket.rel, problem) for problem in problems]
+        graph[ticket.rel] = targets
+        if ticket.status not in STARTED_STATUSES:
+            continue
+        for target in targets:
+            awaited = read_ticket(ctx, target)
+            if awaited.status != "Landed":
+                findings.append(
+                    Finding(
+                        "ticket-depends",
+                        ticket.rel,
+                        f'is {ticket.status} before "{awaited.title[:60]}" landed ({awaited.state[:40]}): a dependency '
+                        "is Landed before the work starts",
+                    )
+                )
+    for cycle in _cycles(graph):
+        shown = " -> ".join(f"`{ticket_id(rel)}`" for rel in cycle)
+        findings.append(Finding("ticket-depends", cycle[0], f"`Depends on` forms a cycle: {shown}"))
+    return findings
+
+
+def check_ticket_criteria(ctx: Context) -> list[Finding]:
+    """A Landed ticket has no unticked item in its ``## Acceptance criteria`` section; an item that says why it was not
+    done, as ``(not done: reason)``, passes, as in a plan (``landed-docs``)."""
+    findings: list[Finding] = []
+    for ticket in _new_tickets(ctx):
+        if ticket.status != "Landed":
+            continue
+        lines = section_lines(ctx.text(ticket.rel), CRITERIA_HEADING)
+        for number in _unticked_items(lines or []):
+            findings.append(
+                Finding(
+                    "ticket-criteria",
+                    f"{ticket.rel}:{number}",
+                    "a Landed ticket with an unticked acceptance criterion: tick it, say `(not done: reason)`, or "
+                    "the ticket has not landed",
+                )
+            )
+    return findings
+
+
+def check_ticket_proof(ctx: Context) -> list[Finding]:
+    """A Landed ticket in the new form names its proof of done in a ``Proof`` line: a test, a check, a document's
+    status, a measurement."""
+    return [
+        Finding(
+            "ticket-proof",
+            ticket.rel,
+            "a Landed ticket with no `**Proof:**` line: name the evidence that it is done (a test, a check, a status)",
+        )
+        for ticket in _new_tickets(ctx)
+        if ticket.status == "Landed" and ticket.new_form and "Proof" not in ticket.lines
+    ]
+
+
+def check_ticket_question(ctx: Context) -> list[Finding]:
+    """A ``Question`` line opens with the login of who answers (``@login: the question``), on the roster when there is
+    one; a Blocked ticket in the new form carries one, because a block nobody is asked to lift stays."""
+    logins = {person.login.lower() for person in ctx.people}
+    findings: list[Finding] = []
+    for ticket in _new_tickets(ctx):
+        question = ticket.lines.get("Question")
+        if question is None:
+            if ticket.status == "Blocked" and ticket.new_form:
+                findings.append(
+                    Finding(
+                        "ticket-question",
+                        ticket.rel,
+                        "a Blocked ticket with no `**Question:**` line: ask it, naming who answers (`@login: ...`)",
+                    )
+                )
+            continue
+        match = _QUESTION_RE.match(question.strip())
+        if match is None:
+            findings.append(
+                Finding(
+                    "ticket-question",
+                    ticket.rel,
+                    "`Question` names no one: open it with who answers and a colon (`@login: which layout?`)",
+                )
+            )
+            continue
+        named = [part.strip()[1:] for part in match.group("logins").split(",")]
+        off = [login for login in named if logins and login.lower() not in logins]
+        if off:
+            findings.append(
+                Finding(
+                    "ticket-question",
+                    ticket.rel,
+                    f"`Question` asks @{off[0]}, who is not on the roster ([[people]] in framework.toml)",
+                )
+            )
+    return findings
+
+
+def _log_day(line: str) -> str | None:
+    """The real day that opens an activity-log line, or ``None``."""
+    match = _LOG_DAY_RE.match(line)
+    return match.group(1) if match is not None and fc.is_day(match.group(1)) else None
+
+
+def _log_time(line: str) -> str | None:
+    """The ``HH:MM`` after an activity-log line's day, when it is a real time; ``None`` otherwise."""
+    match = _LOG_TIME_RE.match(line)
+    if match is None or int(match.group(2)) > 23 or int(match.group(3)) > 59:
+        return None
+    return f"{match.group(2)}:{match.group(3)}"
+
+
+def _log_before(first: str, second: str) -> bool:
+    """Whether activity-log line ``first`` is later than ``second`` by what both say: the day, then, on one day, the
+    time when both have one. Each must have a real day (``_log_day``)."""
+    day_one, day_two = _log_day(first), _log_day(second)
+    assert day_one is not None and day_two is not None
+    if day_one != day_two:
+        return day_one > day_two
+    time_one, time_two = _log_time(first), _log_time(second)
+    return time_one is not None and time_two is not None and time_one > time_two
+
+
+def log_fault(old: tuple[str, ...], new: tuple[str, ...]) -> str | None:
+    """What is wrong with ``new`` as a later copy of the activity log ``old``, or ``None``.
+
+    Every line of ``old`` is in ``new``, unedited and in its order (matched as early as it can be). A line ``new``
+    adds after the last of them is free; one added among them, as when the base took a line while the branch added
+    its own and the two were merged by time (issue 478), has a real day, no earlier than the nearest base line before
+    it that has a day and no later than the nearest one after it; on that same day, its time is no earlier or later
+    than theirs when both have one. A copy of a base line is a new line, placed by its day like any other."""
+    at: list[int] = []
+    for index, line in enumerate(old):
+        start = at[-1] + 1 if at else 0
+        found = next((i for i in range(start, len(new)) if new[i] == line), None)
+        if found is None:
+            return (
+                f"activity-log line {index + 1} on the base was edited, removed or moved ({line[:80]!r}): the log is "
+                "append-only, so a correction is a new line at its end"
+            )
+        at.append(found)
+    kept = set(at)
+    for i in range(at[-1] if at else 0):
+        if i in kept:
+            continue
+        before = next((new[j] for j in reversed(at) if j < i and _log_day(new[j]) is not None), None)
+        after = next((new[j] for j in at if j > i and _log_day(new[j]) is not None), None)
+        if (
+            _log_day(new[i]) is None
+            or (before is not None and _log_before(before, new[i]))
+            or (after is not None and _log_before(new[i], after))
+        ):
+            return (
+                f"activity-log line {i + 1} ({new[i][:80]!r}) sits among the base's lines out of day order: the log "
+                "is append-only, so a new line goes at its end, or among the base's lines by its day"
+            )
+    return None
+
+
+def check_ticket_log(ctx: Context) -> list[Finding]:
+    """A ticket's ``## Activity log`` is append-only: every line it has on the base (``ctx.base_logs``) is still there,
+    unedited and in its order, and a new line comes after them or among them by its day (``log_fault``). With no base
+    the check finds nothing, and ``main`` says why. A ticket gone from the tree is ``ticket-kept``'s finding."""
+    if ctx.base_logs is None:
+        return []
+    findings: list[Finding] = []
+    for rel, old in sorted(ctx.base_logs.items()):
+        if rel not in ctx.texts:
+            continue
+        fault = log_fault(old, activity_log(ctx.text(rel)) or ())
+        if fault is not None:
+            findings.append(Finding("ticket-log", rel, fault))
+    return findings
+
+
+# ---- where it stopped (ticket-stopped)
+#: A line of the *Where it stopped* section, ``- **Label:** value``, the colon inside or outside the bold (P-71); unlike
+#: ``_TICKET_LINE_RE`` a label may hold a hyphen (``Half-built``).
+_STOPPED_LINE_RE = re.compile(r"^[-*+][ \t]+\*\*(?P<label>[A-Za-z][A-Za-z -]*?)(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
+#: An activity-log line's day: the ``YYYY-MM-DD`` that opens it, after its list marker.
+_LOG_DAY_RE = re.compile(r"^[-*+][ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})(?![0-9])")
+#: An activity-log line's day and the ``HH:MM`` after it.
+_LOG_TIME_RE = re.compile(r"^[-*+][ \t]+([0-9]{4}-[0-9]{2}-[0-9]{2})[ \t]+([0-9]{2}):([0-9]{2})(?![0-9])")
+#: The section's labels, in their order, each with what to write when it is empty.
+STOPPED_LABELS = ("Line", "Half-built", "Next")
+_STOPPED_HINTS = {
+    "Line": "the branch and whether it is pushed",
+    "Half-built": "what exists and is not finished, or nothing",
+    "Next": "the first step of whoever picks it up",
+}
+_PR_NUMBER = r"[1-9][0-9]{0,8}"
+#: ``Line``'s forms (the ADR's): ``no branch yet``; `` `<branch>`, pushed `` or ``not pushed``; with ``pushed``, then
+#: ``; #<n>`` or ``; [#<n>](<http or https URL ending /pull/<n>>)``, either optionally followed by `` (draft)``. The
+#: words match in any case.
+_NO_BRANCH_RE = re.compile(r"no[ \t]+branch[ \t]+yet", re.IGNORECASE)
+_STOPPED_BRANCH_RE = re.compile(
+    r"`(?P<branch>[^`]*)`[ \t]*,[ \t]*(?P<push>pushed|not[ \t]+pushed)"
+    rf"(?:[ \t]*;[ \t]*(?:#(?P<number>{_PR_NUMBER})|\[#(?P<linked>{_PR_NUMBER})\]"
+    rf"\(https?://[^\s()<>]+/pull/(?P<url>{_PR_NUMBER})\))(?P<draft>[ \t]+\(draft\))?)?",
+    re.IGNORECASE,
+)
+#: The number a ``Pull request`` line names: its first ``#<n>`` or ``/pull/<n>``.
+_PULL_REQUEST_NUMBER_RE = re.compile(r"#([0-9]+)|/pull/([0-9]+)")
+
+
+@dataclass(frozen=True)
+class Stopped:
+    """A ticket's *Where it stopped*, read: the branch (``None``: no branch yet), whether it is pushed, the pull request
+    (from the ticket's ``Pull request`` line, else from ``Line``), whether ``Line`` calls it a draft, and the two
+    other values."""
+
+    branch: str | None
+    pushed: bool
+    pull_request: int | None
+    draft: bool
+    half_built: str
+    next: str
+
+
+def log_days(text: str) -> list[str]:
+    """The real days (``fc.is_day``) that open a ticket's activity-log lines, in the log's order; none with no log."""
+    days: list[str] = []
+    for line in activity_log(text) or ():
+        match = _LOG_DAY_RE.match(line)
+        if match is not None and fc.is_day(match.group(1)):
+            days.append(match.group(1))
+    return days
+
+
+def _heading_number(text: str, heading: str) -> int | None:
+    """The line number of the level-two heading ``heading`` in ``text``'s prose, or ``None``."""
+    return next(
+        (n for n, line in prose_lines(text)[0] if line.startswith("## ") and _heading_matches(line, heading)), None
+    )
+
+
+def _stopped_items(lines: list[tuple[int, str]]) -> tuple[list[tuple[str, str]], list[str]]:
+    """The section's labelled lines, each ``(label, value)`` with its continuation lines joined to the value, and the
+    details of the lines that are not one of ``STOPPED_LABELS``."""
+    items: list[tuple[str, str]] = []
+    details: list[str] = []
+    for _, line in lines:
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        if items and (indent >= 2 or line.startswith("\t")):  # continues the item above
+            label, value = items[-1]
+            items[-1] = (label, f"{value.rstrip()} {line.strip()}".strip())
+            continue
+        match = _STOPPED_LINE_RE.match(line)
+        if match is None or match.group("label") not in STOPPED_LABELS:
+            details.append(f"a line that is not **Line:**, **Half-built:** or **Next:**: {line.strip()[:60]}")
+            items.append(("", ""))  # a continuation below belongs to this line, not to the label above it
+            continue
+        items.append((match.group("label"), match.group("value")))
+    return [(label, value) for label, value in items if label], details
+
+
+def _pull_request_number(ticket: Ticket) -> int | None:
+    match = _PULL_REQUEST_NUMBER_RE.search(ticket.lines.get("Pull request", ""))
+    return None if match is None else int(match.group(1) or match.group(2))
+
+
+def where_it_stopped(ticket: Ticket, text: str) -> tuple[Stopped | None, list[str]]:
+    """``ticket``'s ``## Where it stopped`` section read from its ``text``, and the details of the ``ticket-stopped``
+    findings it earns: an empty list is accepted. ``None`` when the section is missing, a label is missing, or ``Line``
+    is out of form. One reader for the check, the view and the page."""
+    lines = section_lines(text, WHERE_HEADING)
+    if lines is None:
+        status = ticket.status or ticket.state[:40]
+        return None, [
+            f"a ticket in flight ({status}) has no `{WHERE_HEADING}`: add it before `{LOG_HEADING}`, with its "
+            "**Line:**, **Half-built:** and **Next:**"
+        ]
+    details: list[str] = []
+    where_at, log_at = _heading_number(text, WHERE_HEADING), _heading_number(text, LOG_HEADING)
+    if where_at is not None and log_at is not None and where_at > log_at:
+        details.append(f"the `{WHERE_HEADING}` section comes after `{LOG_HEADING}`: move it above")
+    items, others = _stopped_items(lines)
+    details += others
+    labels = [label for label, _ in items]
+    values: dict[str, str] = {}
+    for label, value in items:
+        values.setdefault(label, value.strip())
+    for label in STOPPED_LABELS:
+        if labels.count(label) == 0:
+            details.append(f"the `{WHERE_HEADING}` section has no **{label}:** line")
+        elif labels.count(label) > 1:
+            details.append(f"**{label}:** is given twice in `{WHERE_HEADING}`")
+    firsts = list(dict.fromkeys(labels))
+    if firsts != [label for label in STOPPED_LABELS if label in firsts]:
+        details.append(
+            f"the lines are **Line:**, **Half-built:**, **Next:**, in that order; found: {', '.join(labels)}"
+        )
+    for label in STOPPED_LABELS:
+        if label in values and not values[label]:
+            details.append(f"**{label}:** is empty: {_STOPPED_HINTS[label]}")
+    line = values.get("Line", "")
+    branch: str | None = None
+    pushed = draft = False
+    named: int | None = None
+    in_form = bool(line) and _NO_BRANCH_RE.fullmatch(line) is not None
+    if line and not in_form:
+        match = _STOPPED_BRANCH_RE.fullmatch(line)
+        if match is not None:
+            branch = match.group("branch")
+            pushed = match.group("push").lower() == "pushed"
+            linked, url = match.group("linked"), match.group("url")
+            number = match.group("number") or linked
+            in_form = fc.is_branch_name(branch) and (number is None or pushed) and (linked is None or linked == url)
+            named = int(number) if number is not None else None
+            draft = match.group("draft") is not None
+    if line and not in_form:
+        details.append(f"**Line:** is {line[:60]}; write `<branch>`, pushed (or not pushed), or no branch yet")
+    declared = _pull_request_number(ticket)
+    if in_form and named is not None and declared is not None and named != declared:
+        details.append(f"**Line:** names #{named}, and `Pull request` names #{declared}")
+    if not in_form or any(label not in values for label in STOPPED_LABELS):
+        return None, details
+    pull_request = declared if declared is not None else named
+    stopped = Stopped(branch, pushed, pull_request, draft, values["Half-built"], values["Next"])
+    return stopped, details
+
+
+def check_ticket_stopped(ctx: Context) -> list[Finding]:
+    """With ``checks.stream_rules_from`` a day, a ticket in flight (``IN_FLIGHT``) whose newest activity-log day is on
+    or after it carries a sound ``## Where it stopped`` before its log (``where_it_stopped``). A gate and a parent (a
+    ticket whose folder holds children) are not held, nor a ticket with no dated log line; children are. Reads the
+    working tree only: an unreadable ticket file is the ``corpus`` check's."""
+    day = ctx.stream_rules_day
+    if day is None or not ctx.board_is_directory:
+        return []
+    board_dir = ctx.docs.board_dir
+    parents = {_child_folder(rel, board_dir) for rel in ticket_files(ctx)} - {None}
+    findings: list[Finding] = []
+    for ticket in _new_tickets(ctx):
+        if ticket.section == "gate" or ticket.id in parents or ticket.status not in IN_FLIGHT:
+            continue
+        text = ctx.text(ticket.rel)
+        days = log_days(text)
+        if not days or max(days) < day:
+            continue
+        _, details = where_it_stopped(ticket, text)
+        findings += [Finding("ticket-stopped", ticket.rel, detail) for detail in details]
+    return findings
+
+
+def check_ticket_parent(ctx: Context) -> list[Finding]:
+    """A child ticket's ``Parent`` line links its folder's ticket, a ticket outside a folder has no ``Parent``, and a
+    folder named for a ticket id has that ticket beside it."""
+    if not ctx.board_is_directory:
+        return []
+    board_dir = ctx.docs.board_dir
+    findings: list[Finding] = []
+    for rel in _board_entries(ctx):
+        name = posixpath.basename(rel)
+        if (ctx.root / rel).is_dir() and ticket_file_name(f"{name}.md") is not None and not ctx.has(f"{rel}.md"):
+            findings.append(
+                Finding(
+                    "ticket-parent",
+                    rel,
+                    f"a parent's folder with no parent ticket: `{name}.md` is not on the board; write it, or move "
+                    "the children out",
+                )
+            )
+    for ticket in _new_tickets(ctx):
+        parent = _child_folder(ticket.rel, board_dir)
+        value = ticket.lines.get("Parent")
+        if parent is None:
+            if value is not None:
+                findings.append(
+                    Finding(
+                        "ticket-parent",
+                        ticket.rel,
+                        f"a `Parent` line on a ticket outside a folder: a child lives in `{board_dir}/<parent id>/`",
+                    )
+                )
+            continue
+        if value is None:
+            findings.append(
+                Finding("ticket-parent", ticket.rel, f"a child ticket with no `Parent` line: it links `{parent}`")
+            )
+            continue
+        targets, problems = _ticket_links(ctx, ticket.rel, value, "`Parent` is")
+        expected = posixpath.join(board_dir, f"{parent}.md")
+        if problems or targets != [expected]:
+            findings.append(
+                Finding(
+                    "ticket-parent",
+                    ticket.rel,
+                    f"`Parent` does not link its folder's ticket: write [`{parent}`](../{parent}.md)",
+                )
+            )
+    return findings
+
+
+def check_ticket_field(ctx: Context) -> list[Finding]:
+    """A declared line (``[[ticket_field]]``) is in a section its declaration names and holds its form; ``Kind`` is a
+    core kind or a declared one; ``Pull request`` names one; ``Proof``, ``Rules`` and ``Tests`` are not empty.
+
+    A line nothing declares is refused by the ``board`` check, as before; so is a declared line whose module is off.
+    """
+    logins = {person.login.lower() for person in ctx.people}
+    kinds = ctx.schema.kind_names
+    findings: list[Finding] = []
+    for ticket in _new_tickets(ctx):
+        if ticket.section not in BOARD_SECTIONS:
+            continue
+        for name, value in ticket.lines.items():
+            declared = ctx.schema.field(name)
+            if declared is not None:
+                if ticket.section not in declared.sections:
+                    findings.append(
+                        Finding(
+                            "ticket-field",
+                            ticket.rel,
+                            f"`{name}` is not allowed on a {ticket.section} ticket: {declared.module} declares it for "
+                            f"{', '.join(declared.sections)}",
+                        )
+                    )
+                problem = ts.form_problem(declared, value, logins)
+                if problem is not None:
+                    findings.append(Finding("ticket-field", ticket.rel, problem))
+            elif name in ("Proof", "Rules", "Tests") and not value.strip():
+                findings.append(Finding("ticket-field", ticket.rel, f"`{name}` is empty: write it, or leave it out"))
+        kind = ticket.lines.get("Kind")
+        if kind is not None and kind.strip().lower() not in kinds:
+            findings.append(
+                Finding("ticket-field", ticket.rel, f"`Kind` is {kind.strip()[:40]!r}, not one of {', '.join(kinds)}")
+            )
+        pull = ticket.lines.get("Pull request")
+        if pull is not None and not _PR_REF_RE.search(pull):
+            findings.append(
+                Finding("ticket-field", ticket.rel, "`Pull request` names no pull request (`#N` or a `/pull/N` link)")
+            )
+    return findings
+
+
+def read_base_logs(root: Path, ref: str, board_dir: str, run: GitRunner) -> dict[str, tuple[str, ...]]:
+    """The activity-log lines of every ticket file under ``board_dir`` that has one at ``ref``, by path: one
+    ``git grep`` finds the files, one ``git show`` reads each. None found is an empty mapping; a git failure is a
+    ``BaseError``, as a base that cannot be read is for ``ticket-kept``."""
+
+    def git(*args: str) -> tuple[int, str, str]:
+        return run(["git", "-C", str(root), *args])
+
+    try:
+        code, out, err = git("grep", "-l", "-e", f"^{LOG_HEADING}", ref, "--", f"{board_dir}/")
+        if code == 1:
+            return {}
+        if code != 0:
+            raise BaseError(f"git grep for activity logs at {ref} failed (exit {code}): {err.strip()[:200]}")
+        logs: dict[str, tuple[str, ...]] = {}
+        for line in out.splitlines():
+            path = line[len(ref) + 1 :] if line.startswith(f"{ref}:") else line
+            if not path.endswith(".md"):
+                continue
+            code, text, err = git("show", f"{ref}:{path}")
+            if code != 0:
+                raise BaseError(f"git show {ref}:{path} failed (exit {code}): {err.strip()[:200]}")
+            found = activity_log(text)
+            if found:
+                logs[path] = found
+    except OSError as e:
+        raise BaseError(f"git failed reading the activity logs at {ref} ({type(e).__name__}: {e})") from e
+    _LOGGER.info(f"ticket-log: {len(logs)} ticket(s) with an activity log at {ref}")
+    return logs
+
+
 def check_nested_instructions(ctx: Context) -> list[Finding]:
     """Only the repository root may hold an instruction file (``CLAUDE.md``, ``CLAUDE.local.md``, ``GEMINI.md``,
     ``AGENTS.md``).
@@ -3497,6 +4714,15 @@ CHECKS: dict[str, Check] = {
     "ticket-ref": check_ticket_ref,
     "landed-docs": check_landed_docs,
     "ticket-kept": check_ticket_kept,
+    "ticket-status": check_ticket_status,
+    "ticket-depends": check_ticket_depends,
+    "ticket-criteria": check_ticket_criteria,
+    "ticket-proof": check_ticket_proof,
+    "ticket-question": check_ticket_question,
+    "ticket-log": check_ticket_log,
+    "ticket-stopped": check_ticket_stopped,
+    "ticket-parent": check_ticket_parent,
+    "ticket-field": check_ticket_field,
     "handoff": check_handoff,
     "glossary-row": check_glossary_row,
     "terms": check_terms,
@@ -3525,9 +4751,10 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     args = list(sys.argv[1:] if argv is None else argv)
     verbose = "-v" in args
     report = "--exempt-report" in args
-    args = [a for a in args if a not in ("-v", "--exempt-report")]
+    listing = TICKET_STATUS_LIST in args
+    args = [a for a in args if a not in ("-v", "--exempt-report", TICKET_STATUS_LIST)]
     if len(args) > 1 or any(a.startswith("-") for a in args):
-        print("usage: check_docs.py [-v] [--exempt-report] [root]", file=sys.stderr)
+        print(f"usage: check_docs.py [-v] [--exempt-report] [{TICKET_STATUS_LIST}] [root]", file=sys.stderr)
         return 2
     log_setup.configure(verbose)
     root = Path(args[0]) if args else Path(__file__).resolve().parent.parent
@@ -3539,9 +4766,13 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
     except fc.ConfigError as e:
         print(f"docs check: cannot run: {e}", file=sys.stderr)
         return 2
-    if report:  # it reads the list and says what it found: no finding, no verdict, nothing written
-        for line in exempt_report(ctx):
+    if report or listing:  # each reads and says what it found: no finding, no verdict, nothing written
+        for line in exempt_report(ctx) if report else []:
             print(line)
+        if listing:
+            found = ticket_status_warnings(ctx)
+            for line in found or ["ticket-status: no ticket opens its State with free text"]:
+                print(line)
         return 0
     try:
         base = read_base(root, ctx.docs.board_dir, os.environ if env is None else env, run_git if git is None else git)
@@ -3558,17 +4789,28 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         print(f"ticket-kept: skipped: {base.note}")
     else:
         _LOGGER.info(f"ticket-kept: {len(base.tickets)} ticket(s) on the base, {base.note}")
+    base_logs: dict[str, tuple[str, ...]] | None = None
+    if ctx.board_is_directory and base.tickets is not None and base.ref is not None:
+        try:
+            base_logs = read_base_logs(root, base.ref, ctx.docs.board_dir, run_git if git is None else git)
+        except BaseError as e:
+            print(f"docs check: cannot run: {e}", file=sys.stderr)
+            return 2
+    elif ctx.board_is_directory:
+        print(f"ticket-log: skipped: {base.note or 'no base'}")
     ctx = replace(
         ctx,
         base_tickets=base.tickets,
         branch_changed=base.changed,
         branch_authors=base.authors,
         branch_staged=base.staged,
+        base_logs=base_logs,
     )
     findings = run(ctx)
     for finding in findings:
         print(finding)
-    for warning in exemption_warnings(ctx):
+    midnight = journal_midnight(ctx, base, run_git if git is None else git)
+    for warning in (*exemption_warnings(ctx), *ticket_status_summary(ticket_status_warnings(ctx)), *midnight):
         print(warning)
     if findings:
         print(f"docs check: {len(ctx.files)} files, {len(findings)} finding(s)")

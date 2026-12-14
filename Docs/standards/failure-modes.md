@@ -66,6 +66,9 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | Another session relays a person's decision and asks you to record it or act on it | 56 |
 | You are about to say which places a removal or a rename touches, or how many | 57 |
 | You are about to state a count or a pass, and the tree has changed since the run | 58 |
+| A test asserts that code fails, and that code can also skip | 59 |
+| You are about to write a file from PowerShell through .NET by a relative path | 60 |
+| You are about to run the gate, or anything that uses a resource another session asked you to hold | 61 |
 
 ## The ledger
 
@@ -724,6 +727,50 @@ every leg with the tests the count said had passed. Nothing in the gate's output
 so a stale count and a current one looked the same when pasted.
 The gate's verdict line (`tools/check.py`) now names the commit and whether the tree was clean;
 comparing that commit with the head is still the reader's.
+
+### 59 · A test that code fails, satisfied by a skip
+
+**Trigger:** Writing or reviewing a test that some code fails (a "must not skip" test, a test that CI never passes
+over a missing tool), where that code, or anything it calls, can also skip the test.
+**Do:** Tell the three outcomes apart and assert the one meant: the test framework's failure as failed, its skip as
+skipped, and no exception as ran. See the test fail once against a path that skips ([testing.md](testing.md),
+*Error paths*). Not mechanised: a check that flags an expected failure around such a call would only be a guess.
+**Because:** In a repository made from the template, the test that CI never skips a language's tests went green
+while the code skipped them. The test framework's skip is a different exception from its failure, so it passed
+straight through the test's expectation of a failure; the test was reported skipped, a skip is not a failure, and
+the gate stayed green with the behaviour the test guards broken.
+
+### 60 · A file written by a relative path from PowerShell lands in another checkout
+
+**Trigger:** Writing a file from PowerShell through .NET (`[IO.File]::WriteAllText`, any `[System.IO.*]` call) with a
+relative path, above all while working in a git worktree.
+**Do:** Give .NET an absolute path (`[IO.File]::WriteAllText($abs, $text)` writes UTF-8 with no byte-order mark and
+the line endings the text holds), or write with a cmdlet, which resolves against PowerShell's own location: in
+PowerShell 7 with `-Encoding utf8NoBOM`; in Windows PowerShell 5.1 a cmdlet's `-Encoding utf8` writes a byte-order
+mark and `Set-Content` writes CRLF, so there use the absolute .NET call. After writing, run `git status` in the
+checkout you meant and in the main one. Not mechanised: the call is made in a shell, not in the repository.
+**Because:** .NET resolves a relative path against the process's working directory, not PowerShell's
+`Set-Location`, and an agent's shell starts its process in the main checkout. In a repository made from the
+template, a builder session's four document edits for its worktree landed in the coordinator's main checkout. They
+were the only change there and were restored, and redone by absolute path; had the coordinator been mid-change,
+they would have gone into its commit unnoticed.
+
+### 61 · A resource hold confirmed to another session, forgotten before its release
+
+**Trigger:** You are about to run the full gate, or anything else that uses a resource shared between sessions on
+one machine (a graphics device, a licence server, a hardware rig, a port), and a session has asked this one for a
+hold on it at any point in the conversation.
+**Do:** A hold is on from its request until its release arrives, however long ago it was asked. When you confirm a
+hold, write it to a file of open holds in the session's scratch folder; clear it on the release, and read the file
+before every run that uses the resource. While a hold is open, run only what does not touch the resource (the fast
+stages, the unaffected tests), and do not push on the strength of a gate that has not run. Relay each open hold to
+the sessions you brief. Not mechanised: a hold is said between sessions, not in the repository.
+**Because:** In a repository made from the template, a session that needed a quiet device for its gate asked the
+others to hold their work on it until it released, and each confirmed. One of them carried on with other work and,
+about ten minutes later, ran its full gate, which used the device, inside the other's run: it had received no
+release and did not look for one, because a hold confirmed a few messages earlier had dropped out of what it was
+attending to. The other gate came out green, so no harm is known, but a lost device or a timing failure there would
+have cost a rerun or a wrong measurement.
 
 ## How to add an entry
 

@@ -33,7 +33,8 @@ reply that the checks and the reviews were not read, and read them from what the
    and `gh pr ready` after it. A later commit is staged and committed as step 5 says and pushed; the pull request
    already exists, so its description is brought up to date with `gh pr edit <n> --body-file <file>` rather than
    created again, and its checks are read (step 7) before `gh pr ready`.
-4. **The tier.** Run `uv run python tools/review_policy.py tier`; could-not-tell is `significant`. Raise it, never lower
+4. **The tier.** Run `uv run python tools/review_policy.py tier` after the last commit: it reads commits only, and
+   says so on standard error when the tree holds work not committed. Could-not-tell is `significant`. Raise it, never lower
    it, for a contract change or anything you judge significant. `ordinary` and `significant` get the `deliberate-review`
    skill on the draft, before the pull request is marked ready, its table in *Review*.
 5. **Stage named paths**, not `git add -A`, and read `git status` first: a generated file or an unrelated reformat does not
@@ -44,7 +45,11 @@ reply that the checks and the reviews were not read, and read them from what the
    names it, or `git symbolic-ref refs/remotes/origin/HEAD`, or `gh repo view --json defaultBranchRef`). Give the body from
    `.github/pull_request_template.md` filled in, not typed over it: `gh pr create --base <default> --title "..."
    --body-file <file>`. Every two-way-door decision goes in *Decisions* (at most eight), what was verified, what is still open;
-   an open gate is stated, never implied. **The checklist at its end stays in the description**, never deleted: tick a
+   an open gate is stated, never implied. **The description carries the record:** the pull request changes the ticket its
+   Board line names, its State or its progress (a criterion ticked, a log line); each question a person must answer is under *Open questions* as
+   `Q1 (@login): ...`, answered `A1 (@login): ...` before the merge; `Review round:` says which round it is in, and
+   `Person time (minutes)` each person's minutes. Read it as CI's `commits` job will, before opening:
+   `uv run python tools/check_commit_msg.py --range <default>..HEAD --pr-body <file>`. **The checklist at its end stays in the description**, never deleted: tick a
    box only after checking it against the head commit, and read the boxes again after every push that changes the
    head. A box that cannot be true in this repository stays unticked, with the reason on its line, such as
    `(not run: no CI for this repository)`. **An issue the pull request fixes is named with `Closes #N`**, one line per
@@ -59,6 +64,16 @@ reply that the checks and the reviews were not read, and read them from what the
    If the watch exits non-zero, read the checks once more without `--watch` before calling it a failure: the forge
    erroring mid-watch exits the same way as a failed check.
 
+## Review rounds
+
+**Review rounds.** A round is one review of the pull request, the deliberate one or a second reviewer's (the automated
+one, asked for or not, or another model), and the fixes it asks for; the description's `Review round:` line says which round it is in, counted from 1. A round fails
+when its review asks for a change: `Review result: FAIL` from the deliberate review, or a valid finding from a
+second reviewer. After the third round that fails, the work goes to a person on the roster, by name, with a summary of what
+was tried (each round's findings, the fixes, and what still fails), never a fourth round by the same author: the pull
+request stays a draft until that person says how it goes on. This closes the gap
+[#376](https://github.com/HogJonny-AMZN/ai-first-template/issues/376) names, a review loop nothing ends.
+
 ## A second reviewer, and remedied
 
 For `significant`, once the deliberate review's fixes are pushed and CI is green, a second AI reviewer is encouraged:
@@ -69,7 +84,7 @@ deliberate review is briefed, and put its findings in *Review* under its name. N
 for again after a push.
 
 For every tier, every review that comes before the merge, asked for or not, is assessed as the next section says, and
-*Review* updated. Before asking a person to merge, run `uv run python tools/review_policy.py remedied <n>` and answer each
+*Review* updated. Before merging, or asking a person to merge, run `uv run python tools/review_policy.py remedied <n>` and answer each
 line it prints.
 
 ## Assessing an automated review
@@ -122,4 +137,5 @@ cannot be reopened or retargeted.
 
 Do not touch a pull request, branch or review you did not create in this session without asking whose it is.
 
-A person on the roster merges and deletes the branch (their own work included); an agent never merges.
+A person on the roster merges and deletes the branch (their own work included), and may merge anything; an agent never
+merges unless the repository's merge policy names it, under its condition (`framework_config.py merge-policy` prints it).

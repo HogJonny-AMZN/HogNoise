@@ -374,7 +374,7 @@ flowchart LR
 | **PR decisions table** (`decisions-table`) | artifact | HS | The PR section listing each two-way decision with its alternative, reason and cost to reverse. |
 | **Decision backstop** (`decision-backstop`) | rule | HS | More than eight logged decisions means split the PR or stop for review. |
 | **Pending-review queue** (`pending-review`) | artifact | S | A queue of two-way decisions made outside a PR, failing the build above a threshold. |
-| **The merge is the review** (`owner-merges`) | rule | HLS | A person on the roster merges, their own work included, and reads the decisions table; the assistant never merges; a decision not in the table was not reviewed. |
+| **The merge is the review** (`owner-merges`) | rule | HLS | A person on the roster merges, their own work included, and reads the decisions table; the assistant never merges unless the repository's merge policy names it, under its condition; a decision not in the table was not reviewed. |
 | **Significant increment** (`significant-increment`) | concept | HS | A pull request whose review tier is significant (200 or more changed lines by hand, a new tool, or raised by a person): the deliberate review, and a second AI reviewer encouraged. |
 
 ## Rule: The standing rules, the vocabulary and the failure ledger

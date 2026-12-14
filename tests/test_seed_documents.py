@@ -46,6 +46,12 @@ LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 STATUS_WORDS = ("Proposed", "Accepted", "Living", "Superseded", "Abandoned")
 
 
+def _no_harness(argv: list[str], cwd: Path) -> None:
+    """init's harness probe answered by no command, as on a machine with none: the payload's list is kept. A test
+    never runs the machine's own harness commands."""
+    return None
+
+
 @pytest.fixture(scope="module")
 def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     base = tmp_path_factory.mktemp("made")
@@ -53,7 +59,7 @@ def made(tmp_path_factory: pytest.TempPathFactory) -> Path:
     answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
     target = base / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today=TODAY) == 0
+    assert ini.main(argv, source=ROOT, today=TODAY, probe=_no_harness) == 0
     return target
 
 
@@ -233,7 +239,9 @@ def test_a_repository_made_with_a_linked_module_off_is_refused(tmp_path: Path, m
     text = (ROOT / "framework.toml").read_text(encoding="utf-8").replace(f'{module} = "on"', f'{module} = "off"')
     (target / "framework.toml").write_text(text, encoding="utf-8")
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today=TODAY) == 1  # the seeds link to its files; no broken links are made
+    assert (
+        ini.main(argv, source=ROOT, today=TODAY, probe=_no_harness) == 1
+    )  # the seeds link to its files; no broken links are made
     assert not (target / "AGENTS.md").exists()
 
 
@@ -242,13 +250,13 @@ def test_making_the_repository_again_on_another_day_changes_nothing(tmp_path: Pa
     answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
     target = tmp_path / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today=TODAY) == 0
+    assert ini.main(argv, source=ROOT, today=TODAY, probe=_no_harness) == 0
     first = {
         p.relative_to(target).as_posix(): p.read_bytes()
         for p in target.rglob("*")
         if p.is_file() and "logs" not in p.parts
     }
-    assert ini.main(argv, source=ROOT, today="2027-01-01") == 0
+    assert ini.main(argv, source=ROOT, today="2027-01-01", probe=_no_harness) == 0
     again = {
         p.relative_to(target).as_posix(): p.read_bytes()
         for p in target.rglob("*")
@@ -361,7 +369,7 @@ def made_with_process_map(tmp_path_factory: pytest.TempPathFactory) -> Path:
     assert text.count('process-map = "off"') == 1
     (target / "framework.toml").write_text(text.replace('process-map = "off"', 'process-map = "on"'), encoding="utf-8")
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today=TODAY) == 0
+    assert ini.main(argv, source=ROOT, today=TODAY, probe=_no_harness) == 0
     return target
 
 

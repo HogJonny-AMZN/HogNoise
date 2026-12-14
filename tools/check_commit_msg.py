@@ -40,6 +40,50 @@ the body to the file from the environment, never into the script::
 
     uv run python tools/check_commit_msg.py --range BASE..HEAD --opened-by LOGIN --pr-body FILE
 
+**Two more rules of the description** (the design *Tickets take the pipeline's best*, section 2), read the same way
+and outside HTML comments too, so the template's own examples are not read:
+
+* **It moves the ticket it names.** The ``**Board:**`` value is read as the docs check reads a document's
+  (``tools/check_docs.py``, ``board_refs``; its link rule and its ``none (reason)`` rule are copied here, since this
+  check runs with only its two companion modules beside it, and ``tests/test_board_line_parity.py`` holds the copies
+  to the original): it names tickets, or it is ``none (reason)``. A ticket is named by a markdown link to its file
+  under the board directory (``[docs] board_dir``; a link's title and ``<...>`` destination are read as the docs check
+  reads them) or by its id in backticks. Each ticket named is in the tree at ``HEAD`` and its file there differs from
+  where the branch left the base (``git merge-base BASE HEAD``; a ticket the branch adds counts), so the record merges
+  with the work: a ``State`` moved, or progress that leaves it (a criterion ticked, a log line; issue 477). A ticket
+  the branch does not change, and one that is not in its tree, are each named. A value that starts with ``none``
+  names no ticket, whatever its reason mentions, and without a reason in parentheses it is named; a value that names
+  no ticket and is not ``none (reason)`` (``N/A``, ``TBD``, a link to anything but a ticket, nothing at all) is named.
+  A description with no Board label is named too, since an omission is not an answer, unless one of ``BOTS`` opened
+  the pull request. A board kept as one page by hand has no ticket files to name (the docs check's
+  ``board_in_directory_form``, copied here and held to it: no ticket file directly under the board directory in
+  the tree where the branch left the base nor at the range's end), so there the value is taken as written: any
+  value, or ``none (reason)``, and an empty value, a missing label and ``none`` without a reason are still named
+  (the 0.16.0 release scan, F1).
+  The value is the label's own line and a list directly under it (``-``, ``*``, ``+`` or ``1.`` items, task boxes
+  allowed), so a batch's list of tickets is read whole, and nothing else: a blank line, a heading, prose, or an item
+  that opens with a bold label (``- **Depends on:** ...``) ends it, so a sentence under the line names nothing. With
+  nothing after the label, a blank line before the list is read past. ``none (reason)`` is decided on the label's
+  line alone and takes no list.
+* **No question is left open.** Each ``Q<n> (@login, ...): question`` has an ``A<n> (@login): answer`` in the
+  description; both name logins on the roster when there is one, and neither is empty. In a section whose title starts
+  with ``Open questions`` (any case: an ATX heading such as ``## Open questions (2)``, or a bold title alone on its
+  line; a title underlined with ``---`` or ``===`` is not read as one) every such line is read, and one that opens
+  ``Q<n>`` or ``A<n>`` in neither form is named; elsewhere only one whose parentheses open with a login is read, so
+  prose (``Q3 (2026): ...``) is not a question. The forge cannot say who typed an answer: the person merging reads it,
+  and the merge is the review.
+
+What the narrower reading gives up, each on purpose (review 3, review 4):
+
+* A Board line that wraps onto a second line of links: the second line is prose, and its tickets are not read.
+* An item under an empty Board label that opens with a bold label: the list ends before it, and the value names none.
+* ``none (reason)`` in emphasis (``*none (typo)*``): the value does not start with ``none``, so it names no ticket
+  and is rejected, as the docs check rejects it.
+* An *Open questions* heading inside a block quote or a list item: it turns the section rule on for nothing below.
+
+CI reads the description from the forge when the job runs (#489), so an edit is read when the failed job runs
+again, or at the next push: each rejection of the description says so (``REPUSH_NOTE``).
+
 ``--opened-by`` is the pull request's opener as GitHub recorded it. A commit gets one more accepted sign-off, a bot's
 own, only when the opener is one of ``BOTS``, the commit's author is that bot, and its sign-off names it: Dependabot
 signs off as itself, which no roster can hold. A commit's author and sign-off are text anyone can write, which is why
@@ -69,8 +113,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_commit_msg"
-__version__ = "0.5.1"
-__updated__ = "2026-11-30"
+__version__ = "0.6.4"
+__updated__ = "2026-12-07"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -179,6 +223,54 @@ GIT_TIMEOUT = 60
 _SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 #: A release's tag, whole: ``v`` and three numbers. A release candidate or any other spelling is not one.
 _RELEASE_TAG_RE = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+")
+#: An HTML comment, which may span lines; one that never closes is text, as the docs check reads it.
+_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
+#: A description's Board line, as its text once ``_bare`` has read its markup past (``**Board:**`` reads ``Board:``).
+_BOARD_LINE_RE = re.compile(r"Board:(.*)")
+#: The Board label in the line as written, and the value after it.
+_RAW_BOARD_RE = re.compile(r"Board(?:\*\*|__)?:(?:\*\*|__)?(.*)")
+#: A list item directly under a Board label: its quote markers, its marker and any task box, before its text.
+_ITEM_RE = re.compile(r"[ \t]*(?:>[ \t]*)*(?:[-+*]|[0-9]{1,9}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?")
+#: A bold label at the start of an item's text (``**Depends on:**``, ``__Depends on__:``): the next label, so it ends
+#: a Board value.
+_BOLD_LABEL_RE = re.compile(r"(?:\*\*|__)[A-Za-z][^*_\n]*(?::(?:\*\*|__)|(?:\*\*|__):)")
+#: Copied from ``check_docs`` (``tests/test_board_line_parity.py`` holds the copies to it): ``none`` and a reason in
+#: parentheses, the only ``none`` that answers; and one inline link on a Board line, its text and its destination.
+_NONE_REASON_RE = re.compile(r"none\s*\(.*\S.*\)", re.IGNORECASE)
+_BOARD_LINK_RE = re.compile(r"\[([^\]]*)\]\(\s*(?:<([^>\n]*)>|([^)\s]+))(?:\s+\"[^\"]*\"|\s+'[^']*')?\s*\)")
+#: A task box at the start of an item's text, empty or ticked (``- [ ]``, ``- [x]``), which says nothing on its own.
+_TASK_BOX_RE = re.compile(r"\A\[[ xX]\]")
+#: Copied from ``check_docs`` too: a ticket file's name, which makes the board a directory of tickets.
+_TICKET_FILE_RE = re.compile(r"(?P<day>[0-9]{4}-[0-9]{2}-[0-9]{2})-(?P<slug>[a-z0-9]+(?:-[a-z0-9]+)*)\.md\Z")
+#: An ATX heading: its marks, and its title with any closing marks (a title only has to start right).
+_ATX_RE = re.compile(r" {0,3}(#{1,6})(?:[ \t](.*))?")
+#: A line that is one bold span and nothing else, a colon allowed after it, as a title (``**Open questions**``).
+_BOLD_TITLE_RE = re.compile(r"[ \t]*(?:\*\*|__)(.+?)(?:\*\*|__)[ \t]*(?::[ \t]*)?")
+#: The level a bold title stands at: under every heading, so any heading ends its section, and so does the next title.
+_BOLD_TITLE_LEVEL = 7
+#: The start of a question or an answer, which a line in bold may hold and stay one.
+_QA_START_RE = re.compile(r"[QA][0-9]{1,3}[ \t]*[(:]")
+#: A line that opens as a question or an answer does (``Q1``, ``A2``): under *Open questions*, held to their forms.
+_QA_LINE_RE = re.compile(r"[QA][0-9]{1,3}\b")
+#: The section of a description that holds its open questions: its heading's title starts so, in any case.
+OPEN_QUESTIONS = "open questions"
+#: CI reads the description from the forge when its job runs (``ci.md``, #489): an edit alone runs nothing.
+REPUSH_NOTE = (
+    "CI reads the description from the forge when its job runs: after editing the description, re-run the failed job, "
+    "or push again, for the check to read the edit"
+)
+#: One part of a ticket file's path: a ticket id, or a child's name under its module's scheme. No dot, so a path that
+#: climbs out of the board directory (``..``) names nothing.
+_TICKET_PART = r"[A-Za-z0-9][A-Za-z0-9_-]*"
+#: A ticket id in backticks on the Board line, the way a link's text gives it.
+_TICKET_ID_RE = re.compile(r"`([0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(?:-[a-z0-9]+)*)`")
+#: An open question and an answer, as their text: ``Q1 (@login, @login): question`` and ``A1 (@login): answer``.
+_QUESTION_RE = re.compile(r"Q([0-9]{1,3})[ \t]*\(([^()]*)\)[ \t]*:(.*)")
+_ANSWER_RE = re.compile(r"A([0-9]{1,3})[ \t]*(?:\(([^()]*)\)[ \t]*)?:(.*)")
+_LOGINS_RE = re.compile(rf"@({fc.LOGIN_PATTERN})(?:[ \t]*,[ \t]*@({fc.LOGIN_PATTERN}))*")
+_LOGIN_IN_RE = re.compile(rf"@({fc.LOGIN_PATTERN})")
+#: A question or an answer whose parentheses open with a login: outside *Open questions*, the only kind read.
+_LOGIN_FIRST_RE = re.compile(r"[QA][0-9]{1,3}[ \t]*\([ \t]*@")
 
 
 class RangeError(Exception):
@@ -437,6 +529,379 @@ def check_description(text: str) -> list[str]:
     return _attributions(_joined([_bare(line) for line in _outside_fences(text)]))
 
 
+def _kept_lines(text: str) -> list[str]:
+    """A description's lines as markdown, for the rules of the record: outside fenced code and HTML comments."""
+    return _COMMENT_RE.sub(" ", "\n".join(_outside_fences(text))).split("\n")
+
+
+def _board_values(text: str) -> list[list[str]]:
+    """The value of each ``Board`` label in a description, as written, in parts: the rest of the label's line, then the
+    text of each item of a list directly under it, so a batch's tickets listed under the label are read (D23).
+
+    The list is the lines under the label that are list items (``_ITEM_RE``: ``-``, ``*``, ``+`` or ``1.``, a task
+    box allowed). The first line that is not one ends it, and so does an item that opens with a bold label
+    (``- **Depends on:** ...``) or is a Board line of its own: a blank line, a heading, prose and the next label. With
+    nothing after the label, blank lines before the list are read past, a quote's ``>`` alone included (review 4). A
+    line that starts with ``none`` is the whole value: ``none (reason)`` is decided on the label's line, and takes no
+    list (review 3).
+    """
+    lines = _kept_lines(text)
+    values: list[list[str]] = []
+    for i, line in enumerate(lines):
+        board = _BOARD_LINE_RE.match(_bare(line).strip())
+        if board is None:
+            continue
+        parts = [(_RAW_BOARD_RE.search(line) or board).group(1).strip()]
+        at = i + 1
+        while not parts[0] and at < len(lines) and not lines[at].strip(" \t>"):  # a quote's blank line is blank
+            at += 1
+        listed = none_answer(parts[0]) is None  # decided once: per item, a long line over a long list is quadratic
+        while listed and at < len(lines):  # by index: a slice per label would be quadratic too
+            item = _ITEM_RE.match(lines[at])
+            if item is None or _BOLD_LABEL_RE.match(lines[at], item.end()) or _BOARD_LINE_RE.match(_bare(lines[at])):
+                break
+            parts.append(lines[at][item.end() :].strip())
+            at += 1
+        values.append(parts)
+    return values
+
+
+def none_answer(value: str) -> bool | None:
+    """Whether a Board value that starts with ``none`` answers, as the docs check reads one (``board_refs``): only as
+    ``none (reason)``, whatever the reason mentions; ``None`` for a value that does not start with ``none``."""
+    bare = value.strip()
+    if not bare.lower().startswith("none"):
+        return None
+    return _NONE_REASON_RE.fullmatch(bare) is not None
+
+
+def board_links(value: str) -> list[tuple[str, str]]:
+    """A Board value's inline links as ``(text, destination)``, as the docs check reads them (``board_refs``): a title
+    and a destination in angle brackets allowed; none in a value that starts with ``none``."""
+    bare = value.strip()
+    if bare.lower().startswith("none"):
+        return []
+    return [(m.group(1), m.group(2) if m.group(2) is not None else m.group(3)) for m in _BOARD_LINK_RE.finditer(bare)]
+
+
+def _tickets_in(value: str, directory: str) -> list[str]:
+    """The ticket files one Board value names, under ``directory``: each link's file (its text read as an id only when
+    it links no ticket file), then the paths and backticked ids outside the links."""
+    path_re = re.compile(rf"(?<![\w.-]){re.escape(directory)}/((?:{_TICKET_PART}/)?{_TICKET_PART}\.md)(?![\w.-])")
+
+    def paths(text: str) -> list[str]:
+        return [f"{directory}/{m.group(1)}" for m in path_re.finditer(text)]
+
+    def ids(text: str) -> list[str]:
+        return [f"{directory}/{m.group(1)}.md" for m in _TICKET_ID_RE.finditer(text)]
+
+    if none_answer(value) is not None:
+        return []
+    found: list[str] = []
+    for text, destination in board_links(value):
+        found += paths(destination) or ids(text)
+    rest = _BOARD_LINK_RE.sub(" ", value)
+    return found + paths(rest) + ids(rest)
+
+
+def board_tickets(text: str, board_dir: str = fc.DocsConfig().board_dir) -> list[str]:
+    """The ticket files a description's ``Board`` lines name, as repository paths, each once, in the order given.
+
+    A ticket is named by a link to its file under ``board_dir`` (on GitHub, its address on a branch, whose name may
+    hold a slash; a child under its parent's folder), or by its id in backticks, which is a top-level ticket's. A link
+    to a file names that file, and its text is only its label, so a child linked under an id-shaped name is not read
+    as a top-level ticket too; the text of a link to no ticket file is read as an id. A link is read as the docs check
+    reads one, a title or a destination in angle brackets included. A value is its line and the list directly under
+    it (``_board_values``). A value, or an item, that starts with ``none`` names nothing, whatever its reason
+    mentions; so do a placeholder and a path that climbs out of ``board_dir``. A path named twice is kept once: two
+    children of two parents may share a file name, so it is the whole path that is compared.
+    """
+    directory = board_dir.strip("/")
+    found = [rel for parts in _board_values(text) for part in parts for rel in _tickets_in(part, directory)]
+    return list(dict.fromkeys(found))
+
+
+#: The reasons ``board_line_reasons`` gives.
+NO_BOARD_LINE = (
+    "it has no Board line: name the ticket it lands, as a link to the ticket's file on this branch, or write "
+    "`**Board:** none (reason)`"
+)
+NONE_WITHOUT_REASON = "its Board line says none without a reason: write `none (reason)`"
+#: How the summary names the board's form: ticket files, or one page kept by hand.
+FORM_NAMES = {True: "ticket files", False: "kept by hand"}
+BOARD_EMPTY = (
+    "its Board line is empty: say what on the board it lands (the board is kept by hand here, so any words do), "
+    "or write `none (reason)`"
+)
+NAMES_NO_TICKET = (
+    "its Board line names no ticket: link each ticket's file on this branch, give its id in backticks, or write "
+    "`none (reason)`"
+)
+
+
+def board_line_reasons(
+    text: str, board_dir: str = fc.DocsConfig().board_dir, *, required: bool = True, tickets: bool = True
+) -> list[str]:
+    """The reasons a description's ``Board`` labels do not hold, read as the docs check reads a document's: a value
+    is links or ids, or ``none (reason)``. ``none`` without a reason is one; so is a value that names no ticket
+    (empty, ``N/A``, ``TBD``, prose, a link to no ticket file), which is an omission in other words. A description
+    with no Board label at all is one too, when ``required``: the range mode does not require it of a pull request a
+    bot in ``BOTS`` opened, which writes its own description and is held to no template.
+
+    ``tickets`` is whether the board is a directory of ticket files (``board_in_directory_form``). When it is not,
+    the board is kept by hand and a value is taken as written: only an empty one, and ``none`` without a reason,
+    are named."""
+    values = _board_values(text)
+    if not values:
+        return [NO_BOARD_LINE] if required else []
+    directory = board_dir.strip("/")
+    found: list[str] = []
+    for parts in values:
+        answer = none_answer(parts[0])
+        if answer is False:
+            found.append(NONE_WITHOUT_REASON)
+        elif not tickets:
+            if not any(_TASK_BOX_RE.sub("", part.strip()).strip() for part in parts):
+                found.append(BOARD_EMPTY)
+        elif answer is None and not any(_tickets_in(part, directory) for part in parts):
+            found.append(NAMES_NO_TICKET)
+    return found
+
+
+def _logins(value: str) -> list[str] | None:
+    """The logins of ``@a, @b`` as written; ``None`` when ``value`` is not that list."""
+    if _LOGINS_RE.fullmatch(value.strip()) is None:
+        return None
+    return _LOGIN_IN_RE.findall(value)
+
+
+def _off_roster(what: str, named: list[str], roster: frozenset[str]) -> list[str]:
+    return [
+        f"{what} names @{login}, who is not on the roster ([[people]] in framework.toml)"
+        for login in named
+        if roster and login.lower() not in roster
+    ]
+
+
+def _question_lines(text: str) -> list[tuple[str, bool]]:
+    """The lines of a description that may ask or answer an open question, as their text, each with whether it is
+    under the *Open questions* section.
+
+    The section rule turns on at a title that starts ``Open questions``, in any case: an ATX heading
+    (``## Open questions (2)``) or a bold title alone on its line (``**Open questions**``). It ends at the next
+    heading of its level or above, so a subsection stays inside, and a bold-titled one at the next heading or bold
+    title. Under it every line is read, so a question there that breaks the form is named. Elsewhere a line is read
+    only when its parentheses open with a login (``Q1 (@ada): ...``), so prose such as ``Q3 (2026): revenue was
+    flat`` is not open question 3, and a question written outside the section in the documented form is still held
+    (review D23). A line of ``-`` or ``=`` is no title's underline: setext titles are not read, so a question above
+    one stays a question (review 3).
+    """
+    found: list[tuple[str, bool]] = []
+    level = 0  # the Open questions title's level while the line is under it, else 0
+    for raw in _kept_lines(text):
+        title = _title(raw)
+        if title is not None:
+            if level and title[0] <= level:
+                level = 0
+            if not level and title[1].casefold().startswith(OPEN_QUESTIONS):
+                level = title[0]
+            continue
+        line = _bare(raw).strip()
+        if level or _LOGIN_FIRST_RE.match(line):
+            found.append((line, bool(level)))
+    return found
+
+
+def _title(line: str) -> tuple[int, str] | None:
+    """The level and text of the title ``line`` is: an ATX heading, or a bold span alone on its line, which stands
+    below every heading; ``None`` for any other line, a question written in bold whole included."""
+    heading = _ATX_RE.fullmatch(line)
+    if heading is not None:
+        return len(heading.group(1)), _EMPHASIS_RE.sub("", heading.group(2) or "").strip()
+    bold = _BOLD_TITLE_RE.fullmatch(line)
+    if bold is None or _QA_START_RE.match(bold.group(1).strip()):
+        return None
+    return _BOLD_TITLE_LEVEL, bold.group(1).strip()
+
+
+def question_reasons(text: str, roster: frozenset[str]) -> list[str]:
+    """The reasons a description's open questions stop its merge: a question with no answer, and a question or an
+    answer that names no one, says nothing, or names someone off the roster (``roster``: lower-case logins; empty
+    where the repository has none, and then any login is taken).
+
+    A question is ``Q<n> (@login, ...): ...``, its answer ``A<n> (@login): ...``, read outside fenced code and HTML
+    comments (``_question_lines``). One good answer answers it; each answer that breaks the rule is named. Under
+    *Open questions*, a line that opens ``Q<n>`` or ``A<n>`` in neither form is named too, never dropped (review 4).
+    """
+    read = _question_lines(text)
+    lines = [line for line, _ in read]
+    asked: dict[str, tuple[str, str]] = {}
+    found = [
+        f"{line[:60]!r}, under Open questions, is neither a question nor an answer: write `Q1 (@login): ...` to ask "
+        "and `A1 (@login): ...` to answer, with its number"
+        for line, inside in read
+        if inside and _QA_LINE_RE.match(line) and not (_QUESTION_RE.fullmatch(line) or _ANSWER_RE.fullmatch(line))
+    ]
+    for line in lines:
+        match = _QUESTION_RE.fullmatch(line)
+        if match is None:
+            continue
+        number, who, question = match.groups()
+        if number in asked:
+            found.append(f"Q{number} is asked twice: number each question once")
+            continue
+        asked[number] = (who, question)
+        named = _logins(who)
+        if named is None:
+            found.append(f"Q{number} names no one: open it with who answers, `Q{number} (@login): ...`")
+        else:
+            found += _off_roster(f"Q{number}", named, roster)
+        if not question.strip():
+            found.append(f"Q{number} asks nothing: write the question after the colon")
+    answers: dict[str, list[tuple[str | None, str]]] = {}
+    for line in lines:
+        match = _ANSWER_RE.fullmatch(line)
+        if match is not None and match.group(1) in asked:
+            answers.setdefault(match.group(1), []).append((match.group(2), match.group(3)))
+    for number, (who, _) in asked.items():
+        for answerer, answer in answers.get(number, []):
+            named = _logins(answerer) if answerer is not None else None
+            if named is None:
+                found.append(f"A{number} names no one: write `A{number} (@login): ...`, naming who answered")
+            else:
+                found += _off_roster(f"A{number}", named, roster)
+            if not answer.strip():
+                found.append(f"A{number} says nothing: write the answer after the colon")
+        if not answers.get(number):
+            found.append(
+                f"Q{number} ({who.strip()}) has no answer: write `A{number} (@login): ...` under it, naming who "
+                "answered; nothing merges with a question open"
+            )
+    return found
+
+
+def _blob(root: Path, revision: str, rel: str) -> str | None:
+    """The text of ``rel`` in ``revision``'s tree; ``None`` when the tree has no file there. Read by its object id
+    (``ls-tree``, then ``cat-file``), so no filter or conversion the machine configures runs on it.
+
+    :raises RangeError: git cannot read the tree or the file.
+    """
+    listed = _git(root, "--no-replace-objects", "ls-tree", "-z", "--full-tree", revision, "--", rel)
+    entry = next((part for part in listed.split("\0") if part), None)
+    if entry is None:
+        return None
+    info, _, path = entry.partition("\t")
+    fields = info.split()
+    if path != rel or len(fields) != 3 or fields[1] != "blob" or not _SHA_RE.fullmatch(fields[2]):
+        return None  # a folder or a link where the ticket should be: no ticket file there
+    return _git(root, "--no-replace-objects", "cat-file", "blob", fields[2])
+
+
+def tickets_in_form(paths: list[str], board_dir: str) -> bool:
+    """The board is a directory of ticket files: one of ``paths`` (repository-relative) is directly in ``board_dir``
+    and has a ticket file's name. The docs check's ``board_in_directory_form``, which the parity test holds this to."""
+    directory = board_dir.strip("/")
+    prefix = directory + "/" if directory else ""
+    return any(
+        rel.startswith(prefix) and "/" not in rel[len(prefix) :] and _TICKET_FILE_RE.fullmatch(rel[len(prefix) :])
+        for rel in paths
+    )
+
+
+def _board_files(root: Path, revision: str, directory: str) -> list[str]:
+    """The entries directly in ``directory`` in ``revision``'s tree that git lists as a blob: a file, or a symbolic
+    link (mode ``120000``), which counts by its name and is never followed. A folder does not count.
+
+    A stated limit: the docs check reads the working tree, where a link that leads to a folder, or to nothing, is no
+    file; with a ticket file's name, such a link makes the board ticket files here and not there.
+
+    :raises RangeError: git cannot read the tree.
+    """
+    listed = _git(root, "--no-replace-objects", "ls-tree", "-z", "--full-tree", revision, "--", f"{directory}/")
+    files = []
+    for entry in (part for part in listed.split("\0") if part):
+        info, _, rel = entry.partition("\t")
+        if info.split()[1:2] == ["blob"]:
+            files.append(rel)
+    return files
+
+
+def _merge_base(root: Path, base: str, head: str) -> str:
+    """Where the branch left the base (``git merge-base``).
+
+    A stated limit: with no merge-base the check cannot run. Git finds none for an orphan branch (unrelated
+    histories) and in a shallow clone that lacks the shared history (git exits 1 and says nothing); fetch the history
+    (``git fetch --unshallow``) and run it again.
+
+    :raises RangeError: there is no merge-base, git cannot read the range, or it gives something not a commit id.
+    """
+    try:
+        fork = _git(root, "--no-replace-objects", "merge-base", base, head).strip()
+    except RangeError as e:
+        if str(e) == "git merge-base failed: exit 1":
+            raise RangeError(
+                f"no merge-base of {base} and {head}: an orphan branch or a shallow clone; fetch the history "
+                "(git fetch --unshallow) and run it again"
+            ) from e
+        raise
+    if not _SHA_RE.fullmatch(fork):
+        raise RangeError(f"git merge-base gave {fork[:60]!r}, which is not a commit id")
+    return fork
+
+
+def board_in_directory_form(root: Path, revision_range: str, board_dir: str) -> bool:
+    """Whether the board is a directory of ticket files (``tickets_in_form``) where the branch left the base
+    (``git merge-base``) or at the range's end (``HEAD`` of ``BASE..HEAD``). Either is enough: a branch that adds the
+    first ticket file is held to the ticket rule, and so is one that deletes the last, which read at its head alone
+    would make the board hand-kept and let any Board line pass.
+
+    :raises RangeError: git cannot read the range or a tree, or there is no merge-base (``_merge_base``).
+    """
+    base, head = _parse_range(revision_range)
+    fork = _merge_base(root, base, head)
+    directory = board_dir.strip("/")
+    at_head = tickets_in_form(_board_files(root, head, directory), board_dir)
+    at_fork = tickets_in_form(_board_files(root, fork, directory), board_dir)
+    form = at_fork or at_head
+    _LOGGER.info(
+        f"the board ({directory}): ticket files at the merge-base {fork[:12]}: {at_fork}; at the head "
+        f"{_git(root, 'rev-parse', '--verify', '--end-of-options', head + '^{commit}').strip()[:12]}: {at_head}; "
+        f"read as {FORM_NAMES[form]}"
+    )
+    return form
+
+
+def ticket_reasons(root: Path, revision_range: str, tickets: list[str]) -> list[str]:
+    """The reasons the description's Board line does not hold: each ticket it names (``tickets``) is in ``HEAD``'s
+    tree, and its file there differs from where the branch left the base (``git merge-base``), a ticket the branch adds
+    included. The base's own later changes are not the branch's.
+
+    :raises RangeError: The range or a file in it cannot be read, or there is no merge-base (``_merge_base``).
+    """
+    if not tickets:
+        return []
+    base, head = _parse_range(revision_range)
+    fork = _merge_base(root, base, head)
+    found: list[str] = []
+    for rel in tickets:
+        now = _blob(root, head, rel)
+        if now is None:
+            found.append(
+                f"its Board line names {rel}, which is not in this branch's tree: link the ticket's file on this "
+                "branch, or write `none (reason)`"
+            )
+            continue
+        before = _blob(root, fork, rel)
+        if before == now:
+            found.append(
+                f"its Board line names {rel}, which this branch does not change: a pull request moves the ticket it "
+                "names (its State, a criterion ticked or a log line), so the record merges with the work"
+            )
+        there = "new" if before is None else f"there at {fork[:7]}"
+        _LOGGER.info(f"{rel}: in {head[:12]}'s tree; {there}")
+    return found
+
+
 def check_message(
     message: str,
     project: fc.ProjectConfig,
@@ -484,18 +949,19 @@ def check_message(
     return found
 
 
-def _roster(root: Path) -> tuple[fc.Person, ...]:
-    """The roster of the repository at ``root``: empty when there is no ``framework.toml``.
+def _framework(root: Path) -> fc.FrameworkConfig | None:
+    """The ``framework.toml`` of the repository at ``root``: ``None`` when there is none.
 
-    Three outcomes, never two: no file is no roster; a file that loads gives its people; a file that exists and cannot
-    be read or is invalid raises ``ConfigError``, which stops the hook. Existence is tested first because
-    ``load_framework`` reports an absent file as a ``ConfigError`` like any unreadable one.
+    Three outcomes, never two: no file is no roster and the default board directory; a file that loads gives its
+    people and its ``[docs]``; a file that exists and cannot be read or is invalid raises ``ConfigError``, which stops
+    the hook. Existence is tested first because ``load_framework`` reports an absent file as a ``ConfigError`` like any
+    unreadable one.
     """
     path = root / "framework.toml"
     if not path.exists():
-        _LOGGER.info(f"no framework.toml under {root}: the owner's sign-off alone")
-        return ()
-    return fc.load_framework(path).people
+        _LOGGER.info(f"no framework.toml under {root}: the owner's sign-off alone, the default board directory")
+        return None
+    return fc.load_framework(path)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -605,15 +1071,31 @@ def _check_range(
     project: fc.ProjectConfig,
     people: tuple[fc.Person, ...],
     pr_body: Path | None = None,
+    board_dir: str = fc.DocsConfig().board_dir,
 ) -> int:
     """The range mode: every commit checked, each rejection named by sha and subject, then a count.
 
-    :param pr_body: A file holding the pull request's description, for ``check_description``; ``None`` reads none.
-    :return: 0 every commit (and the description) accepted, 1 any rejected, 2 the range or the file cannot be read.
+    :param pr_body: A file holding the pull request's description, for ``check_description``, ``question_reasons``
+        and ``ticket_reasons``; ``None`` reads none.
+    :param board_dir: Where the ticket files are, for the tickets the description's Board line names.
+    :return: 0 every commit (and the description) accepted, 1 any rejected, 2 the range, the file or a ticket in the
+        range cannot be read.
     """
+    roster = frozenset(person.login.lower() for person in people)
     try:
         found = commits(root, revision_range)
         body = None if pr_body is None else pr_body.read_text(encoding="utf-8", errors="replace")
+        form = body is not None and board_in_directory_form(root, revision_range, board_dir)
+        described = (
+            []
+            if body is None
+            else [
+                *check_description(body),
+                *question_reasons(body, roster),
+                *board_line_reasons(body, board_dir, required=opened_by not in BOTS, tickets=form),
+                *ticket_reasons(root, revision_range, board_tickets(body, board_dir) if form else []),
+            ]
+        )
     except (RangeError, OSError) as e:
         print(f"commit-msg: cannot run: {e}", file=sys.stderr)
         return 2
@@ -657,11 +1139,13 @@ def _check_range(
     summary = f"commit-msg: {len(found)} commit(s) checked, {rejected} rejected"
     if released:
         summary += f"; {released} a bot's, accepted under a release tag"
-    described = [] if body is None else check_description(body)
     for reason in described:
         print(f"[commit-msg] the pull request's description: {reason}", file=sys.stderr)
+    if described:
+        print(f"[commit-msg] the pull request's description: {REPUSH_NOTE}", file=sys.stderr)
     if body is not None:
         summary += f"; the description: {'rejected' if described else 'accepted'}"
+        summary += f" (the board is {FORM_NAMES[form]})"
     print(summary)
     return 1 if rejected or described else 0
 
@@ -683,9 +1167,13 @@ def main(argv: list[str] | None = None) -> int:
     log_setup.configure(args.verbose)
     try:
         project = fc.load_project(args.root / "project.json")
-        people = _roster(args.root)
+        config = _framework(args.root)
+        people = config.people if config is not None else ()
+        board_dir = (config.docs if config is not None else fc.DocsConfig()).board_dir
         if args.revision_range is not None:
-            return _check_range(args.root, args.revision_range, args.opened_by, project, people, args.pr_body)
+            return _check_range(
+                args.root, args.revision_range, args.opened_by, project, people, args.pr_body, board_dir
+            )
         message = args.message_file.read_text(encoding="utf-8", errors="replace")
     except (fc.ConfigError, OSError) as e:
         print(f"commit-msg: cannot run: {e}", file=sys.stderr)

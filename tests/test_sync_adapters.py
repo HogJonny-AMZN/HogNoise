@@ -188,7 +188,12 @@ def test_only_a_dated_and_signed_pass_counts(tmp_path: Path, cell: str, ok: bool
 def test_a_probe_log_row_cannot_revoke_a_recorded_pass(tmp_path: Path) -> None:
     """The log names the harness in backticks too; only the table under the matrix heading is a matrix row."""
     root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
-    assert _checks(root) == ["[adapter] CLAUDE.md: missing for the enabled harness claude", *_mirror_missing(root)]
+    missing = "[permissions] .claude/settings.json: is missing, so nothing denies an agent's merge or force-push"
+    assert _checks(root) == [
+        "[adapter] CLAUDE.md: missing for the enabled harness claude",
+        *_mirror_missing(root),
+        f"{missing}: run make adapters",
+    ]
     text = (root / sa.MATRIX).read_text(encoding="utf-8")
     (root / sa.MATRIX).write_text(text + f"| {TODAY} | `claude` | 2.1 | failed | Ada |\n", encoding="utf-8")
     assert sa.probe_status(root)["claude"] == (TODAY, "Ada Example")  # still the matrix row, not the last row seen
@@ -391,6 +396,250 @@ def test_settings_that_do_not_name_agents_md_are_not_a_finding_when_gemini_is_no
     (root / ".gemini/settings.json").write_text(sa.GEMINI_JSON, encoding="utf-8")
     (finding,) = _checks(root)
     assert "belongs to gemini, which is not enabled" in finding
+
+
+# ---- the harness denies: an agent's merge and force-push, unless the merge policy names it
+def _claude_repo(tmp_path: Path, settings: object | None = None, policy: str = "") -> Path:
+    root = _repo(tmp_path, enabled=("claude",), passed=("claude",))
+    if policy:
+        with (root / "framework.toml").open("a", encoding="utf-8") as stream:
+            stream.write(policy)
+    if settings is not None:
+        (root / ".claude").mkdir(exist_ok=True)
+        text = settings if isinstance(settings, str) else json.dumps(settings, indent=2)
+        (root / ".claude/settings.json").write_text(text, encoding="utf-8")
+    return root
+
+
+def _policy(who: str, module: str = "ai-studio") -> str:
+    return (
+        f'\n[[merge_policy]]\nwho = "{who}"\nmodule = "{module}"\nwhen = "its review passed"\nreason = "a pipeline"\n'
+    )
+
+
+def _deny(root: Path) -> list[str]:
+    return json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+
+
+def test_only_a_harness_whose_permission_rules_are_documented_gets_denies() -> None:
+    with_rules = [h.key for h in sa.HARNESS_TABLE if h.permissions]
+    assert with_rules == ["claude"]
+    claude = next(h for h in sa.HARNESS_TABLE if h.key == "claude")
+    assert claude.permissions == ".claude/settings.json" and claude.rule_tools == ("Bash", "PowerShell")
+
+
+def test_the_denies_cover_a_merge_and_each_spelling_of_a_force_push_for_each_shell_tool() -> None:
+    claude = next(h for h in sa.HARNESS_TABLE if h.key == "claude")
+    rules = sa.denied_rules(claude, fc.parse_framework_text(FRAMEWORK.format(names='"claude"')))
+    for tool in ("Bash", "PowerShell"):
+        assert f"{tool}(gh pr merge *)" in rules
+        for command in ("git push *--force*", "git push -f*", "git push * -f*", "git push * +*", "git push +*"):
+            assert f"{tool}({command})" in rules
+    assert len(rules) == len(set(rules)) == 2 * (len(sa.MERGE_COMMANDS) + len(sa.FORCE_PUSH_COMMANDS))
+
+
+# A whole-command glob matcher, as the vendor's permissions page documents its matching of a Bash or PowerShell rule
+# (https://code.claude.com/docs/en/permissions, read 2026-12-07): the rule matches the whole command text, ``*``
+# stands in for any text, and a trailing `` *`` that is the rule's only wildcard also matches the bare command
+# (``Bash(ls *)`` matches ``ls``, not ``lsof``). A compound command is split on ``&&``, ``||``, ``;``, ``|``, ``|&``,
+# ``&`` and newlines, and "deny and ask rules apply when any subcommand matches them". Not modelled: the wrappers it
+# strips first (``timeout``, ``nice``, a leading variable assignment), a subshell or substitution, a separator inside
+# quotes, and PowerShell's alias canonicalisation and case folding.
+_SEPARATORS_RE = re.compile(r"\|&|&&|\|\||[;|&\n]")
+
+
+def _rule_matches(pattern: str, command: str) -> bool:
+    def glob(text: str) -> str:
+        return "".join(".*" if char == "*" else re.escape(char) for char in text)
+
+    if pattern.endswith(" *") and pattern.count("*") == 1:
+        expression = glob(pattern[:-2]) + "(?: .*)?"
+    else:
+        expression = glob(pattern)
+    return re.fullmatch(expression, command, re.DOTALL) is not None
+
+
+def _denied_by(command: str) -> list[str]:
+    """The template's deny patterns that refuse ``command``, read the way the harness reads them."""
+    parts = [part.strip() for part in _SEPARATORS_RE.split(command) if part.strip()]
+    return [p for p in (*sa.MERGE_COMMANDS, *sa.FORCE_PUSH_COMMANDS) if any(_rule_matches(p, part) for part in parts)]
+
+
+def test_the_matcher_reads_a_rule_as_the_vendor_documents_it() -> None:
+    """The instrument first: each row of the page's table of rule shapes, both answers."""
+    assert _rule_matches("npm run *", "npm run") and _rule_matches("npm run *", "npm run test --watch")
+    assert not _rule_matches("npm run *", "npm install") and not _rule_matches("npm run build", "npm run build --watch")
+    assert _rule_matches("ls *", "ls") and not _rule_matches("ls *", "lsof") and _rule_matches("ls*", "lsof")
+    assert _rule_matches("git * main", "git push origin main") and not _rule_matches("git log * main", "git log main")
+    assert _rule_matches("* --help *", "npm --help x") and not _rule_matches("* --help *", "npm --help")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push --force",
+        "git push -f",
+        "git push origin -f",
+        "git push origin +main",
+        "git push origin --force-with-lease",
+        "git push --force-with-lease origin feat",
+        "gh pr merge",
+        "gh pr merge 12 --squash",
+        "cd x && git push --force",
+        "make check; gh pr merge 12",
+    ],
+)
+def test_the_denies_refuse_a_force_push_and_a_merge_in_each_spelling(command: str) -> None:
+    assert _denied_by(command), command
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git push -u origin feat",
+        "git push -u origin feat --follow-tags",
+        "git push origin feat:refs/heads/feat",
+        "gh pr mergeable",
+        "gh pr view 12",
+        "gh pr create --fill",
+        "git push -u origin feat && tail -f log.txt",
+        "git push origin feat; gh pr create -f",
+        "git push origin feat | tee out.txt",
+    ],
+)
+def test_the_denies_let_an_ordinary_push_and_the_rest_of_gh_through(command: str) -> None:
+    """A pattern that reads past its own command (``git push * -f*`` and a later ``tail -f``) would deny these if
+    the rule were matched against the whole compound string; the harness matches each subcommand."""
+    assert _denied_by(command) == [], command
+
+
+@pytest.mark.parametrize(
+    "command, denied",
+    [
+        ("git push -uf origin x", False),  # a combined short flag
+        ('git push origin "+main"', False),  # a quoted + refspec
+        ("git push --mirror", False),  # mirror force-updates every ref
+        ("git -C . push --force", False),  # an option before push
+        ('git push origin feat -o title="a + b"', True),  # a + inside a quoted push option
+        ('git push origin feat -o msg="x -f y"', True),  # a -f inside one
+    ],
+    ids=["-uf", "quoted +main", "--mirror", "git -C", "a quoted +", "a quoted -f"],
+)
+def test_the_known_gaps_of_the_denies_are_recorded(command: str, denied: bool) -> None:
+    """What a glob over the command text cannot tell: a force-push it misses, and an ordinary push it refuses because
+    an argument holds `` +`` or `` -f``. A rule has only ``*``, so neither can be tightened without losing a spelling
+    it must refuse; the docstring lists them, and the forge's branch protection is the lock."""
+    assert bool(_denied_by(command)) is denied, command
+
+
+def test_the_docstring_names_each_spelling_the_denies_miss() -> None:
+    text = " ".join((sa.__doc__ or "").split())
+    for spelling in ("``-uf``", '``"+main"``', "``--mirror``", "``git -C . push --force``"):
+        assert spelling in text, spelling
+
+
+def test_write_adds_the_denies_and_keeps_every_other_setting_and_rule(tmp_path: Path) -> None:
+    own = {"hooks": {"PreToolUse": []}, "permissions": {"allow": ["Bash(make check)"], "deny": ["Read(./.env)"]}}
+    root = _claude_repo(tmp_path, own)
+    assert ".claude/settings.json" in sa.write_all(root)
+    settings = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))
+    assert settings["hooks"] == {"PreToolUse": []} and settings["permissions"]["allow"] == ["Bash(make check)"]
+    assert settings["permissions"]["deny"][0] == "Read(./.env)"  # the project's own rule stays first
+    assert "Bash(gh pr merge *)" in settings["permissions"]["deny"]
+    assert _checks(root) == []
+    assert sa.write_all(root) == []  # idempotent
+
+
+def test_a_missing_settings_file_is_a_finding_and_write_makes_one(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path)
+    assert any(f.startswith("[permissions] .claude/settings.json: ") and "missing" in f for f in _checks(root))
+    sa.write_all(root)
+    assert "Bash(git push *--force*)" in _deny(root)
+    assert _checks(root) == []
+
+
+def test_each_deny_that_is_missing_is_its_own_finding(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path)
+    sa.write_all(root)
+    settings = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))
+    settings["permissions"]["deny"].remove("Bash(gh pr merge *)")
+    settings["permissions"]["deny"].remove("PowerShell(git push -f*)")
+    (root / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    found = _checks(root)
+    assert len(found) == 2 and all(f.startswith("[permissions] ") for f in found)
+    assert any("Bash(gh pr merge *)" in f for f in found) and any("PowerShell(git push -f*)" in f for f in found)
+
+
+@pytest.mark.parametrize(
+    ("settings", "reason"),
+    [
+        ("{not json", "is not valid JSON"),
+        ("[]", "is not a JSON object"),
+        ('{"permissions": []}', "'permissions' is not an object"),
+        ('{"permissions": {"deny": "Bash(x)"}}', "'permissions.deny' is not a list of strings"),
+    ],
+)
+def test_a_settings_file_that_cannot_hold_the_denies_is_a_finding_and_is_not_overwritten(
+    tmp_path: Path, settings: str, reason: str
+) -> None:
+    root = _claude_repo(tmp_path, settings)
+    found = [f for f in _checks(root) if f.startswith("[permissions]")]
+    assert len(found) == 1 and reason in found[0]
+    with pytest.raises(sa.AdapterError, match="not overwritten"):
+        sa.write_all(root)
+    assert (root / ".claude/settings.json").read_text(encoding="utf-8") == settings
+
+
+def test_a_merge_policy_naming_the_harness_lifts_its_merge_deny_and_never_the_force_push_deny(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path, policy=_policy("claude"))
+    sa.write_all(root)
+    deny = _deny(root)
+    assert not any("gh pr merge" in rule for rule in deny)
+    assert "Bash(git push *--force*)" in deny and "PowerShell(git push * +*)" in deny
+    assert _checks(root) == []
+
+
+def test_a_policy_for_a_layer_s_agent_lifts_the_merge_deny_since_shared_settings_cannot_tell_agents_apart(
+    tmp_path: Path,
+) -> None:
+    # a deny in shared settings binds every agent of the harness; none can be allowed what it denies
+    root = _claude_repo(tmp_path, policy=_policy("coordinator"))
+    sa.write_all(root)
+    assert not any("gh pr merge" in rule for rule in _deny(root))
+
+
+def test_a_policy_naming_another_harness_leaves_this_one_s_merge_deny(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path, policy=_policy("gemini"))
+    sa.write_all(root)
+    assert "Bash(gh pr merge *)" in _deny(root)
+
+
+def test_a_policy_whose_template_module_is_off_lifts_nothing(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path, policy=_policy("coordinator", module="devblog"))  # devblog is off in the fixture
+    sa.write_all(root)
+    assert "Bash(gh pr merge *)" in _deny(root)
+
+
+def test_a_merge_deny_the_policy_lifts_is_a_finding_and_write_removes_only_the_generated_rule(tmp_path: Path) -> None:
+    root = _claude_repo(tmp_path)
+    sa.write_all(root)  # the denies, before the policy is written
+    with (root / "framework.toml").open("a", encoding="utf-8") as stream:
+        stream.write(_policy("coordinator"))
+    found = _checks(root)
+    assert len(found) == 2 and all("coordinator may merge" in f for f in found)  # the Bash rule and the PowerShell one
+    settings = json.loads((root / ".claude/settings.json").read_text(encoding="utf-8"))
+    settings["permissions"]["deny"].append("Bash(gh pr merge --admin *)")  # the project's own, not generated
+    (root / ".claude/settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    sa.write_all(root)
+    assert [r for r in _deny(root) if "gh pr merge" in r] == ["Bash(gh pr merge --admin *)"]
+    assert _checks(root) == []
+
+
+def test_settings_of_a_harness_that_is_not_enabled_are_not_read(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / ".claude").mkdir()
+    (root / ".claude/settings.json").write_text("{not json", encoding="utf-8")
+    assert _checks(root) == []
 
 
 # ---- mirror

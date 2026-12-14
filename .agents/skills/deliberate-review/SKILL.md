@@ -91,7 +91,9 @@ tested only on well-formed input* and *A check that reads the filesystem, tested
 
 ## 5. Relay, then act on the findings
 
-Print the scored report. The author decides each finding: **fix it, or decline it with a reason**, and for a `diff` review
+Print the scored report. It ends with one line, `Review result: PASS` or `Review result: FAIL`, the verdict as a tool reads
+it (`PASS` for `pass`, `FAIL` for `needs work`); a `FAIL` is a failed review round (the `review-and-pr` skill). The author
+decides each finding: **fix it, or decline it with a reason**, and for a `diff` review
 before a pull request pastes the table into the pull request's *Review* section with each finding marked. When someone else
 asked for the review, offer the fixes and apply them only on their word. A defect deferred rather than fixed becomes a tracker
 issue named under *Not covered*. A review owed is written `Reviewers: owed` in *Review* until it is posted, and

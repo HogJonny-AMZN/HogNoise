@@ -10,6 +10,8 @@ with the file on disk, offline, so CI can run it anywhere, and reports as ``[rul
 ``unreadable``      a locked file cannot be read, so it was not checked
 ``override-stale``  an override names a locked file that equals the lock: it can go
 ``override-unknown`` an override names neither a locked file nor a setting (a typo, or a file the lock never had)
+``merge-policy-off`` a ``[[merge_policy]]`` table names a template module that is off or planned, so it lets nobody
+                    merge: turn the module on or remove the policy (a policy for an installed layer is never one)
 ``module-absent``   a module is on in ``framework.toml`` and the lock holds none of its managed files: it was
                     switched on without being installed (``updating.md``, *Turning a module on*)
 ``lock``            ``framework.lock`` cannot be read, or its template version disagrees with ``framework.toml``
@@ -17,7 +19,8 @@ with the file on disk, offline, so CI can run it anywhere, and reports as ``[rul
 
 An **override** (``[[overrides]]`` in ``framework.toml``, with a reason) is the one way to differ from the template on
 purpose: it accepts an edit, a deletion or a symlink in place of that file, but not a file that cannot be read. Every
-override in force is printed with its reason on every run, so the list is the repository's visible debt to the template.
+override in force is printed with its reason on every run, so the list is the repository's visible debt to the template;
+so is every merge policy in force, the agents the repository lets merge and when.
 A project-owned file is never in the lock, so it is never checked here. A locked path must be a normalised relative path
 (the lock reader refuses any other), a locked file must be a regular file inside the repository (a symlink, or a file
 reached through a folder that leaves the repository, is an edit), and the comparison is as case-sensitive as the file
@@ -103,12 +106,13 @@ from pathlib import Path, PurePosixPath
 import framework_config as fc
 import init as ini
 import log_setup
+import process_tree as pt
 
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_sync"
-__version__ = "0.3.2"
-__updated__ = "2026-12-10"
+__version__ = "0.4.1"
+__updated__ = "2026-12-12"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -120,10 +124,12 @@ MAX_PAYLOAD_BYTES = 64 * 1024 * 1024
 
 @dataclass(frozen=True)
 class Report:
-    """What a run found: the findings, and the overrides in force (path and reason): debt, not a finding."""
+    """What a run found: the findings, the overrides in force (path and reason): debt, not a finding, and the merge
+    policies in force, printed so that who may merge is never news."""
 
     findings: list[Finding]
     honoured: list[tuple[str, str]]
+    merge_policy: tuple[fc.MergePolicy, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -187,11 +193,29 @@ def report(root: Path) -> Report:
             findings.append(
                 Finding("override-unknown", target, "names no locked file and no setting; fix the name or remove it")
             )
+    findings += _merge_policy_off(config)
     _LOGGER.info(
         f"checked {len(files)} locked file(s) in {root}: {len(findings)} finding(s), "
         f"{len(honoured)} override(s) in force"
     )
-    return Report(sorted(findings, key=lambda f: (f.path, f.rule, f.detail)), honoured)
+    in_force = fc.merge_policy_in_force(config)
+    return Report(sorted(findings, key=lambda f: (f.path, f.rule, f.detail)), honoured, in_force)
+
+
+def _merge_policy_off(config: fc.FrameworkConfig) -> list[Finding]:
+    """A ``merge-policy-off`` finding for each merge policy of a template module that is not on: it lets nobody merge,
+    and a reader of ``framework.toml`` would think it did."""
+    dormant = fc.merge_policy_not_in_force(config)
+    return [
+        Finding(
+            "merge-policy-off",
+            "framework.toml",
+            f"merge_policy[{index}] lets '{policy.who}' merge while the template module '{policy.module}' is on, "
+            f"and it is {config.modules[policy.module]}: turn the module on or remove the policy",
+        )
+        for index, policy in enumerate(config.merge_policy)
+        if policy in dormant
+    ]
 
 
 def _modules_absent(
@@ -408,22 +432,18 @@ def _run_bounded(argv: list[str], cwd: Path, env: dict[str, str], timeout: int) 
     seconds, after its whole process tree was ended (a child's own children included).
 
     :raises OSError: the program could not start."""
-    group: dict = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    )
-    process = subprocess.Popen(
+    process = pt.start(
         argv,
         cwd=cwd,
         env=env,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        **group,
     )
     try:
         out, err = process.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _end_tree(process)
+        pt.end(process)
         return None
     return process.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
 
@@ -628,31 +648,6 @@ def remove_tree(path: Path) -> None:
             shutil.rmtree(path, onerror=writable)
     except OSError as e:
         _LOGGER.warning(f"could not remove the scratch folder {path}: {e}")
-
-
-def _end_tree(process: subprocess.Popen) -> None:
-    """End ``process`` and every process under it, then reap it. A tree already gone is not an error."""
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        else:
-            os.killpg(process.pid, 9)  # SIGKILL, by number: signal.SIGKILL does not exist on Windows
-    except (OSError, subprocess.TimeoutExpired) as e:
-        _LOGGER.warning(f"could not end the process tree of {process.args[0]} ({process.pid}): {e}")
-    try:
-        process.kill()
-    except OSError:
-        pass
-    try:
-        process.communicate(timeout=10)
-    except subprocess.TimeoutExpired:
-        _LOGGER.warning(f"{process.args[0]} ({process.pid}) still holds its output after being ended")
 
 
 def _unsafe_part(part: str) -> bool:
@@ -1288,6 +1283,9 @@ def _decide(
     plan.toml_text, rules_note = _add_journal_rules(plan.toml_text, today)
     if rules_note is not None:
         plan.notes.append(rules_note)
+    plan.toml_text, stream_note = _add_stream_rules(plan.toml_text, today)
+    if stream_note is not None:
+        plan.notes.append(stream_note)
     changed = sum(1 for p in plan.write if p in old)
     plan.counts = (changed, len(plan.write) - changed, len(plan.delete))
     guide = plan.payload / "Docs" / "standards" / "updating.md" if plan.payload else None
@@ -1521,6 +1519,39 @@ def _add_journal_rules(text: str, today: datetime.date) -> tuple[str, str | None
     note = (
         f'framework.toml: journal_rules_from = "{day}" added: from that day a session file carries the intent lines '
         "(Docs/standards/journal.md)"
+    )
+    return edited, note
+
+
+def _add_stream_rules(text: str, today: datetime.date) -> tuple[str, str | None]:
+    """``framework.toml``'s text with ``checks.stream_rules_from`` set to the day after ``today``, and the note that
+    says so; run after ``_add_journal_rules``, on its result.
+
+    Wherever the file has no such key, with no module condition: a day or ``off`` there is the repository's own
+    answer, and both come back as they were with no note. Where the line cannot be added by plain lines (an inline
+    ``checks`` table, no ``[checks]`` header on a line of its own, no day after ``today``), the text comes back as
+    it was with a note that says to add it by hand: the update is never refused for it.
+    """
+    config = fc.parse_framework_text(text)
+    if config.stream_rules_from is not None:
+        return text, None
+    by_hand = (
+        "framework.toml: stream_rules_from could not be added by a plain edit; add it by hand "
+        "(Docs/standards/updating.md)"
+    )
+    try:
+        day = fc.day_after(today.isoformat())
+        edited = fc.with_checks_key(text, "stream_rules_from", day)
+        same = edited is not None and fc.parse_framework_text(edited) == dataclasses.replace(
+            config, stream_rules_from=day
+        )
+    except (ValueError, fc.ConfigError):  # no day after the last one; a result that does not parse
+        return text, by_hand
+    if not same or edited is None:
+        return text, by_hand
+    note = (
+        f'framework.toml: stream_rules_from = "{day}" added: from that day a ticket in flight carries its Where it '
+        "stopped section (Docs/plan/board/README.md)"
     )
     return edited, note
 
@@ -1849,6 +1880,8 @@ def main(
         print(finding)
     for path, reason in result.honoured:
         print(f"override in force: {path}: {reason}")
+    for policy in result.merge_policy:
+        print(f"merge policy in force: {policy.who} ({policy.module}): {policy.when}")
     if result.findings:
         print(f"sync check: {len(result.findings)} finding(s)")
         return 1

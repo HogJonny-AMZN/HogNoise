@@ -111,6 +111,13 @@ A program of several increments has several records, and each owns one thing. Du
   and plan names its ticket in a `**Board:**` header line, ``**Board:** [`<id>`](<the ticket file>)``, or
   `**Board:** none (reason)`; an ADR, a journal entry and a pull request may (`ticket-ref`). The board page lists each
   ticket's artifacts. When you mention a ticket, give its id beside its title.
+- **A ticket says where it is, and what it needs.** Its `State` opens with a ticket status (Draft, Ready, In progress, In
+  review, Changes requested, Blocked, Landed, Closed, Dropped) that fits its section; it may add a `Kind`, the tickets it
+  `Depends on` (Landed before it starts), its `Pull request`, the `Proof` that it is done (a Landed ticket names it), the
+  `Rules` and `Tests` it touches, a `Question` naming who answers while it is Blocked, an `## Acceptance criteria`
+  checklist ticked before it lands, and an append-only `## Activity log`. A ticket with children keeps them in a folder
+  named for its id, each with a `Parent` line; a module declares its own lines in `framework.toml`. The board README
+  (`Docs/plan/board/README.md`) holds the rules, and the `ticket-*` checks hold the tickets to them.
 - **A nit or a small patch skips the board.** A nit changes no behaviour: a typo, a wording, a link, a comment. A
   small patch is one fault's fix with its test, or a repair to a document, in one pull request that asks nothing by
   hand of a repository taking it. Neither gets a ticket: the pull request says `**Board:** none (a nit)` or
@@ -142,7 +149,8 @@ A program of several increments has several records, and each owns one thing. Du
 - **Two-way doors are decided and recorded in the pull request's *Decisions* table; one-way doors are asked.** The autonomy
   protocol is in [definition-of-done.md](definition-of-done.md).
 - **Never stop a process you did not start.**
-- **Work lands through a pull request a person merges.** An agent never merges. Who merges and who decides is in
+- **Work lands through a pull request a person merges.** An agent never merges unless the repository's merge policy
+  names it, under its condition. Who merges and who decides is in
   [definition-of-done.md](definition-of-done.md#who-merges-and-who-decides).
 - **A new word gets its glossary row first**, and every design, spec and plan carries a *Terms introduced* section.
 - **A spec lists, for every framework file it adds or changes (one `framework-manifest.toml` classifies), its module,

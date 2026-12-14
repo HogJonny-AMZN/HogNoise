@@ -33,7 +33,7 @@ deliberate: a page that does not mention a path is not proof that the harness ig
 
 | Harness | Key | Reads for instructions | Reads skills from | Source, checked | The framework generates | Probe |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | `claude` | `CLAUDE.md`; `AGENTS.md` natively from 2.1.277, but only when no `CLAUDE.md` exists; `@path` imports work (four hops) | Documented: `.claude/skills/<name>/SKILL.md`; `.agents/skills` is not documented | [memory](https://code.claude.com/docs/en/memory), [skills](https://code.claude.com/docs/en/skills), 2026-10-09 | `CLAUDE.md` (a pointer, `@AGENTS.md`) and the `.claude/skills/` mirror | passed 2026-10-15 by HogJonny-AMZN (headless probe script) |
+| Claude Code | `claude` | `CLAUDE.md`; `AGENTS.md` natively from 2.1.277, but only when no `CLAUDE.md` exists; `@path` imports work (four hops) | Documented: `.claude/skills/<name>/SKILL.md`; `.agents/skills` is not documented | [memory](https://code.claude.com/docs/en/memory), [skills](https://code.claude.com/docs/en/skills), 2026-10-09 | `CLAUDE.md` (a pointer, `@AGENTS.md`), the `.claude/skills/` mirror, and the merge and force-push denies in `.claude/settings.json` | passed 2026-10-15 by HogJonny-AMZN (headless probe script) |
 | Gemini CLI | `gemini` | `GEMINI.md`; `context.fileName` in `.gemini/settings.json` takes a string or an array and accepts `AGENTS.md` | `.gemini/skills/`, or the alias `.agents/skills/` (the alias wins) | [GEMINI.md](https://geminicli.com/docs/cli/gemini-md/), [skills](https://geminicli.com/docs/cli/skills/), [configuration](https://geminicli.com/docs/reference/configuration/), 2026-10-09 | `.gemini/settings.json` (a pointer, `AGENTS.md` as the context file) | not run |
 | GitHub Copilot | `copilot` | Code review on GitHub.com reads `.github/copilot-instructions.md`, `.github/instructions/**/*.instructions.md` and `AGENTS.md`; in VS Code and Visual Studio it reads `.github/copilot-instructions.md` (VS Code also documents `AGENTS.md` behind the setting `chat.useAgentsMdFile`, off by default); the cloud agent reads `AGENTS.md` (the nearest wins) | `.github/skills`, `.claude/skills` or `.agents/skills`; code review is documented to use `.github/skills` | [support matrix](https://docs.github.com/en/copilot/reference/custom-instructions-support), [code review](https://docs.github.com/en/copilot/concepts/agents/code-review), [skills](https://docs.github.com/en/copilot/concepts/agents/about-agent-skills), 2026-10-09 | `.github/copilot-instructions.md` (a pointer to `AGENTS.md`) | passed 2026-10-17 by jonny verified (editor chat only) |
 | Codex | `codex` | not verified (believed to read `AGENTS.md`) | not verified | not yet verified | nothing | not run |
@@ -82,6 +82,27 @@ deliberate: a page that does not mention a path is not proof that the harness ig
   ]
   ```
 
+- **Claude Code takes permission rules, so it gets the harness denies** (the design *Tickets take the pipeline's
+  best*, section 4). `tools/sync_adapters.py --write` adds to `permissions.deny` in `.claude/settings.json`, for each
+  of its shell tools (`Bash` and `PowerShell`), a rule for an agent's merge (`gh pr merge *`) and one for each
+  spelling of a force-push (`git push *--force*`, `-f`, a `+` refspec), keeping every other setting and rule;
+  `--check` fails (`permissions`) on a deny that is missing. While the merge policy lets an agent merge, the merge
+  denies are left out and `--check` fails on one still there; the force-push denies stay.
+  - **From the vendor's page** ([permissions](https://code.claude.com/docs/en/permissions), 2026-12-07): rules are
+    evaluated deny first; "if a tool is denied at any level, no other level can allow it", so a deny in the shared
+    settings binds every agent and session in the repository, the person's own included, and a local settings file
+    cannot lift it. That is why a policy naming an installed layer's agent (the ai-studio's coordinator) lifts the
+    merge deny for the harness: the layer denies a merge to its other agents in their own settings, as the ai-studio
+    does in each agent folder's `.claude/settings.local.json`. A trailing ` *` also matches the bare command, and
+    `PowerShell(...)` rules take the same shape as `Bash(...)` rules. A compound command is split on `&&`, `||`,
+    `;`, `|`, `|&`, `&` and newlines, and a deny applies when any subcommand matches it, so `git push * -f*` does not
+    refuse `git push -u origin x && tail -f log`.
+  - **So it is a guard against a slip, not a lock:** the page says a rule matches the command text Claude writes,
+    not the program run another way (`bash -c '...'`, a path to `gh`, `git -C . push --force`). A combined short
+    flag (`git push -uf`), a quoted refspec (`"+main"`) and `--mirror` are not matched either, and a push whose quoted
+    argument holds ` +` or ` -f` is refused though it forces nothing; `tests/test_sync_adapters.py` pins each, read
+    the way the page says a rule is matched. The forge's branch protection is the lock.
+  - No other harness's permission rules are verified, so none gets denies.
 - **Not checked:** whether the tool that replaces Gemini CLI for some users (a banner on its documentation says it was
   replaced on 2026-06-18) behaves the same, and what Codex and Cursor read beyond `AGENTS.md`. The rows say `not verified`
   until a probe says otherwise.

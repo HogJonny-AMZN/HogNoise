@@ -36,7 +36,9 @@ Makefile is the project's own file, so a repository that predates the target add
   left `open` it is a finding once the next day's file exists). The
   next day's file is named for the time it opens, in UTC, since the session's start falls on the day before. The
   split is never retroactive: entries are not moved between files. Before appending to a file, compare its day
-  with `date -u +%F`: an evening west of UTC is already the next day's file, and nothing else says so ([#315](https://github.com/HogJonny-AMZN/ai-first-template/issues/315)). Two sessions on one day carry `**Ran in parallel with:**`.
+  with `date -u +%F`: an evening west of UTC is already the next day's file. The docs check warns afterwards (`journal-midnight`, a
+  warning that does not fail the run) when a commit of the branch adds a section to a file dated before the commit's
+  UTC day ([#315](https://github.com/HogJonny-AMZN/ai-first-template/issues/315)). Two sessions on one day carry `**Ran in parallel with:**`.
 - The journal is history: nothing in it is rewritten to match what is true now. A later file corrects an earlier one.
 - **Two pull requests open at once from one session** both append to its file, and the second to merge conflicts.
   Stack the second on the first's branch, and say in its description that the first merges first. Work that must merge
@@ -85,7 +87,7 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 ### A heading
 **By:** @login[, @login ...] · **Agent:** the tool and model   <- the · **Agent:** part is left off when a person wrote it alone
 **Said by:** @login[, @login ...]                <- optional; the line directly after the By line
-**Board:** [`<ticket id>`](../../plan/board/<ticket id>.md)   <- optional; when the entry is about a ticket
+**Board:** [`<ticket id>`](../../plan/board/<ticket id>.md)   <- when the entry is about a ticket
 
 Prose. A quote is tagged at the start of its line: @login: "what was said".
 ```
@@ -106,9 +108,10 @@ Prose. A quote is tagged at the start of its line: @login: "what was said".
   is free text and may be `none`; it is never read beyond being present. An entry a person wrote alone may leave off
   the `· **Agent:** ...` part, `**By:** @login` alone; a `·` that is there needs `**Agent:**` text after it. **An agent is a tool, not a person**: it never appears in
   `By:` or `Said by:`.
-- An entry about a ticket may name it in a **`Board:`** line in its header (after `By:` and `Said by:`, before
-  the first blank line), as a design does: the ticket's id as the link's text. The `ticket-ref` check reads it there, and
-  the board page lists the entry under the ticket.
+- An entry about a ticket names it in a **`Board:`** line in its header (after `By:` and `Said by:`, before
+  the first blank line), as a design does: the ticket's id as the link's text. The `ticket-ref` check reads it there,
+  the board page lists the entry under the ticket, and `journal-intent` holds the file's open outcome by its tickets
+  (below). An entry about no ticket may say `none (reason)`, or leave the line out.
 - A pairing session lists both people in `By:`. Several people may write in one file only by editing an entry they author.
 - `@login:` at the start of a line tags a quote; write a doc tag such as `@param:` inside code or not at the start of a line.
 
@@ -150,7 +153,13 @@ are never read by these rules, so the day is a start and nothing earlier is rewr
   - the `Outcome` of a slice that is not the last is `open`: a later slice was started, so say how that one ended;
   - the last `Outcome` is `open`, and the same login has a session file dated on a later day: go back and say
     whether it landed and what is left. A later file on the same day does not count, since two sessions may be
-    open at once.
+    open at once. This is the login rule, for a file whose entries name no ticket.
+  - **The ticket rule**, for a file whose entries' `Board:` lines name tickets on a board in directory form (a link
+    that reaches no ticket file, and `none (reason)`, name none, and such a file keeps the login rule): its last
+    `Outcome` is `open`, and either a session file of the same login dated on a later day names one of the same
+    tickets, or one of its tickets is done (Landed, Closed or Dropped) and the same login has a session file dated
+    after both this file's day and the newest day in that ticket's activity log. A later file about other tickets
+    does not count, and a done ticket with no dated activity-log line flags nothing by the second case.
 
 `open` is the bare word, in any case; `open: waiting on review` is an outcome with something in it. A line inside a
 code fence or an HTML comment, or below the first `###` entry, is not a header line. Neither finding needs a roster.

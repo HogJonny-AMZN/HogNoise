@@ -85,6 +85,12 @@ kind = "managed"
 """
 
 
+def _no_harness(argv: list[str], cwd: Path) -> None:
+    """init's harness probe answered by no command, as on a machine with none: the payload's list is kept. A test
+    never runs the machine's own harness commands."""
+    return None
+
+
 def _framework_text(**states: str) -> str:
     modules = {name: "planned" for name in fc.MODULES}
     modules.update({"core": "on", "python-uv": "on", "devblog": "off"})
@@ -141,7 +147,7 @@ def _snapshot(root: Path, skip_logs: bool = True) -> dict[str, bytes]:
 
 def _run(source: Path, target: Path, answers: Path, *extra: str, runner=None) -> int:
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks", *extra]
-    return ini.main(argv, source=source, runner=runner)
+    return ini.main(argv, source=source, runner=runner, probe=_no_harness)
 
 
 class _Runner:
@@ -737,7 +743,7 @@ def test_without_a_gate_script_there_is_nothing_to_run_and_the_record_says_so(
     runner = _Runner()
     target = tmp_path / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync"]
-    assert ini.main(argv, source=source, runner=runner) == 0
+    assert ini.main(argv, source=source, runner=runner, probe=_no_harness) == 0
     assert runner.calls == []
     assert "no tools/check.py" in _last_record(target)
 
@@ -1611,6 +1617,13 @@ def _closing(capsys) -> list[str]:
     return capsys.readouterr().out.splitlines()
 
 
+#: The last step, as a person reads it: what --apply needs, and the step on a forge it cannot speak to (#473).
+APPLY_STEP = (
+    "on github.com: uv run python tools/required_checks.py --apply; "
+    "on another forge, import .github/rulesets/default-branch.json by hand"
+)
+
+
 def _steps(lines: list[str]) -> list[str]:
     """The numbered steps of the closing lines, without their numbers and notes."""
     return [re.sub(r"^\s*[0-9]+\. ", "", ln).split("   ")[0].strip() for ln in lines if re.match(r"\s*[0-9]+\. ", ln)]
@@ -1631,7 +1644,7 @@ def test_a_new_repository_is_told_what_ran_and_the_git_steps_in_order(
         "git commit -s",
         "git remote add origin <the repository's URL>",
         "git push -u origin main",
-        "uv run python tools/required_checks.py --apply",
+        APPLY_STEP,
     ]
 
 
@@ -1843,7 +1856,7 @@ def test_an_empty_repository_on_the_configured_branch_is_not_told_to_init_or_ren
         "git commit -s",
         "git remote add origin <the repository's URL>",
         "git push -u origin main",
-        "uv run python tools/required_checks.py --apply",
+        APPLY_STEP,
     ]
 
 
@@ -1870,6 +1883,10 @@ def test_the_last_step_has_a_person_require_the_checks_after_the_first_ci_run(
     last = [ln for ln in _closing(capsys) if re.match(r"\s*[0-9]+\. ", ln)][-1]
     assert "uv run python tools/required_checks.py --apply" in last
     assert "a person, never an agent" in last and "once the first CI run has finished" in last
+    # #473: --apply speaks to github.com only, and the step says so, with what to do elsewhere
+    assert "on github.com: uv run python tools/required_checks.py --apply;" in last
+    assert "on another forge, import .github/rulesets/default-branch.json by hand" in last
+    assert (ROOT / ".github/rulesets/default-branch.json").is_file()  # the file the step names is the template's
 
 
 def test_a_repository_with_commits_is_given_no_git_steps(source: Path, answers: Path, tmp_path: Path, capsys) -> None:
@@ -1964,7 +1981,7 @@ def test_a_launchers_sh_is_planned_executable_even_from_a_checkout_without_modes
 # --------------------------------------------------------------------------- the day the journal's intent rules start
 def _new_on(source: Path, target: Path, answers: Path, today: str | None) -> int:
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    return ini.main(argv, source=source, today=today)
+    return ini.main(argv, source=source, today=today, probe=_no_harness)
 
 
 @pytest.mark.parametrize(
@@ -1979,7 +1996,9 @@ def test_a_new_framework_toml_starts_the_journal_rules_the_day_after_the_run(
     assert f'[checks]\nhandoff_max_lines = 150\njournal_rules_from = "{day}"\n' in text
     assert text.count("journal_rules_from") == 1
     made = fc.load_framework(target / "framework.toml")
-    assert made == dataclasses.replace(fc.load_framework(source / "framework.toml"), journal_rules_from=day)
+    assert made == dataclasses.replace(
+        fc.load_framework(source / "framework.toml"), journal_rules_from=day, stream_rules_from=day
+    )
     assert f"journal rules from {day}" in _last_record(target)  # the run's record says which day it seeded
 
 
@@ -2061,3 +2080,315 @@ def test_a_payload_whose_checks_table_cannot_take_the_line_is_refused_not_seeded
     with pytest.raises(fc.ConfigError) as caught:
         ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
     assert caught.value.field == "checks.journal_rules_from"
+
+
+# --------------------------------------------------------------------------- the day the stream rules start
+@pytest.mark.parametrize("journal", ["on", "off", "planned"])
+def test_a_new_framework_toml_starts_the_stream_rules_the_same_day_as_the_journal_rules(
+    source: Path, answers: Path, tmp_path: Path, journal: str
+) -> None:
+    (source / "framework.toml").write_text(_framework_text(journal=journal), encoding="utf-8")
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, "2026-12-11") == 0
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert (
+        '[checks]\nhandoff_max_lines = 150\njournal_rules_from = "2026-12-12"\nstream_rules_from = "2026-12-12"\n'
+        in text
+    )
+    assert text.count("stream_rules_from") == 1
+    made = fc.load_framework(target / "framework.toml")
+    assert made == dataclasses.replace(
+        fc.load_framework(source / "framework.toml"), journal_rules_from="2026-12-12", stream_rules_from="2026-12-12"
+    )
+    assert "journal rules from 2026-12-12; stream rules from 2026-12-12" in _last_record(target)
+
+
+def test_every_caller_of_the_plan_gets_the_stream_rules_day_in_a_framework_toml_it_creates(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    plan = ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16", {"journal": "off"})
+    assert b'journal_rules_from = "2026-10-17"\nstream_rules_from = "2026-10-17"\n' in plan.contents["framework.toml"]
+
+
+def test_a_kept_framework_toml_gets_no_stream_rules_day(source: Path, answers: Path, tmp_path: Path) -> None:
+    target = tmp_path / "made"
+    target.mkdir()
+    (target / "framework.toml").write_text(_framework_text(), encoding="utf-8")
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    assert "stream_rules_from" not in (target / "framework.toml").read_text(encoding="utf-8")
+    assert "stream rules from" not in _last_record(target)
+
+
+def test_a_payload_whose_checks_table_cannot_take_the_stream_line_is_refused_naming_it(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    text = (source / "framework.toml").read_text(encoding="utf-8")
+    assert text.count("[checks]\nhandoff_max_lines = 150\n") == 1
+    taken = text.replace(
+        "[checks]\nhandoff_max_lines = 150\n", '[checks]\nhandoff_max_lines = 150\nstream_rules_from = "off"\n'
+    )
+    (source / "framework.toml").write_text(taken, encoding="utf-8")
+    with pytest.raises(fc.ConfigError) as caught:
+        ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
+    assert caught.value.field == "checks.stream_rules_from" and "cannot be added" in str(caught.value)
+
+
+# --------------------------------------------------------------------------- the harnesses a new repository enables
+HARNESS_RULES = """
+[[rule]]
+pattern = "CLAUDE.md"
+module = "harness-adapters"
+kind = "managed"
+
+[[rule]]
+pattern = ".claude/skills/*"
+module = "harness-adapters"
+kind = "managed"
+
+[[rule]]
+pattern = ".github/copilot-instructions.md"
+module = "harness-adapters"
+kind = "managed"
+
+[[rule]]
+pattern = ".claude/settings.json"
+module = "harness-adapters"
+kind = "project-owned"
+
+[[rule]]
+pattern = ".claude/hooks/*"
+module = "harness-adapters"
+kind = "managed"
+"""
+
+
+def _with_harnesses(source: Path) -> Path:
+    """The synthetic payload with the harness-adapters module on, two harnesses enabled and their generated files."""
+    text = _framework_text(**{"harness-adapters": "on"})
+    assert text.count("enabled = []\n") == 1
+    _write(source, "framework.toml", text.replace("enabled = []\n", 'enabled = ["claude", "copilot"]\n'))
+    _write(source, "framework-manifest.toml", MANIFEST + HARNESS_RULES)
+    _write(source, "CLAUDE.md", "@AGENTS.md\n")
+    _write(source, ".claude/skills/one/SKILL.md", "a mirrored skill\n")
+    _write(source, ".github/copilot-instructions.md", "read AGENTS.md\n")
+    _write(source, ".claude/settings.json", "{}\n")
+    _write(source, ".claude/hooks/guard.py", "print('a hook')\n")
+    return source
+
+
+class _Probe:
+    """A fake ``<command> --version``: the commands named answer, a shim exits 127, anything else is not found."""
+
+    def __init__(self, answering: tuple[str, ...] = (), shims: tuple[str, ...] = ()) -> None:
+        self.answering = answering
+        self.shims = shims
+        self.calls: list[list[str]] = []
+
+    def __call__(self, argv: list[str], cwd: Path) -> ini.RunResult | None:
+        self.calls.append(argv)
+        if argv[0] in self.answering:
+            return ini.RunResult(0, f"{argv[0]} 1.0.0")
+        if argv[0] in self.shims:
+            return ini.RunResult(127, f"{argv[0]} was not found. Run {argv[0]} in a terminal to install it")
+        return None
+
+
+def _new_probed(source: Path, target: Path, answers: Path, probe: _Probe) -> int:
+    argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
+    return ini.main(argv, source=source, probe=probe)
+
+
+def test_a_new_repository_enables_only_the_harnesses_whose_command_answers(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    """#476: the copilot shim an editor puts on the path exits 127, so copilot is left out, with its file."""
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    probe = _Probe(answering=("claude",), shims=("copilot",))
+    assert _new_probed(source, target, answers, probe) == 0
+    assert probe.calls == [["claude", "--version"], ["copilot", "--version"]]
+    assert fc.load_framework(target / "framework.toml").harnesses == ("claude",)
+    assert (target / "CLAUDE.md").is_file() and (target / ".claude" / "skills" / "one" / "SKILL.md").is_file()
+    assert not (target / ".github" / "copilot-instructions.md").exists()
+    lock = json.loads((target / "framework.lock").read_text(encoding="utf-8"))["files"]
+    assert "CLAUDE.md" in lock and ".github/copilot-instructions.md" not in lock
+    said = _last_record(target)
+    assert "copilot --version exited 127" in said and "left out" in said
+    seeded = (target / "framework.toml").read_text(encoding="utf-8")
+    assert seeded.count("enabled = ") == 1 and 'enabled = ["claude"]\n' in seeded
+
+
+def test_a_second_run_over_a_repository_that_left_a_harness_out_changes_nothing(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    """The second run reads the target's own framework.toml, which no longer enables the harness left out, so its
+    generated file stays unwritten: a harness that is not enabled gets no adapter and no skills mirror, on any run."""
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    assert _new_probed(source, target, answers, _Probe(answering=("claude",))) == 0
+    first = _snapshot(target)
+    probe = _Probe(answering=("claude", "copilot"))
+    assert _new_probed(source, target, answers, probe) == 0
+    assert probe.calls == [] and _snapshot(target) == first
+    assert "harness copilot is not enabled" in _last_record(target)
+
+
+def test_a_harness_whose_command_is_not_found_is_left_out_with_its_mirror(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    assert _new_probed(source, target, answers, _Probe(answering=("copilot",))) == 0
+    assert fc.load_framework(target / "framework.toml").harnesses == ("copilot",)
+    assert not (target / "CLAUDE.md").exists() and not (target / ".claude" / "skills").exists()
+    assert (target / ".github" / "copilot-instructions.md").is_file()
+    assert "claude: not on the path" in _last_record(target)
+
+
+def test_a_command_that_exits_zero_and_says_nothing_answers(source: Path, answers: Path, tmp_path: Path) -> None:
+    """Exit 0 is the answer, as the doctor reads it; the record says the command said nothing."""
+    _with_harnesses(source)
+    target = tmp_path / "made"
+
+    def silent(argv: list[str], cwd: Path) -> ini.RunResult | None:
+        return ini.RunResult(0, "") if argv[0] == "claude" else None
+
+    argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
+    assert ini.main(argv, source=source, probe=silent) == 0
+    assert fc.load_framework(target / "framework.toml").harnesses == ("claude",)
+    assert "claude: claude answered (no output)" in _last_record(target)
+
+
+def test_a_harness_left_out_keeps_its_settings_file_and_its_hook(source: Path, answers: Path, tmp_path: Path) -> None:
+    """Only the adapter and the skills mirror are left out with a harness. Its settings file is the project's (its
+    hooks wiring and keys beyond the permission rules sync_adapters writes), so it stays, and so does its hook; the
+    harness can be enabled later with `make adapters` (review round 2, finding 1)."""
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    assert _new_probed(source, target, answers, _Probe(answering=("copilot",))) == 0
+    assert (target / ".claude" / "settings.json").is_file() and not (target / "CLAUDE.md").exists()
+    assert (target / ".claude" / "hooks" / "guard.py").is_file()
+    assert set(ini.harness_files(("claude",))) == {"CLAUDE.md", ".claude/skills/"}
+
+
+@only_in_the_template
+def test_a_harness_left_out_can_be_enabled_later_with_make_adapters(tmp_path: Path) -> None:
+    """The path init's note gives: a repository made where only copilot answers, then claude enabled in
+    framework.toml and `make adapters` (sync_adapters --write). The adapters check passes and the settings file still
+    wires the hooks the repository's own hook tests expect."""
+    import contextlib
+
+    import sync_adapters
+
+    answers = tmp_path / "answers.json"
+    answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
+    target = tmp_path / "proj"
+    argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
+    assert ini.main(argv, source=ROOT, probe=_Probe(answering=("copilot",))) == 0
+    toml = target / "framework.toml"
+    text = toml.read_text(encoding="utf-8")
+    assert text.count('enabled = ["copilot"]') == 1, text
+    toml.write_text(text.replace('enabled = ["copilot"]', 'enabled = ["claude", "copilot"]'), encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert sync_adapters.main(["--write", "--root", str(target)]) == 0
+    assert [str(f) for f in sync_adapters.run_checks(target)] == []
+    settings = json.loads((target / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    shipped = json.loads((ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert "hooks" in shipped and settings.get("hooks") == shipped["hooks"]
+    assert (target / "CLAUDE.md").is_file()
+
+
+def test_when_no_harness_answers_the_payloads_list_is_kept(source: Path, answers: Path, tmp_path: Path) -> None:
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    assert _new_probed(source, target, answers, _Probe(shims=("copilot",))) == 0
+    assert fc.load_framework(target / "framework.toml").harnesses == ("claude", "copilot")
+    assert (target / "CLAUDE.md").is_file() and (target / ".github" / "copilot-instructions.md").is_file()
+    assert "no harness command answered" in _last_record(target)
+
+
+def test_a_repository_with_its_own_framework_toml_is_not_probed_and_keeps_its_harnesses(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    """Only a new repository changes: a target that has a framework.toml decides its harnesses itself."""
+    _with_harnesses(source)
+    target = tmp_path / "made"
+    target.mkdir()
+    (target / "framework.toml").write_bytes((source / "framework.toml").read_bytes())
+    probe = _Probe(answering=("claude",), shims=("copilot",))
+    assert _new_probed(source, target, answers, probe) == 0
+    assert probe.calls == []
+    assert fc.load_framework(target / "framework.toml").harnesses == ("claude", "copilot")
+    assert (target / ".github" / "copilot-instructions.md").is_file()
+
+
+def test_the_plan_alone_probes_nothing_and_seeds_the_payloads_harnesses(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    """``plan_new`` is told the harnesses; adopt and the sync check, which call it, never run a harness's command."""
+    _with_harnesses(source)
+    plan = ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
+    assert b'enabled = ["claude", "copilot"]' in plan.contents["framework.toml"]
+    assert ".github/copilot-instructions.md" in plan.contents
+
+
+def test_a_payload_whose_harness_list_spans_lines_is_refused_naming_it(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    _with_harnesses(source)
+    text = (source / "framework.toml").read_text(encoding="utf-8")
+    spread = text.replace('enabled = ["claude", "copilot"]\n', 'enabled = [\n  "claude",\n  "copilot",\n]\n')
+    assert spread != text
+    (source / "framework.toml").write_text(spread, encoding="utf-8")
+    with pytest.raises(fc.ConfigError) as caught:
+        ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16", harnesses=("claude",))
+    assert caught.value.field == "harnesses.enabled" and "cannot be set" in str(caught.value)
+
+
+SHIPPED_TOML = _framework_text(**{"harness-adapters": "on"}).replace(
+    "enabled = []\n", 'enabled = ["claude", "copilot"]\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("\n", "\r\n"),  # a CRLF payload keeps its endings
+        ('enabled = ["claude", "copilot"]\n', 'enabled = ["claude", "copilot"]  # the two\n'),  # a comment kept
+        ("[harnesses]\n", "[harnesses]  # the agents\n"),  # a header with a comment is still the header
+    ],
+    ids=["crlf", "a comment on the list", "a comment on the header"],
+)
+def test_the_seeded_harness_line_keeps_the_payloads_own_form(before: str, after: str) -> None:
+    text = SHIPPED_TOML.replace(before, after)
+    assert text != SHIPPED_TOML
+    seeded, note = ini._seed_harnesses(text.encode("utf-8"), ("claude",), ("copilot",))
+    assert fc.parse_framework_text(seeded.decode("utf-8")).harnesses == ("claude",)
+    expected = text.replace('enabled = ["claude", "copilot"]', 'enabled = ["claude"]')
+    assert seeded.decode("utf-8") == expected  # only the list changed: its line ending and any comment are kept
+    assert note == "harnesses enabled: claude; left out: copilot"
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        ("[harnesses]\n", "# [harnesses]\n"),
+        ('[harnesses]\nenabled = ["claude", "copilot"]\n', ""),
+        ('enabled = ["claude", "copilot"]\n', ""),
+    ],
+    ids=["a commented header", "no table", "no enabled line"],
+)
+def test_a_payload_without_a_harness_list_to_set_is_refused_naming_the_file(before: str, after: str) -> None:
+    text = SHIPPED_TOML.replace(before, after)
+    assert text != SHIPPED_TOML
+    with pytest.raises(fc.ConfigError) as caught:
+        ini._seed_harnesses(text.encode("utf-8"), ("claude",), ("copilot",))
+    assert caught.value.field == "harnesses.enabled" and "the seeded framework.toml" in str(caught.value)
+
+
+def test_the_real_probe_runs_the_command_and_says_none_when_it_cannot_start(tmp_path: Path) -> None:
+    answered = ini.probe_version([sys.executable, "--version"], tmp_path)
+    assert answered is not None and answered.code == 0 and "Python" in answered.output
+    failed = ini.probe_version([sys.executable, "-c", "raise SystemExit(127)"], tmp_path)
+    assert failed is not None and failed.code == 127
+    assert ini.probe_version([str(tmp_path / "no-such-command")], tmp_path) is None

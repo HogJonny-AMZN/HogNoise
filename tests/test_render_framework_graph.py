@@ -29,6 +29,12 @@ PROJECT_NAMES = ("hog" + "shade", "large" + "worlds", "sprite" + "jammer", "marm
 PROJECT_PATTERN = re.compile(r"\b(" + "|".join(PROJECT_NAMES + ("ma" + "ya", "ba" + "ts", "wg" + "pu")) + r")\b")
 
 
+def _no_harness(argv: list[str], cwd: Path) -> None:
+    """init's harness probe answered by no command, as on a machine with none: the payload's list is kept. A test
+    never runs the machine's own harness commands."""
+    return None
+
+
 @pytest.fixture(scope="module")
 def data() -> dict:
     return rfg.load()
@@ -352,7 +358,7 @@ def test_a_repository_made_from_the_payload_passes_its_own_graph_check(tmp_path:
     )
     target = tmp_path / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today="2026-10-13") == 0
+    assert ini.main(argv, source=ROOT, today="2026-10-13", probe=_no_harness) == 0
     capsys.readouterr()
     assert rfg.main(["--check", "--root", str(target)]) == 0
     page = target / "Docs/knowledge/ai-first-framework-graph.md"

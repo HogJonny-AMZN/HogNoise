@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -186,13 +187,14 @@ def test_a_link_in_a_rendered_field_is_rebased_so_it_resolves_from_the_page_too(
     assert rb.rebase_links("[d](../../a.md#frag)", BOARD_DIR, "Docs/plan") == "[d](../a.md#frag)"
 
 
-def test_a_ticket_that_fails_the_rules_is_listed_as_unreadable_and_the_run_exits_one(tmp_path: Path, capsys) -> None:
+def test_a_ticket_that_fails_the_rules_is_in_the_warnings_block_and_the_run_exits_one(tmp_path: Path, capsys) -> None:
     files = corpus()
     files[f"{BOARD_DIR}/2026-10-07-bad.md"] = "# Bad\n\n**Section:** now\n**State:** Open\n"
     code, text = render_in(make_repo(tmp_path, files))
-    assert code == 1 and "## Unreadable tickets" in text and "2026-10-07-bad.md" in text and "Owner" in text
+    assert code == 1 and "## Warnings" in text and "2026-10-07-bad.md" in text and "Owner" in text
     assert "[board] Docs/plan/board/2026-10-07-bad.md" in capsys.readouterr().out
-    assert "[Bad]" not in text.split("## Unreadable tickets", 1)[0]
+    assert "[Bad]" not in text  # listed by its file, never in a section
+    assert text.index("## Warnings") < text.index("## Waiting on you") < text.index("## Gates")  # seen first
 
 
 def test_the_page_is_the_same_text_every_time(tmp_path: Path) -> None:
@@ -294,20 +296,56 @@ def test_a_board_path_that_is_a_file_is_not_a_hand_kept_board(tmp_path: Path, ca
     assert "cannot list the board directory" in err and "hand-kept" not in err, err
 
 
-def test_a_ticket_file_that_cannot_be_read_exits_two_and_writes_nothing(tmp_path: Path, capsys) -> None:
+def test_a_ticket_file_that_cannot_be_read_is_a_warning_and_the_rest_of_the_board_renders(
+    tmp_path: Path, capsys
+) -> None:
+    """The page renders past a bad file (the design's section 3); the docs check still fails on it."""
     root = make_repo(tmp_path, corpus())
     (root / BOARD_DIR / "2026-10-08-bytes.md").write_bytes(b"\xff\xfe not utf-8")
-    assert rb.main([], root=root) == 2 and not (root / PAGE).exists()
-    assert "cannot read" in capsys.readouterr().err
+    code, text = render_in(root)
+    assert code == 1
+    warnings = text.split("## Warnings", 1)[1].split("## Waiting on you", 1)[0]
+    assert "[2026-10-08-bytes.md](board/2026-10-08-bytes.md): cannot be read: UnicodeDecodeError" in warnings
+    assert "[Build it](board/2026-10-02-build-it.md)" in text.split("## Now", 1)[1]  # the rest is there
+    out = capsys.readouterr().out
+    assert "[board] Docs/plan/board/2026-10-08-bytes.md: cannot be read" in out
+    assert "board: wrote Docs/plan/BOARD.md" in out
+    assert cd.main([str(root)]) == 1  # the docs check is still strict
+    assert "Docs/plan/board/2026-10-08-bytes.md" in capsys.readouterr().out
 
 
-def test_a_document_that_cannot_be_read_exits_two_and_writes_no_partial_page(tmp_path: Path, capsys) -> None:
-    """The docs check records an undecodable document instead of raising; the page would silently miss its ticket."""
+def test_a_document_that_cannot_be_read_is_a_warning_that_the_artifacts_may_be_incomplete(
+    tmp_path: Path, capsys
+) -> None:
+    """The docs check records an undecodable document instead of raising; the page says it may miss its ticket."""
     root = make_repo(tmp_path, corpus())
     (root / "Docs/design/y.md").write_bytes(b"# Y\n\n\xff\xfe not utf-8\n")
-    assert rb.main([], root=root) == 2 and not (root / PAGE).exists()
-    err = capsys.readouterr().err
-    assert "cannot read Docs/design/y.md" in err, err
+    code, text = render_in(root)
+    assert code == 1
+    warnings = text.split("## Warnings", 1)[1].split("## Waiting on you", 1)[0]
+    assert "*Artifacts* may be missing a ticket's files: 1 document could not be read" in warnings
+    assert "`Docs/design/y.md`" in warnings and "## Artifacts" in text
+    assert "[board] Docs/design/y.md: cannot be read" in capsys.readouterr().out
+
+
+def test_a_parents_folder_that_cannot_be_listed_is_a_warning_not_the_end_of_the_page(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    root = make_repo(tmp_path, {**corpus(), **family()})
+    folder = root / FEATURE_DIR
+    real = Path.iterdir
+
+    def iterdir(self: Path):
+        if self == folder:
+            raise PermissionError(13, "Permission denied")
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    code, text = render_in(root)
+    assert code == 1
+    warnings = text.split("## Warnings", 1)[1].split("## Waiting on you", 1)[0]
+    assert "2026-10-07-the-feature" in warnings and "cannot be listed" in warnings
+    assert "[The feature](board/2026-10-07-the-feature.md)" in text.split("## Now", 1)[1]
 
 
 def test_a_page_that_cannot_be_written_exits_two_and_leaves_nothing_behind(tmp_path: Path, capsys) -> None:
@@ -401,3 +439,252 @@ def test_a_board_line_in_a_body_is_not_an_artifact_and_a_ticket_named_nowhere_is
     assert code == 0
     assert text.split("## Artifacts", 1)[1].strip().startswith("None.")
     assert "### [Then this]" not in text
+
+
+# --------------------------------------------------------------------------- a parent and its children (1.3)
+FEATURE_DIR = f"{BOARD_DIR}/2026-10-07-the-feature"
+PARENT_LINE = "**Parent:** [`2026-10-07-the-feature`](../2026-10-07-the-feature.md)\n"
+
+
+def family() -> dict[str, str]:
+    return {
+        f"{BOARD_DIR}/2026-10-07-the-feature.md": ticket("now", "The feature", "@ada", "In progress: building"),
+        f"{FEATURE_DIR}/2026-10-08-jump.md": ticket(
+            "now", "Jump", "@ada", "In progress, see [the design](../../../design/x.md)", PARENT_LINE
+        ),
+        f"{FEATURE_DIR}/2026-10-09-run.md": ticket("now", "Run", "@Bo-B", "In progress", PARENT_LINE),
+        f"{FEATURE_DIR}/2026-10-10-swim.md": ticket(
+            "now", "Swim", "@ada", "Landed as #20", PARENT_LINE + "**Proof:** the run\n"
+        ),
+    }
+
+
+def test_a_parent_is_listed_once_with_its_childrens_counts_and_a_link_to_their_list(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, {**corpus(), **family()})
+    assert cd.run(cd.load_context(root)) == []  # the docs check passes the family too
+    code, text = render_in(root)
+    assert code == 0, text
+    now = text.split("## Now", 1)[1].split("## Next", 1)[0]
+    assert "[The feature]" in now and "Jump" not in now and "Swim" not in now
+    assert "([3 children](#children-2026-10-07-the-feature): 2 In progress, 1 Landed)" in now
+    by_owner = text.split("## By owner", 1)[1].split("## Children", 1)[0]
+    assert "Jump" not in by_owner and "Run" not in by_owner
+    children = text.split("## Children", 1)[1].split("## Artifacts", 1)[0]
+    assert '<a id="children-2026-10-07-the-feature"></a>[The feature](board/2026-10-07-the-feature.md)' in children
+    assert "| [Jump](board/2026-10-07-the-feature/2026-10-08-jump.md) | @ada | now |" in children
+    assert "[the design](../design/x.md)" in children  # a child's link is rebased from its own folder
+    assert children.index("Run") < children.index("Swim")  # open first, then done
+    assert "~~[Swim]" in children
+
+
+def test_a_board_with_no_children_has_no_children_section(tmp_path: Path) -> None:
+    code, text = render_in(make_repo(tmp_path, corpus()))
+    assert code == 0 and "## Children" not in text
+
+
+def test_the_children_of_a_parent_with_a_problem_say_their_parent_is_in_the_warnings(tmp_path: Path) -> None:
+    """The parent is there, and not rendered: "no parent ticket" would send a person looking for a file that exists
+    (review D23)."""
+    files = {**corpus(), **family()}
+    files[f"{BOARD_DIR}/2026-10-07-the-feature.md"] = "# The feature\n\n**Section:** now\n**State:** In progress\n"
+    code, text = render_in(make_repo(tmp_path, files))
+    assert code == 1, text
+    assert "[2026-10-07-the-feature.md](board/2026-10-07-the-feature.md)" in text.split("## Waiting on you", 1)[0]
+    children = text.split("## Children", 1)[1].split("## Artifacts", 1)[0]
+    assert "`2026-10-07-the-feature` (its ticket has a problem: see *Warnings*)" in children, children
+    assert "no parent ticket" not in children and "[Jump]" in children
+
+
+# --------------------------------------------------------------------------- waiting on you (section 3)
+PEOPLE = (
+    '[[people]]\nlogin = "ada"\nname = "Ada"\nrole = "owner"\n\n'
+    '[[people]]\nlogin = "Bo-B"\nname = "Bo"\nrole = "contributor"\n\n'
+    '[[people]]\nlogin = "cy"\nname = "Cy"\nrole = "contributor"\n'
+)
+
+
+def inbox_board() -> dict[str, str]:
+    """One of each thing that waits on a person, and one of each that looks like it and does not."""
+    question = "**Question:** @Bo-B: which of the two layouts?\n"
+    return {
+        **corpus(),
+        f"{BOARD_DIR}/2026-10-07-no-decider.md": ticket("gate", "G2", "none", "Open"),
+        f"{BOARD_DIR}/2026-10-08-decided.md": ticket("gate", "G3", "none", "Closed 2026-10-08", "**Decider:** @ada\n"),
+        f"{BOARD_DIR}/2026-10-04-stuck.md": ticket("blocked", "Stuck", "@ada", "Blocked: the layout", question),
+        f"{BOARD_DIR}/2026-10-09-review-me.md": ticket(
+            "now", "Review me", "@Bo-B", "In review: [#5](https://h/o/r/pull/5)"
+        ),
+        f"{BOARD_DIR}/2026-10-10-proposed.md": ticket("next", "Proposed", "@Bo-B", "Draft: an approach"),
+        f"{BOARD_DIR}/2026-10-11-parked.md": ticket("icebox", "Parked", "none", "Draft: parked", ICEBOX),
+        f"{BOARD_DIR}/2026-10-12-reviewed.md": ticket("now", "Reviewed", "@cy", "Changes requested: two findings"),
+    }
+
+
+def _inbox(text: str, login: str) -> str:
+    block = text.split("## Waiting on you", 1)[1].split("## Gates", 1)[0]
+    return block.split(f"### @{login}\n", 1)[1].split("###", 1)[0]
+
+
+def test_waiting_on_you_lists_per_person_what_they_decide_answer_review_and_approve(tmp_path: Path) -> None:
+    code, text = render_in(make_repo(tmp_path, inbox_board(), extra=PEOPLE))
+    assert code == 0, text
+    assert text.index("## Waiting on you") < text.index("## Gates")
+    ada, bob, cy = (_inbox(text, login) for login in ("ada", "Bo-B", "cy"))
+    assert "- Gate to decide: [G1](board/2026-10-01-first-gate.md): Open" in ada
+    assert "- Gate to decide: [G2](board/2026-10-07-no-decider.md): Open (no `Decider`: the roster's owners)" in ada
+    assert "- Draft to approve: [Proposed](board/2026-10-10-proposed.md): Draft: an approach" in ada
+    assert "G3" not in text.split("## Gates", 1)[0]  # a closed gate waits on nobody
+    assert "Parked" not in text.split("## Gates", 1)[0]  # an Icebox Draft is parked, not waiting
+    assert "- Question for you: [Stuck](board/2026-10-04-stuck.md): which of the two layouts?" in bob
+    assert (
+        "- In review, yours: [Review me](board/2026-10-09-review-me.md): In review: [#5](https://h/o/r/pull/5)" in bob
+    )
+    assert "Gate" not in bob and "Draft" not in bob and "Stuck" not in ada
+    assert cy.strip() == "Nothing waiting."  # changes requested is the owner's to act on, not a wait on a person
+
+
+def test_waiting_on_you_counts_each_item_once_in_the_order_gates_answers_reviews_drafts(tmp_path: Path) -> None:
+    files = inbox_board()
+    files[f"{BOARD_DIR}/2026-10-13-ask-ada.md"] = ticket(
+        "blocked", "Ask Ada", "@Bo-B", "Blocked: a name", "**Question:** @ada, @Bo-B: which name?\n"
+    )
+    _, text = render_in(make_repo(tmp_path, files, extra=PEOPLE))
+    ada, bob = _inbox(text, "ada"), _inbox(text, "Bo-B")
+    assert ada.count("[Ask Ada]") == 1 and bob.count("[Ask Ada]") == 1  # a question to two people waits on both
+    kinds = [line.split(":", 1)[0] for line in ada.strip().splitlines()]
+    assert kinds == ["- Gate to decide", "- Gate to decide", "- Question for you", "- Draft to approve"], kinds
+    assert [line.split(":", 1)[0] for line in bob.strip().splitlines()] == [
+        "- Question for you",
+        "- Question for you",
+        "- In review, yours",
+    ]
+
+
+def test_the_inbox_kinds_are_named_and_in_the_inbox_order() -> None:
+    """Each kind is a name the inbox code matches by, never a position in ``INBOX_KINDS``, so reordering the tuple
+    reorders the inbox and changes nothing else."""
+    assert rb.INBOX_KINDS == (rb.GATE_KIND, rb.QUESTION_KIND, rb.REVIEW_KIND, rb.DRAFT_KIND)
+    assert (rb.GATE_KIND, rb.DRAFT_KIND) == ("Gate to decide", "Draft to approve")
+
+
+def test_a_child_blocked_on_a_person_is_in_their_inbox_though_not_in_the_sections(tmp_path: Path) -> None:
+    files = {**inbox_board(), **family()}
+    files[f"{FEATURE_DIR}/2026-10-14-ask.md"] = ticket(
+        "blocked", "Ask", "@Bo-B", "Blocked: a colour", PARENT_LINE + "**Question:** @cy: which colour?\n"
+    )
+    root = make_repo(tmp_path, files, extra=PEOPLE)
+    code, text = render_in(root)
+    assert code == 0, text
+    assert "- Question for you: [Ask](board/2026-10-07-the-feature/2026-10-14-ask.md): which colour?" in _inbox(
+        text, "cy"
+    )
+    assert "[Ask](" not in text.split("## Gates", 1)[1].split("## Children", 1)[0]
+
+
+def test_a_ticket_with_a_problem_waits_on_nobody_and_a_board_without_a_roster_says_so(tmp_path: Path) -> None:
+    files = inbox_board()
+    files[f"{BOARD_DIR}/2026-10-09-review-me.md"] = "# Review me\n\n**Section:** now\n**State:** In review\n"
+    _, text = render_in(make_repo(tmp_path, files, extra=PEOPLE))
+    assert "Review me" not in text.split("## Waiting on you", 1)[1].split("## Gates", 1)[0]
+    _, bare = render_in(make_repo(tmp_path / "bare", corpus()))
+    block = bare.split("## Waiting on you", 1)[1].split("## Gates", 1)[0]
+    assert "No roster" in block and "[[people]]" in block
+
+
+def _unrouted(text: str) -> str:
+    block = text.split("## Waiting on you", 1)[1].split("## Gates", 1)[0]
+    return block.split("### Waiting on no one on the roster\n", 1)[1]
+
+
+def test_what_waits_on_no_one_on_the_roster_is_listed_as_unrouted_not_dropped(tmp_path: Path) -> None:
+    """A gate whose Decider is off the roster, a question to someone off it, and a ticket in review whose owner is off
+    it would wait on nobody and be seen by nobody (review D23)."""
+    files = inbox_board()
+    files[f"{BOARD_DIR}/2026-10-13-outsider.md"] = ticket("gate", "G4", "none", "Open", "**Decider:** @zed\n")
+    files[f"{BOARD_DIR}/2026-10-14-ask-zed.md"] = ticket(
+        "blocked", "Ask Zed", "@ada", "Blocked: a name", "**Question:** @zed: which name?\n"
+    )
+    files[f"{BOARD_DIR}/2026-10-15-orphan.md"] = ticket(
+        "now", "Orphan", "@zed", "In review: [#6](https://h/o/r/pull/6)"
+    )
+    root = make_repo(tmp_path, files, extra=PEOPLE)
+    _, text = render_in(root)
+    unrouted = _unrouted(text)
+    assert "- Gate to decide: [G4](board/2026-10-13-outsider.md): Open (waits on @zed, not on the roster)" in unrouted
+    assert "- Question for you: [Ask Zed](board/2026-10-14-ask-zed.md): which name? (waits on @zed" in unrouted
+    assert "- In review, yours: [Orphan](board/2026-10-15-orphan.md): In review: " in unrouted
+    assert unrouted.count("\n- ") == 3  # each once
+    assert "G4" not in _inbox(text, "ada") and "Orphan" not in _inbox(text, "ada")
+
+
+def test_a_ticket_in_review_whose_owner_is_no_login_is_unrouted_with_the_reason(tmp_path: Path) -> None:
+    root = make_repo(tmp_path, inbox_board(), extra=PEOPLE)
+    docs = rb.fc.DocsConfig()
+    read = rb.read_tickets(root, docs)
+    review = next(r for r in read if r.ticket.title == "Review me")
+    lines = {**review.ticket.lines, "Owner": "none"}
+    read[read.index(review)] = rb.Rendered(replace(review.ticket, lines=lines), ())
+    page = rb.render(read, docs, people=(rb.fc.Person("ada", "Ada", "owner", ()),))
+    assert "[Review me](board/2026-10-09-review-me.md): In review: " in _unrouted(page)
+    assert "(waits on its owner, and its `Owner` names no login)" in _unrouted(page)
+
+
+def test_a_roster_with_no_owner_lists_the_owners_items_as_unrouted(tmp_path: Path) -> None:
+    """``framework_config`` refuses such a roster; ``render`` is given one anyway, and must not drop the items."""
+    root = make_repo(tmp_path, inbox_board(), extra=PEOPLE)
+    docs = rb.fc.DocsConfig()
+    page = rb.render(rb.read_tickets(root, docs), docs, people=(rb.fc.Person("Bo-B", "Bo", "contributor", ()),))
+    unrouted = _unrouted(page)
+    assert "[G2](board/2026-10-07-no-decider.md)" in unrouted and "[Proposed](board/2026-10-10-proposed.md)" in unrouted
+    assert "the roster's owners, and it has none" in unrouted
+
+
+def test_a_board_where_everything_reaches_someone_has_no_unrouted_list(tmp_path: Path) -> None:
+    _, text = render_in(make_repo(tmp_path, inbox_board(), extra=PEOPLE))
+    assert "Waiting on no one" not in text
+
+
+def test_a_question_on_a_ticket_that_is_not_blocked_is_still_a_question_for_its_person(tmp_path: Path) -> None:
+    """The label says what it selects: any open ticket whose Question asks them, Blocked or not (review D23)."""
+    files = inbox_board()
+    files[f"{BOARD_DIR}/2026-10-16-asks.md"] = ticket(
+        "now", "Asks", "@ada", "In progress: halfway", "**Question:** @cy: which colour?\n"
+    )
+    _, text = render_in(make_repo(tmp_path, files, extra=PEOPLE))
+    assert "- Question for you: [Asks](board/2026-10-16-asks.md): which colour?" in _inbox(text, "cy")
+    assert "Blocked on your answer" not in text
+
+
+# --------------------------------------------------------------------------- status columns for Now (section 3)
+def _columns(text: str) -> list[list[str]]:
+    now = text.split("## Now", 1)[1].split("## Next", 1)[0]
+    rows = [line for line in now.splitlines() if line.startswith("|")]
+    table = rows[: next(i for i, row in enumerate(rows) if row.startswith("| Ticket |"))]
+    return [[cell.strip() for cell in row.strip("|").split(" | ")] for row in table]
+
+
+def test_now_opens_with_a_column_per_ticket_status_and_the_open_tickets_under_them(tmp_path: Path) -> None:
+    files = inbox_board()
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = ticket("now", "Build it", "@ada", "In progress: halfway")
+    files[f"{BOARD_DIR}/2026-10-15-ready.md"] = ticket("now", "Ready one", "@cy", "Ready: when the gate closes")
+    files[f"{BOARD_DIR}/2026-10-16-also.md"] = ticket("now", "Also going", "@ada", "In progress: started")
+    _, text = render_in(make_repo(tmp_path, files, extra=PEOPLE))
+    header, rule, *rows = _columns(text)
+    assert header == ["Ready", "In progress", "In review", "Changes requested", "No status"]
+    assert rule == ["---"] * 5
+    assert rows[0] == [
+        "[Ready one](board/2026-10-15-ready.md) @cy",
+        "[Also going](board/2026-10-16-also.md) @ada",
+        "[Review me](board/2026-10-09-review-me.md) @Bo-B",
+        "[Reviewed](board/2026-10-12-reviewed.md) @cy",
+        "[Newer](board/2026-10-06-newer.md) @Bo-B",
+    ]
+    assert rows[1] == ["", "[Build it](board/2026-10-02-build-it.md) @ada", "", "", ""]  # newest first in a column
+    assert len(rows) == 2 and "Done thing" not in " ".join(" ".join(r) for r in rows)  # done work is not in the flow
+    assert "| [Build it](board/2026-10-02-build-it.md) | @ada | In progress: halfway |" in text  # the table stays
+
+
+def test_now_has_no_status_columns_while_no_ticket_there_opens_with_a_status(tmp_path: Path) -> None:
+    _, text = render_in(make_repo(tmp_path, corpus()))
+    now = text.split("## Now", 1)[1].split("## Next", 1)[0]
+    assert "| Ready |" not in now and "| Ticket | Owner | State |" in now
