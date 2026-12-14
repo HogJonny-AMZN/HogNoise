@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** unsized: three options of very different size, from 1 d to a rewrite; the rung comparison below (0.5 d) sizes them
 **Verdict:** Good, later: measure first
 **Raised:** [the journal, 2026-11-15](../../journal/2026-11/2026-11-15-HogJonny-AMZN-0551.md)

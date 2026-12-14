@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Pulled forward 2026-12-11 by the owner; nothing built
+**State:** Ready: Pulled forward 2026-12-11 by the owner; nothing built
 **Cost:** 1 to 2 d
 **Verdict:** Good: the last of the north star's four shader languages, and the GPU fast track's stretch
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*

@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 0.25 d, a test reading `noise.wgsl` and `scalar.py`, plus the shader's next re-emit for the 6 drifted line numbers and 3 long lines
 **Verdict:** Good, when the shader next changes for its own reason: until then the comments are right by name, and only their line numbers have drifted
 **Raised:** [the session journal, 2026-12-13](../../journal/2026-12/2026-12-13-HogJonny-AMZN-0652.md), writing [wgsl.md](../../standards/wgsl.md), whose *As it stands* measured both

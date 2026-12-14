@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 1 d (the survey; each piece it recommends is sized in its own row)
 **Verdict:** Awesome: the owner's own interest, and his work is the field's reference for noise with analytic derivatives, which HogNoise now has. The slope-damped fractal is already his
 **Raised:** [the session journal, 2026-11-30](../../journal/2026-11/2026-11-30-HogJonny-AMZN-0452.md): the owner, *"I have always been intrigued by Inigo Quilez and I would like to incorporate his procedural noise work into this repo"*
