@@ -6,10 +6,14 @@
 use std::fmt;
 
 use crate::cellular::Cell;
-use crate::fractal::{Octaves, fractal2, fractal3};
+use crate::fractal::{Octaves, fractal2, fractal2_with_gradient, fractal3, fractal3_with_gradient};
+use crate::gradient::{transform2_gradient, transform3_gradient};
 use crate::hash::wrap32;
 use crate::noise::Noise;
-use crate::params::{DomainWarpType, FractalType, NoiseParams, ParamsError, PerturbType};
+use crate::params::{
+    DERIVATIVES_DESIGN, DomainWarpType, FractalType, NoiseParams, NoiseType, ParamsError,
+    PerturbType,
+};
 use crate::perturb::{Perturb, perturb2, perturb3};
 use crate::transform::{transform2, transform3};
 use crate::warp::{Warp, warp2, warp3};
@@ -76,6 +80,33 @@ impl fmt::Display for LengthError {
 
 impl std::error::Error for LengthError {}
 
+/// A gradient call refused, before anything is written: Python's `NotImplementedError`, then its `ValueError`, in
+/// that order.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GradientError {
+    /// The configuration has no gradient: `hog_noise`'s message, word for word, after the call's name.
+    NoGradient(String),
+    /// The slices disagree: `out` is one value per point and `out_gradient` `dims` per point, row-major.
+    Length(LengthError),
+}
+
+impl fmt::Display for GradientError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            GradientError::NoGradient(message) => f.write_str(message),
+            GradientError::Length(e) => e.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for GradientError {}
+
+impl From<LengthError> for GradientError {
+    fn from(e: LengthError) -> Self {
+        GradientError::Length(e)
+    }
+}
+
 fn same_lengths(lengths: &[(&'static str, usize)]) -> Result<(), LengthError> {
     if lengths.iter().all(|(_, l)| *l == lengths[0].1) {
         Ok(())
@@ -85,6 +116,85 @@ fn same_lengths(lengths: &[(&'static str, usize)]) -> Result<(), LengthError> {
         })
     }
 }
+
+/// The gradient call's check: each coordinate slice and `out` one value per point, `out_gradient` one per axis per
+/// point. A miss names every slice, `out_gradient` by its own length.
+fn gradient_lengths(
+    axes: &[(&'static str, usize)],
+    out: usize,
+    out_gradient: usize,
+) -> Result<(), LengthError> {
+    let n = axes[0].1;
+    if axes.iter().all(|(_, l)| *l == n)
+        && out == n
+        && Some(out_gradient) == n.checked_mul(axes.len())
+    {
+        return Ok(());
+    }
+    let mut lengths = axes.to_vec();
+    lengths.extend([("out", out), ("out_gradient", out_gradient)]);
+    Err(LengthError { lengths })
+}
+
+/// vectorized.py: `gradient_refusal`, on the noise's own fractal (`noise_fractal_type`): why `params` has no
+/// gradient, in its order, or `None`.
+fn gradient_refusal(params: &NoiseParams) -> Option<String> {
+    let noise = params.noise_type;
+    let fractal = params.noise_fractal_type();
+    if noise == NoiseType::WhiteNoise {
+        return Some(
+            "white noise has no derivative: it hashes its coordinates' bits, so it never will have one".into(),
+        );
+    }
+    if params.domain_warp != DomainWarpType::None {
+        return Some(format!(
+            "the gradient through a domain warp comes in stage 3 of {DERIVATIVES_DESIGN}"
+        ));
+    }
+    if params.perturb != PerturbType::None {
+        return Some(format!(
+            "the gradient through a perturb comes in stage 3 of {DERIVATIVES_DESIGN}"
+        ));
+    }
+    if noise == NoiseType::Cellular {
+        return Some(format!(
+            "the gradient of cellular noise comes in stage 4 of {DERIVATIVES_DESIGN}"
+        ));
+    }
+    if fractal == FractalType::SlopeDamped {
+        return Some(format!(
+            "the gradient of the slope-damped fractal needs second derivatives, which no stage of \
+             {DERIVATIVES_DESIGN} plans"
+        ));
+    }
+    if !GRADIENT_FRACTALS.contains(&fractal) {
+        return Some(format!(
+            "the gradient of PingPong and RigidMulti is not yet planned ({DERIVATIVES_DESIGN})"
+        ));
+    }
+    if !GRADIENT_NOISES.contains(&noise) {
+        return Some(format!("noise type {} has no gradient", noise.value()));
+    }
+    None
+}
+
+/// vectorized.py: `_GRADIENT_FRACTALS`.
+const GRADIENT_FRACTALS: &[FractalType] = &[
+    FractalType::None,
+    FractalType::Fbm,
+    FractalType::Billow,
+    FractalType::Ridged,
+];
+
+/// vectorized.py: `_GRADIENT_NOISES`.
+const GRADIENT_NOISES: &[NoiseType] = &[
+    NoiseType::OpenSimplex2,
+    NoiseType::OpenSimplex2S,
+    NoiseType::Perlin,
+    NoiseType::Value,
+    NoiseType::ValueCubic,
+    NoiseType::SimplexClassic,
+];
 
 /// A checked parameter record, ready to sample.
 #[derive(Clone, Debug)]
@@ -218,6 +328,93 @@ impl Sampler {
             *o = self.point_2d(xs[i], ys[i]) as f32;
         }
         Ok(())
+    }
+
+    /// `sample_points`' values, bit for bit, into `out`, and their gradient with respect to the caller's
+    /// coordinates into `out_gradient`: d/dx, d/dy, d/dz per point, row-major, each rounded to `f32`.
+    ///
+    /// # Errors
+    ///
+    /// [`GradientError::NoGradient`] for a configuration with no gradient, checked first; then
+    /// [`GradientError::Length`] when `xs`, `ys`, `zs` and `out` differ in length or `out_gradient` is not three
+    /// times theirs. Neither writes anything.
+    pub fn sample_points_with_gradient(
+        &self,
+        xs: &[f32],
+        ys: &[f32],
+        zs: &[f32],
+        out: &mut [f32],
+        out_gradient: &mut [f32],
+    ) -> Result<(), GradientError> {
+        self.refuse_gradient("sample_points_with_gradient")?;
+        gradient_lengths(
+            &[("xs", xs.len()), ("ys", ys.len()), ("zs", zs.len())],
+            out.len(),
+            out_gradient.len(),
+        )?;
+        let frequency = self.params.frequency as f32;
+        let freq64 = f64::from(frequency);
+        let transform = self.params.transform_3d();
+        for (i, o) in out.iter_mut().enumerate() {
+            let (x, y, z) = (
+                (xs[i] * frequency) as f64,
+                (ys[i] * frequency) as f64,
+                (zs[i] * frequency) as f64,
+            );
+            let (x, y, z) = transform3(transform, x, y, z);
+            let (value, gx, gy, gz) =
+                fractal3_with_gradient(&self.noise, &self.octaves, self.seed, x, y, z);
+            let (gx, gy, gz) = transform3_gradient(transform, gx, gy, gz);
+            *o = value as f32;
+            out_gradient[3 * i] = (gx * freq64) as f32;
+            out_gradient[3 * i + 1] = (gy * freq64) as f32;
+            out_gradient[3 * i + 2] = (gz * freq64) as f32;
+        }
+        Ok(())
+    }
+
+    /// The 2D [`Sampler::sample_points_with_gradient`]: `out_gradient` holds d/dx and d/dy per point.
+    ///
+    /// # Errors
+    ///
+    /// As the 3D call's, with `out_gradient` twice the points.
+    pub fn sample_points_with_gradient_2d(
+        &self,
+        xs: &[f32],
+        ys: &[f32],
+        out: &mut [f32],
+        out_gradient: &mut [f32],
+    ) -> Result<(), GradientError> {
+        self.refuse_gradient("sample_points_with_gradient_2d")?;
+        gradient_lengths(
+            &[("xs", xs.len()), ("ys", ys.len())],
+            out.len(),
+            out_gradient.len(),
+        )?;
+        let frequency = self.params.frequency as f32;
+        let freq64 = f64::from(frequency);
+        let noise_type = self.params.noise_type;
+        for (i, o) in out.iter_mut().enumerate() {
+            let (x, y) = ((xs[i] * frequency) as f64, (ys[i] * frequency) as f64);
+            let (x, y) = transform2(noise_type, x, y);
+            let (value, gx, gy) =
+                fractal2_with_gradient(&self.noise, &self.octaves, self.seed, x, y);
+            let (gx, gy) = transform2_gradient(noise_type, gx, gy);
+            *o = value as f32;
+            out_gradient[2 * i] = (gx * freq64) as f32;
+            out_gradient[2 * i + 1] = (gy * freq64) as f32;
+        }
+        Ok(())
+    }
+
+    /// scalar.py's callers: `samplers.refuse_gradient`, with `vectorized.gradient_refusal_for`'s reason.
+    fn refuse_gradient(&self, call: &str) -> Result<(), GradientError> {
+        match gradient_refusal(&self.params) {
+            Some(reason) => Err(GradientError::NoGradient(format!(
+                "{call}: no gradient for this configuration: {reason}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// The noise on a grid, C order (`x` outermost): cell `[ix, iy, iz]` at `((start + i) as f64 * scale) as f32`.

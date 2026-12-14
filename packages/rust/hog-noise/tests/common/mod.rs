@@ -395,15 +395,37 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
     let Some(sampler) = sampler.filter(|_| refused.is_empty()) else {
         return self::refused(case, refused);
     };
-    let ours = match (case.output.as_str(), &ps.from, ps.dims) {
-        ("warp", _, 3) => match sampler.warp_points(&ps.axes[0], &ps.axes[1], &ps.axes[2]) {
-            Ok(v) => v,
-            Err(e) => return Verdict::Fail(e.to_string()),
-        },
-        ("warp", _, _) => match sampler.warp_points_2d(&ps.axes[0], &ps.axes[1]) {
-            Ok(v) => v,
-            Err(e) => return Verdict::Fail(e.to_string()),
-        },
+    match sample(case, ps, &sampler) {
+        Ok(ours) => judge(case, ps, &ours),
+        Err(e) => Verdict::Fail(e),
+    }
+}
+
+/// The crate's values for a case's output: a warp's or a gradient's `dims` per point, row-major (a gradient's
+/// `out_gradient` alone), or the noise's one per point; an error the call returns, as text.
+pub fn sample(case: &Case, ps: &PointSet, sampler: &Sampler) -> Result<Vec<f32>, String> {
+    let a = &ps.axes;
+    Ok(match (case.output.as_str(), &ps.from, ps.dims) {
+        ("warp", _, 3) => sampler
+            .warp_points(&a[0], &a[1], &a[2])
+            .map_err(|e| e.to_string())?,
+        ("warp", _, _) => sampler
+            .warp_points_2d(&a[0], &a[1])
+            .map_err(|e| e.to_string())?,
+        ("gradient", _, 3) => {
+            let (mut out, mut gradient) = (vec![0.0f32; ps.count], vec![0.0f32; 3 * ps.count]);
+            sampler
+                .sample_points_with_gradient(&a[0], &a[1], &a[2], &mut out, &mut gradient)
+                .map_err(|e| e.to_string())?;
+            gradient
+        }
+        ("gradient", _, _) => {
+            let (mut out, mut gradient) = (vec![0.0f32; ps.count], vec![0.0f32; 2 * ps.count]);
+            sampler
+                .sample_points_with_gradient_2d(&a[0], &a[1], &mut out, &mut gradient)
+                .map_err(|e| e.to_string())?;
+            gradient
+        }
         (_, Some(g), _) => {
             let c_order = sampler.sample_grid(g.start, g.shape, g.scales);
             if g.order == 'F' {
@@ -414,20 +436,19 @@ pub fn run(case: &Case, ps: &PointSet) -> Verdict {
         }
         (_, None, 3) => {
             let mut out = vec![0.0f32; ps.count];
-            if let Err(e) = sampler.sample_points(&ps.axes[0], &ps.axes[1], &ps.axes[2], &mut out) {
-                return Verdict::Fail(e.to_string());
-            }
+            sampler
+                .sample_points(&a[0], &a[1], &a[2], &mut out)
+                .map_err(|e| e.to_string())?;
             out
         }
         (_, None, _) => {
             let mut out = vec![0.0f32; ps.count];
-            if let Err(e) = sampler.sample_points_2d(&ps.axes[0], &ps.axes[1], &mut out) {
-                return Verdict::Fail(e.to_string());
-            }
+            sampler
+                .sample_points_2d(&a[0], &a[1], &mut out)
+                .map_err(|e| e.to_string())?;
             out
         }
-    };
-    judge(case, ps, &ours)
+    })
 }
 
 /// A C-order grid's values raveled in Fortran order, as numpy's `ravel(order="F")`.

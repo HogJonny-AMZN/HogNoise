@@ -302,3 +302,207 @@ fn an_extreme_coordinate_gives_cellular_a_number_under_every_distance_and_return
         }
     }
 }
+
+const DESIGN: &str = "Docs/design/2026-11-28-analytic-derivatives.md";
+
+/// What each gradient call gives for `params` on two points with slices of the right lengths, 3D then 2D.
+#[expect(
+    clippy::unwrap_used,
+    reason = "a test helper: a panic here is the calling test's failure"
+)]
+fn gradient_calls(params: NoiseParams) -> [Result<(), hog_noise::GradientError>; 2] {
+    let sampler = Sampler::new(&params.new().unwrap()).unwrap();
+    let (xs, ys, zs) = ([1.5f32, -20.25], [3.0f32, 7.5], [0.5f32, -4.0]);
+    let (mut out, mut g3, mut g2) = ([0.0f32; 2], [0.0f32; 6], [0.0f32; 4]);
+    [
+        sampler.sample_points_with_gradient(&xs, &ys, &zs, &mut out, &mut g3),
+        sampler.sample_points_with_gradient_2d(&xs, &ys, &mut out, &mut g2),
+    ]
+}
+
+#[test]
+fn the_gradient_calls_refuse_each_configuration_python_refuses_with_its_message() {
+    use hog_noise::{DomainWarpType, GradientError, PerturbType};
+    let cases = [
+        (
+            NoiseParams {
+                noise_type: NoiseType::WhiteNoise,
+                ..NoiseParams::default()
+            },
+            "white noise has no derivative: it hashes its coordinates' bits, so it never will have one"
+                .to_owned(),
+        ),
+        (
+            NoiseParams {
+                domain_warp: DomainWarpType::BasicGrid,
+                ..NoiseParams::default()
+            },
+            format!("the gradient through a domain warp comes in stage 3 of {DESIGN}"),
+        ),
+        (
+            NoiseParams {
+                perturb: PerturbType::Gradient,
+                ..NoiseParams::default()
+            },
+            format!("the gradient through a perturb comes in stage 3 of {DESIGN}"),
+        ),
+        (
+            NoiseParams {
+                noise_type: NoiseType::Cellular,
+                ..NoiseParams::default()
+            },
+            format!("the gradient of cellular noise comes in stage 4 of {DESIGN}"),
+        ),
+        (
+            NoiseParams {
+                fractal_type: FractalType::PingPong,
+                ..NoiseParams::default()
+            },
+            format!("the gradient of PingPong and RigidMulti is not yet planned ({DESIGN})"),
+        ),
+        (
+            NoiseParams {
+                fractal_type: FractalType::RigidMulti,
+                ..NoiseParams::default()
+            },
+            format!("the gradient of PingPong and RigidMulti is not yet planned ({DESIGN})"),
+        ),
+    ];
+    for (params, reason) in cases {
+        let [three, two] = gradient_calls(params);
+        for (got, call) in [
+            (three, "sample_points_with_gradient"),
+            (two, "sample_points_with_gradient_2d"),
+        ] {
+            let want = format!("{call}: no gradient for this configuration: {reason}");
+            assert_eq!(
+                got,
+                Err(GradientError::NoGradient(want.clone())),
+                "{reason}"
+            );
+            assert_eq!(got.unwrap_err().to_string(), want);
+        }
+    }
+}
+
+#[test]
+fn the_gradient_refusal_takes_python_s_order() {
+    use hog_noise::{DomainWarpType, GradientError, PerturbType};
+    // Each record has two reasons; the first in gradient_refusal's order is the one given
+    let cases = [
+        (
+            NoiseParams {
+                noise_type: NoiseType::WhiteNoise,
+                domain_warp: DomainWarpType::BasicGrid,
+                ..NoiseParams::default()
+            },
+            "white noise",
+        ),
+        (
+            NoiseParams {
+                domain_warp: DomainWarpType::BasicGrid,
+                perturb: PerturbType::Gradient,
+                ..NoiseParams::default()
+            },
+            "through a domain warp",
+        ),
+        (
+            NoiseParams {
+                noise_type: NoiseType::Cellular,
+                perturb: PerturbType::Gradient,
+                ..NoiseParams::default()
+            },
+            "through a perturb",
+        ),
+        (
+            NoiseParams {
+                noise_type: NoiseType::Cellular,
+                fractal_type: FractalType::PingPong,
+                ..NoiseParams::default()
+            },
+            "of cellular noise",
+        ),
+    ];
+    for (params, first) in cases {
+        for got in gradient_calls(params) {
+            assert!(
+                matches!(&got, Err(GradientError::NoGradient(m)) if m.contains(first)),
+                "{first}: {got:?}"
+            );
+        }
+    }
+    // A domain-warp fractal leaves the noise single-octave (noise_fractal_type), so only its warp refuses it
+    let progressive = NoiseParams {
+        fractal_type: FractalType::DomainWarpProgressive,
+        domain_warp: DomainWarpType::BasicGrid,
+        ..NoiseParams::default()
+    };
+    for got in gradient_calls(progressive) {
+        assert!(
+            matches!(&got, Err(GradientError::NoGradient(m)) if m.contains("through a domain warp")),
+            "{got:?}"
+        );
+    }
+}
+
+#[test]
+fn the_gradient_calls_refuse_before_checking_lengths_and_check_lengths_before_writing() {
+    use hog_noise::GradientError;
+    let white = Sampler::new(&NoiseParams {
+        noise_type: NoiseType::WhiteNoise,
+        ..NoiseParams::default()
+    })
+    .unwrap();
+    let (mut out, mut g) = ([0.0f32; 1], [0.0f32; 1]);
+    assert!(matches!(
+        white.sample_points_with_gradient(&[1.0, 2.0], &[1.0], &[], &mut out, &mut g),
+        Err(GradientError::NoGradient(_))
+    ));
+    assert!(matches!(
+        white.sample_points_with_gradient_2d(&[1.0, 2.0], &[1.0], &mut out, &mut g),
+        Err(GradientError::NoGradient(_))
+    ));
+
+    let sampler = Sampler::new(&NoiseParams::default()).unwrap();
+    let (xs, ys, zs) = ([1.5f32, 2.5], [3.0f32, 4.0], [5.0f32, 6.0]);
+    let sentinel = 7.0f32;
+    // out_gradient is dims values per point: one short, one long, and the right count for the other dimension
+    for g_len in [5, 7, 4] {
+        let (mut out, mut g) = ([sentinel; 2], vec![sentinel; g_len]);
+        let got = sampler.sample_points_with_gradient(&xs, &ys, &zs, &mut out, &mut g);
+        let Err(GradientError::Length(e)) = got else {
+            panic!("3D, out_gradient of {g_len}: {got:?}");
+        };
+        assert_eq!(
+            e.lengths,
+            [
+                ("xs", 2),
+                ("ys", 2),
+                ("zs", 2),
+                ("out", 2),
+                ("out_gradient", g_len)
+            ]
+        );
+        assert!(out.iter().chain(&g).all(|v| *v == sentinel), "3D wrote");
+    }
+    for g_len in [3, 5, 6] {
+        let (mut out, mut g) = ([sentinel; 2], vec![sentinel; g_len]);
+        let got = sampler.sample_points_with_gradient_2d(&xs, &ys, &mut out, &mut g);
+        assert!(
+            matches!(got, Err(GradientError::Length(_))),
+            "2D, out_gradient of {g_len}: {got:?}"
+        );
+        assert!(out.iter().chain(&g).all(|v| *v == sentinel), "2D wrote");
+    }
+    // A coordinate or out of the wrong length
+    let (mut out, mut g) = ([sentinel; 2], [sentinel; 6]);
+    assert!(matches!(
+        sampler.sample_points_with_gradient(&xs, &ys, &zs[..1], &mut out, &mut g),
+        Err(GradientError::Length(_))
+    ));
+    let (mut out1, mut g4) = ([sentinel; 1], [sentinel; 4]);
+    assert!(matches!(
+        sampler.sample_points_with_gradient_2d(&xs, &ys, &mut out1, &mut g4),
+        Err(GradientError::Length(_))
+    ));
+}

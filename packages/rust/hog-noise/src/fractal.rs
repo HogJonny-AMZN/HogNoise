@@ -77,6 +77,29 @@ pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) ->
     total
 }
 
+/// scalar.py: `fractal2_with_gradient`. A stub: the value, and a gradient of zeros.
+pub(crate) fn fractal2_with_gradient(
+    noise: &Noise,
+    o: &Octaves,
+    seed: i64,
+    x: f64,
+    y: f64,
+) -> (f64, f64, f64) {
+    (fractal2(noise, o, seed, x, y), 0.0, 0.0)
+}
+
+/// scalar.py: `fractal3_with_gradient`. A stub: the value, and a gradient of zeros.
+pub(crate) fn fractal3_with_gradient(
+    noise: &Noise,
+    o: &Octaves,
+    seed: i64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> (f64, f64, f64, f64) {
+    (fractal3(noise, o, seed, x, y, z), 0.0, 0.0, 0.0)
+}
+
 /// scalar.py: `fractal3`.
 pub(crate) fn fractal3(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64, z: f64) -> f64 {
     if o.fractal == FractalType::None {

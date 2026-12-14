@@ -331,7 +331,7 @@ pub const FIELD_ORDER: [&str; 25] = [
     "slope_damping",
 ];
 
-const DERIVATIVES_DESIGN: &str = "Docs/design/2026-11-28-analytic-derivatives.md";
+pub(crate) const DERIVATIVES_DESIGN: &str = "Docs/design/2026-11-28-analytic-derivatives.md";
 
 /// Everything a noise kernel needs. Build it with a struct literal over `NoiseParams::default()` and `new`, or
 /// read it with `from_fields`; each normalises and refuses as Python's construction does.
