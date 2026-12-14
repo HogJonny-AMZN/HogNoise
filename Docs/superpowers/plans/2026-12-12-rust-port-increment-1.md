@@ -1,7 +1,7 @@
 # The Rust port, increment 1: the crate, its proof, and the smooth noises
 
 **Status:** Accepted 2026-12-12 by the owner's merge of [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)
-(`a7efe04`, 19:06 UTC), Q1 to Q4 as recommended; being built on `feat/rust-port-1`. Written from
+(`a7efe04`, 19:06 UTC), Q1 to Q4 as recommended; built in [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), merged 2026-12-12. Written from
 [the Rust spec](../specs/2026-12-12-rust-port.md), proposed in the same pull request. Its trial was probes, the decisive one a line-for-line
 `value2` matching its hog case bit for bit (*The trial*). The build ticks each step as it lands.
 **Board:** [`2026-12-11-rust-port`](../../plan/board/2026-12-11-rust-port.md)
@@ -180,9 +180,9 @@ Answers acceptance 7 and *The documents*.
 - [x] This plan's steps ticked with what each ran; *Built* filled in; the spec amended with what the build found; the
   increment-2 plan is noted in the ticket as next.
 - [x] The ticket's `State`; the handoff's ports row; the journal.
-- [ ] The pull request, out of draft, with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It is
+- [x] The pull request, out of draft, with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). It is
   `significant`: Copilot, else the deliberate review. Message the coordinator with its link, and anything the spec got
-  wrong. Never merge. After the merge, clean up (the worktree, the local and remote branch).
+  wrong. Never merge. After the merge, clean up (the worktree, the local and remote branch). *[PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), merged 2026-12-12.*
 
 ## Built
 

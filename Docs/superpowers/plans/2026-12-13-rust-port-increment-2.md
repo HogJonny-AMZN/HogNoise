@@ -236,9 +236,9 @@ its own unit tests.
   itself took 154 s against increment 1's 156 s. The Rust test alone takes 17 s warm.*
 - [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State`, the handoff's ports row and
   the journal.
-- [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
+- [x] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
   else the deliberate review. Message the coordinator with its link, and anything the spec got wrong. Never merge.
-  After the merge, clean up (the worktree, the local and remote branch, a prune).
+  After the merge, clean up (the worktree, the local and remote branch, a prune). *[PR #102](https://github.com/HogJonny-AMZN/HogNoise/pull/102), merged 2026-12-13.*
 
 ## Built
 

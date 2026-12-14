@@ -1,7 +1,7 @@
 # The Rust port, increment 3: the gradients and the slope-damped fractal
 
 **Status:** Accepted 2026-12-13 by the owner's merge of [PR #107](https://github.com/HogJonny-AMZN/HogNoise/pull/107)
-(`ad7a265`), Q9 to Q13 as recommended; built on `feat/rust-port-3`. Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
+(`ad7a265`), Q9 to Q13 as recommended; built in [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108). Written from [the Rust spec](../specs/2026-12-12-rust-port.md) (Accepted 2026-12-12,
 [PR #97](https://github.com/HogJonny-AMZN/HogNoise/pull/97)), its sections *What increment 1's build found* and *What
 increment 2's build found*, and [increment 2's plan](2026-12-13-rust-port-increment-2.md) as built in
 [PR #102](https://github.com/HogJonny-AMZN/HogNoise/pull/102). Its trial was probes (*The trial*). The build ticks each
@@ -202,9 +202,9 @@ Each is a place a natural Rust line gives other bits. Line numbers at `329449b`.
 - [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` (the Rust port's last
   increment built; its follow-ups, the PyO3 rung and the rest, stay their own tickets), the handoff's ports row and the
   journal.
-- [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
+- [x] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so Copilot,
   else the deliberate review. Message the coordinator with its link, and anything the spec got wrong. Never merge.
-  After the merge, clean up (the worktree, the local and remote branch, a prune).
+  After the merge, clean up (the worktree, the local and remote branch, a prune). *Opened as [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108); the deliberate review goes in its Review section before it leaves draft.*
 
 ## The trial
 
