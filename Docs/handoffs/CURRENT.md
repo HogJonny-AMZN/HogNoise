@@ -39,7 +39,7 @@ with no overrides ([ADR-001](../decisions/ADR-001-adopt-the-framework.md)). Gate
 A new session reads this, then [../plan/BOARD.md](../plan/BOARD.md) (gates first), then the newest file in
 [../journal/](../journal/README.md). This file is project truth: where the project is, the gates, what the owner said that
 holds. A person's session truth (their branch, what is mid-build, what their next session picks up) is their own
-`people/<login>.md` beside it, which nobody else writes.
+`people/<login>.md` beside it, which nobody else writes. What is mid-build on a ticket is on the ticket, in its *Where it stopped*, and `make streams` lists the work in flight, who holds it and where it stopped.
 
 ## What is true now
 
