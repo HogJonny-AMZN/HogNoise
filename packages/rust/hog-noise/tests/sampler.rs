@@ -350,6 +350,22 @@ const GRADIENT_NOISES: [NoiseType; 6] = [
 ];
 
 #[test]
+fn an_extreme_coordinate_gives_the_slope_damped_fractal_a_number_over_every_noise_it_takes() {
+    // White noise and cellular are refused under it by NoiseParams::new, as Python refuses them
+    for noise_type in GRADIENT_NOISES {
+        for weighted_strength in [0.0, 0.5] {
+            probe_extremes(NoiseParams {
+                noise_type,
+                fractal_type: FractalType::SlopeDamped,
+                octaves: 3,
+                weighted_strength,
+                ..NoiseParams::default()
+            });
+        }
+    }
+}
+
+#[test]
 fn an_extreme_coordinate_gives_every_gradient_a_number_without_a_panic_in_any_build() {
     let extremes = [
         f32::INFINITY,
@@ -439,6 +455,15 @@ fn the_gradient_calls_refuse_each_configuration_python_refuses_with_its_message(
                 ..NoiseParams::default()
             },
             format!("the gradient of cellular noise comes in stage 4 of {DESIGN}"),
+        ),
+        (
+            NoiseParams {
+                fractal_type: FractalType::SlopeDamped,
+                ..NoiseParams::default()
+            },
+            format!(
+                "the gradient of the slope-damped fractal needs second derivatives, which no stage of {DESIGN} plans"
+            ),
         ),
         (
             NoiseParams {

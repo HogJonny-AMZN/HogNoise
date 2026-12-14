@@ -374,27 +374,19 @@ pub fn capabilities(case: &Case) -> Vec<String> {
 }
 
 /// Sample one case with the crate: through `sample_grid` with the point set's `from` when it has one (R7), else at
-/// the file's points; unsupported where the crate refuses it or has no entry point for its output.
+/// the file's points; unsupported where the crate has no entry point for its output. Every capability is ported, so
+/// `Sampler::new` refusing a case fails it, as unsupported or as invalid, whatever the pending list says.
 pub fn run(case: &Case, ps: &PointSet) -> Verdict {
-    let mut refused: Vec<String> = Vec::new();
-    if !OUTPUTS_PORTED.contains(&case.output.as_str()) {
-        refused.push(format!("output:{}", case.output));
-    }
     let sampler = match Sampler::new(&case.params) {
-        Ok(s) => Some(s),
+        Ok(s) => s,
         Err(e) if e.kind == hog_noise::ErrorKind::Unsupported => {
-            refused.extend(
-                hog_noise::sampler::unported(&case.params)
-                    .iter()
-                    .map(|s| (*s).to_owned()),
-            );
-            None
+            return Verdict::Fail(format!("refused as unsupported: {e}"));
         }
         Err(e) => return Verdict::Fail(format!("refused as invalid: {e}")),
     };
-    let Some(sampler) = sampler.filter(|_| refused.is_empty()) else {
-        return self::refused(case, refused);
-    };
+    if !OUTPUTS_PORTED.contains(&case.output.as_str()) {
+        return refused(case, vec![format!("output:{}", case.output)]);
+    }
     match sample(case, ps, &sampler) {
         Ok(ours) => judge(case, ps, &ours),
         Err(e) => Verdict::Fail(e),

@@ -474,6 +474,29 @@ fn a_case_refused_for_a_capability_it_does_not_need_fails() {
 }
 
 #[test]
+fn a_case_the_crate_refuses_as_unsupported_fails_now_every_capability_is_ported() {
+    // NoiseParams::new refuses the slope-damped fractal under a warp as unsupported; the record skips it here
+    let mut case = case_with(&[("noise_type", "PERLIN")], "noise");
+    case.params = NoiseParams {
+        fractal_type: hog_noise::FractalType::SlopeDamped,
+        domain_warp: hog_noise::DomainWarpType::BasicGrid,
+        ..NoiseParams::default()
+    };
+    let ps = common::PointSet {
+        name: "two".into(),
+        dims: 2,
+        count: 2,
+        axes: vec![vec![1.0, 2.0], vec![3.0, 4.0]],
+        from: None,
+    };
+    let verdict = common::run(&case, &ps);
+    assert!(
+        matches!(&verdict, Verdict::Fail(m) if m.starts_with("refused as unsupported: ")),
+        "{verdict:?}"
+    );
+}
+
+#[test]
 fn a_malformed_rule_fails_naming_it_rather_than_panicking() {
     let (mut case, ps) = on_two(json!({"kind": "shape", "range": [-1.0]}), vec![0.0, 1.0]);
     case.set = "original".into();

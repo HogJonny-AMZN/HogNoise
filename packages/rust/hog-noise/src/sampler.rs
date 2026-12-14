@@ -1,7 +1,6 @@
 //! `Sampler`: a checked parameter record and its calls (the Rust spec's *The interface*).
 //!
-//! A capability this crate has not ported yet is refused at `Sampler::new`, as `Unsupported`, by the names
-//! `tests/pending.rs` uses: `fractal:<NAME>` (increment 3's slope-damped fractal is the one left).
+//! Every capability of the hog set is ported, so `Sampler::new` refuses only what `NoiseParams::new` refuses.
 
 use std::fmt;
 
@@ -17,48 +16,6 @@ use crate::params::{
 use crate::perturb::{Perturb, perturb2, perturb3};
 use crate::transform::{transform2, transform3};
 use crate::warp::{Warp, warp2, warp3};
-
-/// The fractal types this build has ported, beside `None`.
-const FRACTALS_PORTED: &[FractalType] = &[
-    FractalType::Fbm,
-    FractalType::Ridged,
-    FractalType::PingPong,
-    FractalType::Billow,
-    FractalType::RigidMulti,
-    FractalType::DomainWarpProgressive,
-    FractalType::DomainWarpIndependent,
-];
-
-fn fractal_capability(fractal: FractalType) -> Option<&'static str> {
-    match fractal {
-        FractalType::None => None,
-        FractalType::Fbm => Some("fractal:FBM"),
-        FractalType::Ridged => Some("fractal:RIDGED"),
-        FractalType::PingPong => Some("fractal:PING_PONG"),
-        FractalType::DomainWarpProgressive => Some("fractal:DOMAIN_WARP_PROGRESSIVE"),
-        FractalType::DomainWarpIndependent => Some("fractal:DOMAIN_WARP_INDEPENDENT"),
-        FractalType::Billow => Some("fractal:BILLOW"),
-        FractalType::RigidMulti => Some("fractal:RIGID_MULTI"),
-        FractalType::SlopeDamped => Some("fractal:SLOPE_DAMPED"),
-    }
-}
-
-/// The capabilities `params` needs that this build has not ported (a fractal, now every noise is); empty when
-/// `Sampler::new` accepts it.
-///
-/// Public for the crate's own vectors harness, which holds each name to what a case needs; not part of the spec's
-/// interface, so hidden from its documentation.
-#[doc(hidden)]
-pub fn unported(params: &NoiseParams) -> Vec<&'static str> {
-    // Every noise type is ported, so only a fractal can be missing.
-    let mut out = Vec::new();
-    if let Some(name) = fractal_capability(params.fractal_type)
-        && !FRACTALS_PORTED.contains(&params.fractal_type)
-    {
-        out.push(name);
-    }
-    out
-}
 
 /// Slices of different lengths given to one call; refused before anything is written.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,29 +166,14 @@ pub struct Sampler {
 }
 
 impl Sampler {
-    /// A sampler for `params`, refusing as `Unsupported` what this build has not ported, naming each capability.
+    /// A sampler for `params`, checked and normalised by `NoiseParams::new` again.
     ///
     /// # Errors
     ///
-    /// Whatever `NoiseParams::new` refuses, and an `Unsupported` error naming each capability not yet ported.
+    /// Whatever `NoiseParams::new` refuses.
     pub fn new(params: &NoiseParams) -> Result<Sampler, ParamsError> {
         // The fields are public, so a record can skip `NoiseParams::new`: check and normalise it here (idempotent).
         let params = &params.clone().new()?;
-        let missing = unported(params);
-        if !missing.is_empty() {
-            let named: Vec<String> = missing
-                .iter()
-                // Increment 3 ports what is left: the slope-damped fractal.
-                .map(|c| format!("{c} (increment 3)"))
-                .collect();
-            return Err(ParamsError::unsupported(
-                None,
-                format!(
-                    "not ported to Rust yet: {}, by the Rust port's spec",
-                    named.join(", ")
-                ),
-            ));
-        }
         Ok(Sampler {
             params: params.clone(),
             seed: wrap32(params.seed),
@@ -273,6 +215,7 @@ impl Sampler {
                 weighted: params.weighted_strength,
                 ping_pong: params.ping_pong_strength,
                 bounding: params.fractal_bounding(),
+                slope_damping: params.slope_damping,
             },
         })
     }

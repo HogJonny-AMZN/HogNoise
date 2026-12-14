@@ -2,7 +2,7 @@
 //! build has ported: `NONE`, `FBM`, `RIDGED`, `PING_PONG`, `BILLOW` and `RIGID_MULTI`; and the fractals with their
 //! gradient (`fractal2_with_gradient` and `fractal3_with_gradient`), for `NONE`, `FBM`, `RIDGED` and `BILLOW`.
 
-use crate::gradient::{noise_gradient2, noise_gradient3, sign};
+use crate::gradient::{noise_gradient2, noise_gradient3, sign, transform2_gradient};
 use crate::hash::{lerp, ping_pong, py_min};
 use crate::noise::{Noise, single2, single3};
 use crate::params::FractalType;
@@ -17,14 +17,28 @@ pub(crate) struct Octaves {
     pub(crate) weighted: f64,
     pub(crate) ping_pong: f64,
     pub(crate) bounding: f64,
+    pub(crate) slope_damping: f64,
 }
 
 /// The term octave `index` adds to the total from its noise `n`, and the weight its amplitude takes, if any (all
 /// but RigidMulti's). `fbm_weight` is the FBm weight's argument: `scalar.py`'s 2D FBm clamps `n + 1` to 2 (line
-/// 1773) and its 3D FBm does not (line 1840).
-fn octave(o: &Octaves, index: i64, n: f64, amp: f64, fbm_weight: f64) -> (f64, Option<f64>) {
+/// 1773) and its 3D FBm does not (line 1840); the slope-damped fractal takes FBm's. `slope` is the slope-damped
+/// fractal's squared length of its octave gradients summed so far, this octave's among them.
+fn octave(
+    o: &Octaves,
+    index: i64,
+    n: f64,
+    amp: f64,
+    fbm_weight: f64,
+    slope: f64,
+) -> (f64, Option<f64>) {
     match o.fractal {
         FractalType::Fbm => (n * amp, Some(lerp(1.0, fbm_weight * 0.5, o.weighted))),
+        // Quilez's: each octave over 1 + k |d|^2, `amp * n` first, not FBm's `n * amp`
+        FractalType::SlopeDamped => (
+            amp * n / (1.0 + o.slope_damping * slope),
+            Some(lerp(1.0, fbm_weight * 0.5, o.weighted)),
+        ),
         FractalType::Ridged => {
             let n = n.abs();
             ((n * -2.0 + 1.0) * amp, Some(lerp(1.0, 1.0 - n, o.weighted)))
@@ -64,10 +78,20 @@ pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) ->
     let (mut seed, mut x, mut y) = (seed, x, y);
     let mut total = 0.0;
     let mut amp = first_amp(o);
+    // The slope-damped fractal's octave gradients summed (vectorized._fractal's d)
+    let (mut dx, mut dy) = (0.0, 0.0);
     for index in 0..o.octaves {
         let n = single2(noise, seed, x, y);
+        if o.fractal == FractalType::SlopeDamped {
+            // The same seed as n's, in the caller's axes: 2D takes the gradient back through the skew (the spec's F2)
+            let (gx, gy) = noise_gradient2(noise.noise_type, seed, x, y);
+            let (gx, gy) = transform2_gradient(noise.noise_type, gx, gy);
+            dx += gx;
+            dy += gy;
+        }
         seed += 1;
-        let (term, weight) = octave(o, index, n, amp, py_min(n + 1.0, 2.0));
+        let slope = dx * dx + dy * dy;
+        let (term, weight) = octave(o, index, n, amp, py_min(n + 1.0, 2.0), slope);
         total += term;
         if let Some(weight) = weight {
             amp *= weight;
@@ -230,10 +254,20 @@ pub(crate) fn fractal3(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64, z:
     let (mut seed, mut x, mut y, mut z) = (seed, x, y, z);
     let mut total = 0.0;
     let mut amp = first_amp(o);
+    // The slope-damped fractal's octave gradients summed (vectorized._fractal's d)
+    let (mut dx, mut dy, mut dz) = (0.0, 0.0, 0.0);
     for index in 0..o.octaves {
         let n = single3(noise, seed, x, y, z);
+        if o.fractal == FractalType::SlopeDamped {
+            // The same seed as n's, in the noise's own axes: 3D does not undo its rotation (the spec's F2)
+            let (gx, gy, gz) = noise_gradient3(noise.noise_type, seed, x, y, z);
+            dx += gx;
+            dy += gy;
+            dz += gz;
+        }
         seed += 1;
-        let (term, weight) = octave(o, index, n, amp, n + 1.0);
+        let slope = (dx * dx + dy * dy) + dz * dz;
+        let (term, weight) = octave(o, index, n, amp, n + 1.0, slope);
         total += term;
         if let Some(weight) = weight {
             amp *= weight;
@@ -244,4 +278,87 @@ pub(crate) fn fractal3(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64, z:
         amp *= o.gain;
     }
     total
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cellular::Cell;
+    use crate::gradient::transform3_gradient;
+    use crate::params::{CellularDistance, CellularReturn, NoiseType, Transform3D};
+
+    const NOISE: Noise = Noise {
+        noise_type: NoiseType::OpenSimplex2,
+        cell: Cell {
+            distance: CellularDistance::Euclidean,
+            ret: CellularReturn::Distance,
+            jitter: 1.0,
+            lookup: NoiseType::OpenSimplex2,
+            lookup_frequency: 0.2,
+        },
+    };
+
+    /// One octave of the slope-damped fractal, unweighted: `(amp * n) / (1 + k |g|^2)` with the octave's gradient.
+    const ONE: Octaves = Octaves {
+        fractal: FractalType::SlopeDamped,
+        octaves: 1,
+        lacunarity: 2.0,
+        gain: 0.5,
+        weighted: 0.0,
+        ping_pong: 2.0,
+        bounding: 0.75,
+        slope_damping: 1.0,
+    };
+
+    fn damped(n: f64, slope: f64) -> f64 {
+        ONE.bounding * n / (1.0 + ONE.slope_damping * slope)
+    }
+
+    #[test]
+    fn the_slope_damped_octave_takes_2d_s_gradient_transformed_and_3d_s_untransformed() {
+        let (seed, x, y, z) = (1337, 0.37, -1.21, 2.05);
+
+        let n = single2(&NOISE, seed, x, y);
+        let (gx, gy) = noise_gradient2(NOISE.noise_type, seed, x, y);
+        let (tx, ty) = transform2_gradient(NOISE.noise_type, gx, gy);
+        let (transformed, raw) = (damped(n, tx * tx + ty * ty), damped(n, gx * gx + gy * gy));
+        assert_ne!(
+            transformed.to_bits(),
+            raw.to_bits(),
+            "the point tells the two apart in 2D"
+        );
+        assert_eq!(
+            fractal2(&NOISE, &ONE, seed, x, y).to_bits(),
+            transformed.to_bits(),
+            "2D"
+        );
+
+        // The 3D transforms are rotations, which keep |g|: transformed or not, the damping differs only by rounding.
+        // So 3D is held to the untransformed gradient at every point of a set, and the set must hold a point where
+        // the rounding tells the two apart under each rotation.
+        let rotations = [
+            Transform3D::DefaultOpenSimplex2,
+            Transform3D::ImproveXyPlanes,
+            Transform3D::ImproveXzPlanes,
+        ];
+        let mut apart = [false; 3];
+        for i in 0..64 {
+            let step = f64::from(i);
+            let (x, y, z) = (x + 0.173 * step, y - 0.291 * step, z + 0.057 * step);
+            let n = single3(&NOISE, seed, x, y, z);
+            let (gx, gy, gz) = noise_gradient3(NOISE.noise_type, seed, x, y, z);
+            let raw = damped(n, (gx * gx + gy * gy) + gz * gz);
+            let got = fractal3(&NOISE, &ONE, seed, x, y, z);
+            assert_eq!(got.to_bits(), raw.to_bits(), "3D, point {i}");
+            for (r, rotation) in rotations.into_iter().enumerate() {
+                let (tx, ty, tz) = transform3_gradient(rotation, gx, gy, gz);
+                let transformed = damped(n, (tx * tx + ty * ty) + tz * tz);
+                apart[r] |= transformed.to_bits() != raw.to_bits();
+            }
+        }
+        assert_eq!(
+            apart, [true; 3],
+            "a point where each rotation's rounding shows"
+        );
+    }
 }
