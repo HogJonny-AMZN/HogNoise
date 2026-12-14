@@ -1,6 +1,42 @@
-//! `Sampler::sample`, which no vector case calls: it is `sample_points` for one point, unrounded.
+//! What no vector case holds: `Sampler::sample` (`sample_points` for one point, unrounded), the weights no hog case
+//! uses, the refusals, the values a gradient call writes, and extreme coordinates.
+
+mod common;
 
 use hog_noise::{ErrorKind, FractalType, NoiseParams, NoiseType, Sampler};
+
+#[test]
+fn the_values_a_gradient_call_writes_are_sample_points_bit_for_bit_for_every_gradient_case() {
+    // A gradient file holds the gradient only; these are the values Python's docstring promises
+    let vectors = common::load(&common::vectors_dir()).unwrap_or_else(|e| panic!("vectors/: {e}"));
+    let mut checked = 0;
+    for case in vectors.cases.iter().filter(|c| c.output == "gradient") {
+        let ps = &vectors.point_sets[&case.point_set];
+        let sampler = Sampler::new(&case.params).unwrap();
+        let a = &ps.axes;
+        let (mut with, mut without) = (vec![0.0f32; ps.count], vec![0.0f32; ps.count]);
+        let mut gradient = vec![0.0f32; ps.dims * ps.count];
+        if ps.dims == 3 {
+            sampler
+                .sample_points_with_gradient(&a[0], &a[1], &a[2], &mut with, &mut gradient)
+                .unwrap();
+            sampler
+                .sample_points(&a[0], &a[1], &a[2], &mut without)
+                .unwrap();
+        } else {
+            sampler
+                .sample_points_with_gradient_2d(&a[0], &a[1], &mut with, &mut gradient)
+                .unwrap();
+            sampler
+                .sample_points_2d(&a[0], &a[1], &mut without)
+                .unwrap();
+        }
+        let off = (0..ps.count).find(|&i| with[i].to_bits() != without[i].to_bits());
+        assert_eq!(off, None, "{}: the values differ at that point", case.id);
+        checked += 1;
+    }
+    assert_eq!(checked, 64, "the gradient cases");
+}
 
 #[test]
 fn sample_is_sample_points_unrounded() {
@@ -299,6 +335,57 @@ fn an_extreme_coordinate_gives_cellular_a_number_under_every_distance_and_return
                 cellular_return,
                 ..NoiseParams::default()
             });
+        }
+    }
+}
+
+/// The six noises with a gradient.
+const GRADIENT_NOISES: [NoiseType; 6] = [
+    NoiseType::OpenSimplex2,
+    NoiseType::OpenSimplex2S,
+    NoiseType::Perlin,
+    NoiseType::ValueCubic,
+    NoiseType::Value,
+    NoiseType::SimplexClassic,
+];
+
+#[test]
+fn an_extreme_coordinate_gives_every_gradient_a_number_without_a_panic_in_any_build() {
+    let extremes = [
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        1e30,
+        -1e30,
+        3e38,
+    ];
+    let fractals = [
+        FractalType::None,
+        FractalType::Fbm,
+        FractalType::Ridged,
+        FractalType::Billow,
+    ];
+    for noise_type in GRADIENT_NOISES {
+        for fractal_type in fractals {
+            let sampler = Sampler::new(&NoiseParams {
+                noise_type,
+                fractal_type,
+                octaves: 3,
+                weighted_strength: 0.5,
+                ..NoiseParams::default()
+            })
+            .unwrap();
+            let (mut out, mut g3, mut g2) = ([0.0f32], [0.0f32; 3], [0.0f32; 2]);
+            for v in extremes {
+                for (x, y, z) in [(v, v, v), (v, 0.0, 0.0), (0.0, v, 0.0), (0.0, 0.0, v)] {
+                    sampler
+                        .sample_points_with_gradient(&[x], &[y], &[z], &mut out, &mut g3)
+                        .unwrap();
+                    sampler
+                        .sample_points_with_gradient_2d(&[x], &[y], &mut out, &mut g2)
+                        .unwrap();
+                }
+            }
         }
     }
 }

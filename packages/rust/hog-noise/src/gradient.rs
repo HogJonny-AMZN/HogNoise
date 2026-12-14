@@ -3,14 +3,23 @@
 //!
 //! Each `<noise>_gradient` is the twin of `scalar.py`'s, expression for expression: it gives the derivative only, and
 //! the value a call writes is always the value kernel's own. The scale constants are the twins' own literals.
+//!
+//! Every corner's lattice coordinates are computed before its mask is applied, as `scalar.py`'s are, so an integer
+//! step an extreme coordinate can reach is `wrapping_*` here even where the value kernel's twin, which skips a
+//! masked corner, leaves it plain.
+
+#![expect(
+    clippy::excessive_precision,
+    reason = "the constants are scalar.py's, digit for digit"
+)]
 
 use crate::fns::{FNS_F3, FNS_G3, FNS_G33, FNS_PRIME_X, FNS_PRIME_Y, FNS_PRIME_Z, fns_hash};
 use crate::hash::{
-    F2, G2, PRIME_X, PRIME_Y, R3, cubic_lerp, fast_floor, hash2, interp_hermite, interp_quintic,
-    lerp, val_coord2, wrap32,
+    F2, G2, PRIME_X, PRIME_Y, PRIME_Z, R3, cubic_lerp, fast_floor, fast_round, hash2, hash3,
+    interp_hermite, interp_quintic, lerp, val_coord2, val_coord3, wrap32,
 };
 use crate::params::{NoiseType, Transform3D};
-use crate::tables::GRADIENTS_2D;
+use crate::tables::{GRADIENTS_2D, GRADIENTS_3D};
 
 /// scalar.py: `_grad_vec2`: the gradient `_grad_coord2` dots with, its table widened to `f64`.
 fn grad_vec2(seed: i64, xp: i64, yp: i64) -> (f64, f64) {
@@ -19,6 +28,19 @@ fn grad_vec2(seed: i64, xp: i64, yp: i64) -> (f64, f64) {
     h &= 127 << 1;
     let h = h as usize;
     (f64::from(GRADIENTS_2D[h]), f64::from(GRADIENTS_2D[h | 1]))
+}
+
+/// scalar.py: `_grad_vec3`: the gradient `_grad_coord3` dots with, its table widened to `f64`.
+fn grad_vec3(seed: i64, xp: i64, yp: i64, zp: i64) -> (f64, f64, f64) {
+    let mut h = hash3(seed, xp, yp, zp);
+    h ^= h >> 15;
+    h &= 63 << 2;
+    let h = h as usize;
+    (
+        f64::from(GRADIENTS_3D[h]),
+        f64::from(GRADIENTS_3D[h | 1]),
+        f64::from(GRADIENTS_3D[h | 2]),
+    )
 }
 
 /// scalar.py: `_fns_grad_sign3`: `_fns_grad_coord`'s edge vector itself, signs and all.
@@ -77,6 +99,17 @@ fn d_interp_quintic(t: f64) -> f64 {
 fn d_cubic_lerp(a: f64, b: f64, c: f64, d: f64, t: f64) -> f64 {
     let p = (d - c) - (a - b);
     t * t * 3.0 * p + t * 2.0 * ((a - b) - p) + (c - a)
+}
+
+/// scalar.py: `_sign`: 0.0 at exactly 0.0, and for NaN, which neither comparison holds for.
+pub(crate) fn sign(n: f64) -> f64 {
+    if n > 0.0 {
+        return 1.0;
+    }
+    if n < 0.0 {
+        return -1.0;
+    }
+    0.0
 }
 
 /// A corner's two components added to the running sum, as `gx = gx + tx` does.
@@ -380,6 +413,427 @@ fn simplex_classic3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f6
 fn simplex_classic2_gradient(seed: i64, x: f64, y: f64) -> (f64, f64) {
     let (gx, gy, _gz) = simplex_classic3_gradient(seed, x, y, 0.0);
     (gx, gy)
+}
+
+/// scalar.py: `opensimplex2_3_gradient`. Its second lattice is at `~seed`; `int(-1.0 - x0) | 1` truncates.
+fn opensimplex2_3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let mut seed = seed;
+    let i = fast_round(x);
+    let j = fast_round(y);
+    let k = fast_round(z);
+    let mut x0 = x - i as f64;
+    let mut y0 = y - j as f64;
+    let mut z0 = z - k as f64;
+
+    let mut xns = ((-1.0 - x0) as i64) | 1;
+    let mut yns = ((-1.0 - y0) as i64) | 1;
+    let mut zns = ((-1.0 - z0) as i64) | 1;
+
+    let mut ax0 = xns as f64 * -x0;
+    let mut ay0 = yns as f64 * -y0;
+    let mut az0 = zns as f64 * -z0;
+
+    let mut ip = wrap32(i.wrapping_mul(PRIME_X));
+    let mut jp = wrap32(j.wrapping_mul(PRIME_Y));
+    let mut kp = wrap32(k.wrapping_mul(PRIME_Z));
+
+    let mut g = (0.0, 0.0, 0.0);
+    let mut a = (0.6 - x0 * x0) - (y0 * y0 + z0 * z0);
+    for step in 0..2 {
+        let gv = grad_vec3(seed, ip, jp, kp);
+        g = add3(g, kernel_term3(a > 0.0, a, gv, (x0, y0, z0)));
+
+        let mx = ax0 >= ay0 && ax0 >= az0;
+        let my = !mx && ay0 > ax0 && ay0 >= az0;
+        let mz = !mx && !my;
+        let x1 = x0 + if mx { xns as f64 } else { 0.0 };
+        let y1 = y0 + if my { yns as f64 } else { 0.0 };
+        let z1 = z0 + if mz { zns as f64 } else { 0.0 };
+        let b = a + 1.0
+            - (if mx { xns as f64 * 2.0 * x1 } else { 0.0 })
+            - (if my { yns as f64 * 2.0 * y1 } else { 0.0 })
+            - (if mz { zns as f64 * 2.0 * z1 } else { 0.0 });
+        let i1 = if mx {
+            wrap32(ip.wrapping_sub(xns.wrapping_mul(PRIME_X)))
+        } else {
+            ip
+        };
+        let j1 = if my {
+            wrap32(jp.wrapping_sub(yns.wrapping_mul(PRIME_Y)))
+        } else {
+            jp
+        };
+        let k1 = if mz {
+            wrap32(kp.wrapping_sub(zns.wrapping_mul(PRIME_Z)))
+        } else {
+            kp
+        };
+        let gv = grad_vec3(seed, i1, j1, k1);
+        g = add3(g, kernel_term3(b > 0.0, b, gv, (x1, y1, z1)));
+
+        if step == 1 {
+            break;
+        }
+
+        ax0 = 0.5 - ax0;
+        ay0 = 0.5 - ay0;
+        az0 = 0.5 - az0;
+        x0 = xns as f64 * ax0;
+        y0 = yns as f64 * ay0;
+        z0 = zns as f64 * az0;
+        a = a + (0.75 - ax0) - (ay0 + az0);
+        ip = wrap32(ip + ((xns >> 1) & PRIME_X));
+        jp = wrap32(jp + ((yns >> 1) & PRIME_Y));
+        kp = wrap32(kp + ((zns >> 1) & PRIME_Z));
+        xns = xns.wrapping_neg();
+        yns = yns.wrapping_neg();
+        zns = zns.wrapping_neg();
+        seed = !seed;
+    }
+
+    let scale = 32.69428253173828125;
+    (g.0 * scale, g.1 * scale, g.2 * scale)
+}
+
+/// scalar.py: `_os2s_add`: one masked corner of `opensimplex2s_3_gradient`, added to the sum.
+fn os2s_add(
+    g: (f64, f64, f64),
+    mask: bool,
+    a: f64,
+    seed: i64,
+    lattice: (i64, i64, i64),
+    d: (f64, f64, f64),
+) -> (f64, f64, f64) {
+    let gv = grad_vec3(seed, lattice.0, lattice.1, lattice.2);
+    add3(g, kernel_term3(mask, a, gv, d))
+}
+
+/// scalar.py: `opensimplex2s_3_gradient`: two offset rotated cube grids, the second at `seed2`.
+fn opensimplex2s_3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let i = fast_floor(x);
+    let j = fast_floor(y);
+    let k = fast_floor(z);
+    let xi = x - i as f64;
+    let yi = y - j as f64;
+    let zi = z - k as f64;
+
+    let ip = wrap32(i.wrapping_mul(PRIME_X));
+    let jp = wrap32(j.wrapping_mul(PRIME_Y));
+    let kp = wrap32(k.wrapping_mul(PRIME_Z));
+    let seed2 = wrap32(seed + 1293373);
+
+    let xn = (-0.5 - xi) as i64;
+    let yn = (-0.5 - yi) as i64;
+    let zn = (-0.5 - zi) as i64;
+    let xn1 = xn | 1;
+    let yn1 = yn | 1;
+    let zn1 = zn | 1;
+    let px_n = xn & PRIME_X;
+    let py_n = yn & PRIME_Y;
+    let pz_n = zn & PRIME_Z;
+    let px_p = !xn & PRIME_X;
+    let py_p = !yn & PRIME_Y;
+    let pz_p = !zn & PRIME_Z;
+    let px2 = xn & (PRIME_X * 2);
+    let py2 = yn & wrap32(PRIME_Y << 1);
+    let pz2 = zn & wrap32(PRIME_Z << 1);
+    let ip1 = wrap32(ip + PRIME_X);
+    let jp1 = wrap32(jp + PRIME_Y);
+    let kp1 = wrap32(kp + PRIME_Z);
+    let (xn1f, yn1f, zn1f) = (xn1 as f64, yn1 as f64, zn1 as f64);
+
+    let mut g = (0.0, 0.0, 0.0);
+
+    let x0 = xi + xn as f64;
+    let y0 = yi + yn as f64;
+    let z0 = zi + zn as f64;
+    let a0 = 0.75 - x0 * x0 - y0 * y0 - z0 * z0;
+    let lattice = (wrap32(ip + px_n), wrap32(jp + py_n), wrap32(kp + pz_n));
+    g = os2s_add(g, true, a0, seed, lattice, (x0, y0, z0));
+
+    let x1 = xi - 0.5;
+    let y1 = yi - 0.5;
+    let z1 = zi - 0.5;
+    let a1 = 0.75 - x1 * x1 - y1 * y1 - z1 * z1;
+    g = os2s_add(g, true, a1, seed2, (ip1, jp1, kp1), (x1, y1, z1));
+
+    let x_flip0 = (xn1 << 1) as f64 * x1;
+    let y_flip0 = (yn1 << 1) as f64 * y1;
+    let z_flip0 = (zn1 << 1) as f64 * z1;
+    let x_flip1 = (-2i64).wrapping_sub(xn << 2) as f64 * x1 - 1.0;
+    let y_flip1 = (-2i64).wrapping_sub(yn << 2) as f64 * y1 - 1.0;
+    let z_flip1 = (-2i64).wrapping_sub(zn << 2) as f64 * z1 - 1.0;
+
+    let a2 = x_flip0 + a0;
+    let m2 = a2 > 0.0;
+    let lattice = (wrap32(ip + px_p), wrap32(jp + py_n), wrap32(kp + pz_n));
+    g = os2s_add(g, m2, a2, seed, lattice, (x0 - xn1f, y0, z0));
+    let a3 = y_flip0 + z_flip0 + a0;
+    let m3 = !m2 && a3 > 0.0;
+    let lattice = (wrap32(ip + px_n), wrap32(jp + py_p), wrap32(kp + pz_p));
+    g = os2s_add(g, m3, a3, seed, lattice, (x0, y0 - yn1f, z0 - zn1f));
+    let a4 = x_flip1 + a1;
+    let m4 = !m2 && a4 > 0.0;
+    let lattice = (wrap32(ip + px2), jp1, kp1);
+    g = os2s_add(g, m4, a4, seed2, lattice, (xn1f + x1, y1, z1));
+
+    let a6 = y_flip0 + a0;
+    let m6 = a6 > 0.0;
+    let lattice = (wrap32(ip + px_n), wrap32(jp + py_p), wrap32(kp + pz_n));
+    g = os2s_add(g, m6, a6, seed, lattice, (x0, y0 - yn1f, z0));
+    let a7 = x_flip0 + z_flip0 + a0;
+    let m7 = !m6 && a7 > 0.0;
+    let lattice = (wrap32(ip + px_p), wrap32(jp + py_n), wrap32(kp + pz_p));
+    g = os2s_add(g, m7, a7, seed, lattice, (x0 - xn1f, y0, z0 - zn1f));
+    let a8 = y_flip1 + a1;
+    let m8 = !m6 && a8 > 0.0;
+    let lattice = (ip1, wrap32(jp.wrapping_add(py2)), kp1);
+    g = os2s_add(g, m8, a8, seed2, lattice, (x1, yn1f + y1, z1));
+
+    let aa = z_flip0 + a0;
+    let ma = aa > 0.0;
+    let lattice = (wrap32(ip + px_n), wrap32(jp + py_n), wrap32(kp + pz_p));
+    g = os2s_add(g, ma, aa, seed, lattice, (x0, y0, z0 - zn1f));
+    let ab = x_flip0 + y_flip0 + a0;
+    let mb = !ma && ab > 0.0;
+    let lattice = (wrap32(ip + px_p), wrap32(jp + py_p), wrap32(kp + pz_n));
+    g = os2s_add(g, mb, ab, seed, lattice, (x0 - xn1f, y0 - yn1f, z0));
+    let ac = z_flip1 + a1;
+    let mc = !ma && ac > 0.0;
+    let lattice = (ip1, jp1, wrap32(kp.wrapping_add(pz2)));
+    g = os2s_add(g, mc, ac, seed2, lattice, (x1, y1, zn1f + z1));
+
+    let a5 = y_flip1 + z_flip1 + a1;
+    let m5 = !m4 && a5 > 0.0;
+    let lattice = (
+        ip1,
+        wrap32(jp.wrapping_add(py2)),
+        wrap32(kp.wrapping_add(pz2)),
+    );
+    g = os2s_add(g, m5, a5, seed2, lattice, (x1, yn1f + y1, zn1f + z1));
+    let a9 = x_flip1 + z_flip1 + a1;
+    let m9 = !m8 && a9 > 0.0;
+    let lattice = (wrap32(ip + px2), jp1, wrap32(kp.wrapping_add(pz2)));
+    g = os2s_add(g, m9, a9, seed2, lattice, (xn1f + x1, y1, zn1f + z1));
+    let ad = x_flip1 + y_flip1 + a1;
+    let md = !mc && ad > 0.0;
+    let lattice = (
+        wrap32(ip.wrapping_add(xn & wrap32(PRIME_X << 1))),
+        wrap32(jp.wrapping_add(py2)),
+        kp1,
+    );
+    g = os2s_add(g, md, ad, seed2, lattice, (xn1f + x1, yn1f + y1, z1));
+
+    let scale = 9.046026385208288;
+    (g.0 * scale, g.1 * scale, g.2 * scale)
+}
+
+/// scalar.py: `_perlin3_edge`: one edge along x of `perlin3`, as its value, d/dx, d/dy and d/dz. Its arguments are
+/// grouped: the edge's two x lattice coordinates, its y and z ones, the two x offsets, the y and z offsets, and the
+/// x interpolant with its derivative.
+fn perlin3_edge(
+    seed: i64,
+    x_lattice: (i64, i64),
+    yz_lattice: (i64, i64),
+    xd: (f64, f64),
+    yzd: (f64, f64),
+    xs: (f64, f64),
+) -> [f64; 4] {
+    let (xa, xb) = x_lattice;
+    let (yp, zp) = yz_lattice;
+    let (xd0, xd1) = xd;
+    let (yd, zd) = yzd;
+    let (xs, dxs) = xs;
+    let (vx0, vy0, vz0) = grad_vec3(seed, xa, yp, zp);
+    let (vx1, vy1, vz1) = grad_vec3(seed, xb, yp, zp);
+    let g0 = xd0 * vx0 + yd * vy0 + zd * vz0;
+    let g1 = xd1 * vx1 + yd * vy1 + zd * vz1;
+    [
+        lerp(g0, g1, xs),
+        lerp(vx0, vx1, xs) + (g1 - g0) * dxs,
+        lerp(vy0, vy1, xs),
+        lerp(vz0, vz1, xs),
+    ]
+}
+
+/// scalar.py: `_trilinear_gradient`: four edges along x, each its value, d/dx, d/dy and d/dz, interpolated over y
+/// then z.
+fn trilinear_gradient(
+    e00: [f64; 4],
+    e10: [f64; 4],
+    e01: [f64; 4],
+    e11: [f64; 4],
+    s: (f64, f64, f64, f64),
+    scale: f64,
+) -> (f64, f64, f64) {
+    let [v00, x00, y00, z00] = e00;
+    let [v10, x10, y10, z10] = e10;
+    let [v01, x01, y01, z01] = e01;
+    let [v11, x11, y11, z11] = e11;
+    let (ys, zs, dys, dzs) = s;
+    let f0v = lerp(v00, v10, ys);
+    let f0x = lerp(x00, x10, ys);
+    let f0y = lerp(y00, y10, ys);
+    let f0z = lerp(z00, z10, ys);
+    let f1v = lerp(v01, v11, ys);
+    let f1x = lerp(x01, x11, ys);
+    let f1y = lerp(y01, y11, ys);
+    let f1z = lerp(z01, z11, ys);
+    let f0y = f0y + (v10 - v00) * dys;
+    let f1y = f1y + (v11 - v01) * dys;
+    let gx = lerp(f0x, f1x, zs);
+    let gy = lerp(f0y, f1y, zs);
+    let gz = lerp(f0z, f1z, zs) + (f1v - f0v) * dzs;
+    (gx * scale, gy * scale, gz * scale)
+}
+
+/// scalar.py: `perlin3_gradient`.
+fn perlin3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let z0 = fast_floor(z);
+    let xd0 = x - x0 as f64;
+    let yd0 = y - y0 as f64;
+    let zd0 = z - z0 as f64;
+    let xd1 = xd0 - 1.0;
+    let yd1 = yd0 - 1.0;
+    let zd1 = zd0 - 1.0;
+    let xs = interp_quintic(xd0);
+    let ys = interp_quintic(yd0);
+    let zs = interp_quintic(zd0);
+    let dxs = d_interp_quintic(xd0);
+    let dys = d_interp_quintic(yd0);
+    let dzs = d_interp_quintic(zd0);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let z0 = wrap32(z0.wrapping_mul(PRIME_Z));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let z1 = wrap32(z0 + PRIME_Z);
+    let (xd, xs) = ((xd0, xd1), (xs, dxs));
+    let e00 = perlin3_edge(seed, (x0, x1), (y0, z0), xd, (yd0, zd0), xs);
+    let e10 = perlin3_edge(seed, (x0, x1), (y1, z0), xd, (yd1, zd0), xs);
+    let e01 = perlin3_edge(seed, (x0, x1), (y0, z1), xd, (yd0, zd1), xs);
+    let e11 = perlin3_edge(seed, (x0, x1), (y1, z1), xd, (yd1, zd1), xs);
+    trilinear_gradient(
+        e00,
+        e10,
+        e01,
+        e11,
+        (ys, zs, dys, dzs),
+        0.964921414852142333984375,
+    )
+}
+
+/// scalar.py: `_value3_edge`: one edge along x of `value3`, as its value and d/dx, d/dy and d/dz being 0.
+fn value3_edge(seed: i64, xa: i64, xb: i64, yp: i64, zp: i64, xs: f64, dxs: f64) -> [f64; 4] {
+    let v0 = val_coord3(seed, xa, yp, zp);
+    let v1 = val_coord3(seed, xb, yp, zp);
+    [lerp(v0, v1, xs), (v1 - v0) * dxs, 0.0, 0.0]
+}
+
+/// scalar.py: `value3_gradient`.
+fn value3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let x0 = fast_floor(x);
+    let y0 = fast_floor(y);
+    let z0 = fast_floor(z);
+    let xs = interp_hermite(x - x0 as f64);
+    let ys = interp_hermite(y - y0 as f64);
+    let zs = interp_hermite(z - z0 as f64);
+    let dxs = d_interp_hermite(x - x0 as f64);
+    let dys = d_interp_hermite(y - y0 as f64);
+    let dzs = d_interp_hermite(z - z0 as f64);
+    let x0 = wrap32(x0.wrapping_mul(PRIME_X));
+    let y0 = wrap32(y0.wrapping_mul(PRIME_Y));
+    let z0 = wrap32(z0.wrapping_mul(PRIME_Z));
+    let x1 = wrap32(x0 + PRIME_X);
+    let y1 = wrap32(y0 + PRIME_Y);
+    let z1 = wrap32(z0 + PRIME_Z);
+    let e00 = value3_edge(seed, x0, x1, y0, z0, xs, dxs);
+    let e10 = value3_edge(seed, x0, x1, y1, z0, xs, dxs);
+    let e01 = value3_edge(seed, x0, x1, y0, z1, xs, dxs);
+    let e11 = value3_edge(seed, x0, x1, y1, z1, xs, dxs);
+    trilinear_gradient(e00, e10, e01, e11, (ys, zs, dys, dzs), 1.0)
+}
+
+/// scalar.py: `_cubic_row_with_d3`: one row's value and d/dx.
+fn cubic_row_with_d3(seed: i64, xp: [i64; 4], yp: i64, zp: i64, xs: f64) -> (f64, f64) {
+    let a = val_coord3(seed, xp[0], yp, zp);
+    let b = val_coord3(seed, xp[1], yp, zp);
+    let c = val_coord3(seed, xp[2], yp, zp);
+    let d = val_coord3(seed, xp[3], yp, zp);
+    (cubic_lerp(a, b, c, d, xs), d_cubic_lerp(a, b, c, d, xs))
+}
+
+/// scalar.py: `_cubic_plane_with_d3`: one z plane of `value_cubic3`, as its value, d/dx and d/dy.
+fn cubic_plane_with_d3(
+    seed: i64,
+    xp: [i64; 4],
+    yp: [i64; 4],
+    zp: i64,
+    xs: f64,
+    ys: f64,
+) -> (f64, f64, f64) {
+    let (r0, d0) = cubic_row_with_d3(seed, xp, yp[0], zp, xs);
+    let (r1, d1) = cubic_row_with_d3(seed, xp, yp[1], zp, xs);
+    let (r2, d2) = cubic_row_with_d3(seed, xp, yp[2], zp, xs);
+    let (r3, d3) = cubic_row_with_d3(seed, xp, yp[3], zp, xs);
+    (
+        cubic_lerp(r0, r1, r2, r3, ys),
+        cubic_lerp(d0, d1, d2, d3, ys),
+        d_cubic_lerp(r0, r1, r2, r3, ys),
+    )
+}
+
+/// scalar.py: `value_cubic3_gradient`.
+fn value_cubic3_gradient(seed: i64, x: f64, y: f64, z: f64) -> (f64, f64, f64) {
+    let x1 = fast_floor(x);
+    let y1 = fast_floor(y);
+    let z1 = fast_floor(z);
+    let xs = x - x1 as f64;
+    let ys = y - y1 as f64;
+    let zs = z - z1 as f64;
+    let x1 = wrap32(x1.wrapping_mul(PRIME_X));
+    let y1 = wrap32(y1.wrapping_mul(PRIME_Y));
+    let z1 = wrap32(z1.wrapping_mul(PRIME_Z));
+    let x0 = wrap32(x1 - PRIME_X);
+    let x2 = wrap32(x1 + PRIME_X);
+    let x3 = wrap32(x1 + wrap32(PRIME_X << 1));
+    let y0 = wrap32(y1 - PRIME_Y);
+    let y2 = wrap32(y1 + PRIME_Y);
+    let y3 = wrap32(y1 + wrap32(PRIME_Y << 1));
+    let z0 = wrap32(z1 - PRIME_Z);
+    let z2 = wrap32(z1 + PRIME_Z);
+    let z3 = wrap32(z1 + wrap32(PRIME_Z << 1));
+    let (xp, yp) = ([x0, x1, x2, x3], [y0, y1, y2, y3]);
+    let (p0, px0, py0) = cubic_plane_with_d3(seed, xp, yp, z0, xs, ys);
+    let (p1, px1, py1) = cubic_plane_with_d3(seed, xp, yp, z1, xs, ys);
+    let (p2, px2, py2) = cubic_plane_with_d3(seed, xp, yp, z2, xs, ys);
+    let (p3, px3, py3) = cubic_plane_with_d3(seed, xp, yp, z3, xs, ys);
+    let scale = 1.0 / (1.5 * 1.5 * 1.5);
+    let gx = cubic_lerp(px0, px1, px2, px3, zs);
+    let gy = cubic_lerp(py0, py1, py2, py3, zs);
+    let gz = d_cubic_lerp(p0, p1, p2, p3, zs);
+    (gx * scale, gy * scale, gz * scale)
+}
+
+/// scalar.py: `noise_gradient3`: the 3D `noise_gradient2`.
+pub(crate) fn noise_gradient3(
+    noise: NoiseType,
+    seed: i64,
+    x: f64,
+    y: f64,
+    z: f64,
+) -> (f64, f64, f64) {
+    match noise {
+        NoiseType::OpenSimplex2 => opensimplex2_3_gradient(seed, x, y, z),
+        NoiseType::OpenSimplex2S => opensimplex2s_3_gradient(seed, x, y, z),
+        NoiseType::Perlin => perlin3_gradient(seed, x, y, z),
+        NoiseType::ValueCubic => value_cubic3_gradient(seed, x, y, z),
+        NoiseType::Value => value3_gradient(seed, x, y, z),
+        NoiseType::SimplexClassic => simplex_classic3_gradient(seed, x, y, z),
+        NoiseType::WhiteNoise | NoiseType::Cellular => (0.0, 0.0, 0.0),
+    }
 }
 
 /// scalar.py: `noise_gradient2`: the gradient of `noise_single2` for the six smooth noises; (0, 0) for any other,

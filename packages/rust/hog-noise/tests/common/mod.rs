@@ -22,7 +22,7 @@ use sha2::{Digest, Sha256};
 pub const FORMAT: i64 = 2;
 
 /// The outputs this build has an entry point for; a case with another is unsupported, as `output:<name>`.
-pub const OUTPUTS_PORTED: &[&str] = &["noise", "warp"];
+pub const OUTPUTS_PORTED: &[&str] = &["noise", "warp", "gradient"];
 
 /// The repository's `vectors/`, from the crate's folder.
 pub fn vectors_dir() -> PathBuf {
