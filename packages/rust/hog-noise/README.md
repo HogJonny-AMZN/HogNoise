@@ -24,9 +24,10 @@ That is the whole hog set: every hog case in `vectors/` passes bit for bit, and 
 ### What the gradient call refuses
 
 As `hog_noise`'s samplers do, and in their order, before it checks the slices' lengths:
-`GradientError::NoGradient`, with Python's message word for word, for white noise, a domain warp, a perturb,
-cellular noise, the slope-damped fractal, PingPong and RigidMulti. A configuration Python has no gradient for has none
-here, never a wrong one. Then `GradientError::Length` when the slices disagree. Neither writes anything.
+`GradientError::NoGradient`, with Python's reason word for word (its prefix names the call, where Python's names the
+sampler), for white noise, a domain warp, a perturb, cellular noise, the slope-damped fractal, PingPong and
+RigidMulti. A configuration Python has no gradient for has none here, never a wrong one. Then `GradientError::Length`
+when the slices disagree. Neither writes anything.
 
 ## Using it
 

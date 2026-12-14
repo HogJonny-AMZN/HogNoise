@@ -3,22 +3,16 @@
 //! the list can only shrink, and on a case refused for a capability it does not list: a feature `scalar.py` gains
 //! later comes in with its port, or with an entry here and an output the crate has no entry point for.
 
-/// Each entry is `noise:<NAME>`, `fractal:<NAME>`, `warp`, `perturb` or `output:<name>`.
+/// Each entry is `output:<name>`. Only an output can be pending: `Sampler::new` refusing a case fails it whatever this
+/// list says, so a noise, a fractal, a warp or a perturb comes in with its port.
 pub const PENDING: &[&str] = &[];
 
 #[test]
 fn every_pending_entry_is_well_formed_and_named_once() {
     let mut seen = std::collections::BTreeSet::new();
     for entry in PENDING {
-        let ok = ["noise:", "fractal:", "output:"]
-            .iter()
-            .any(|p| entry.starts_with(p) && entry.len() > p.len())
-            || *entry == "warp"
-            || *entry == "perturb";
-        assert!(
-            ok,
-            "{entry}: not noise:<NAME>, fractal:<NAME>, warp, perturb or output:<name>"
-        );
+        let ok = entry.len() > "output:".len() && entry.starts_with("output:");
+        assert!(ok, "{entry}: not output:<name>");
         assert!(seen.insert(entry), "{entry}: listed twice");
     }
 }

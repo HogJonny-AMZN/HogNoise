@@ -350,7 +350,7 @@ const GRADIENT_NOISES: [NoiseType; 6] = [
 ];
 
 #[test]
-fn an_extreme_coordinate_gives_the_slope_damped_fractal_a_number_over_every_noise_it_takes() {
+fn an_extreme_coordinate_panics_no_slope_damped_fractal_over_any_noise_it_takes() {
     // White noise and cellular are refused under it by NoiseParams::new, as Python refuses them
     for noise_type in GRADIENT_NOISES {
         for weighted_strength in [0.0, 0.5] {
@@ -366,7 +366,7 @@ fn an_extreme_coordinate_gives_the_slope_damped_fractal_a_number_over_every_nois
 }
 
 #[test]
-fn an_extreme_coordinate_gives_every_gradient_a_number_without_a_panic_in_any_build() {
+fn an_extreme_coordinate_panics_no_gradient_in_any_build() {
     let extremes = [
         f32::INFINITY,
         f32::NEG_INFINITY,

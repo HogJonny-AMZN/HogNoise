@@ -106,18 +106,18 @@ pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) ->
 /// The octave loop `fractal2_with_gradient` and `fractal3_with_gradient` share, over `N` axes: `fractal2/3`'s value,
 /// operation for operation, and its gradient, for FBm, Ridged and Billow.
 ///
-/// `clamp` is the dimensions' one difference: `scalar.py`'s 2D FBm clamps its weight's `n + 1` to 2 and takes the
-/// weight's derivative only below the clamp (`if n + 1.0 < 2.0`); its 3D FBm does neither. Each component's
-/// arithmetic is the `scalar.py` line's, component by component.
+/// The clamp is the dimensions' one difference, taken from `N` and not from the caller: `scalar.py`'s 2D FBm clamps
+/// its weight's `n + 1` to 2 and takes the weight's derivative only below the clamp (`if n + 1.0 < 2.0`); its 3D FBm
+/// does neither. Each component's arithmetic is the `scalar.py` line's, component by component.
 fn with_gradient<const N: usize>(
     o: &Octaves,
     seed: i64,
     point: [f64; N],
-    clamp: bool,
     value: impl Fn(i64, [f64; N]) -> f64,
     gradient: impl Fn(i64, [f64; N]) -> [f64; N],
 ) -> (f64, [f64; N]) {
     let (mut seed, mut point) = (seed, point);
+    let clamp = N == 2;
     let w = o.weighted;
     let mut total = 0.0;
     let mut amp = o.bounding;
@@ -209,7 +209,6 @@ pub(crate) fn fractal2_with_gradient(
         o,
         seed,
         [x, y],
-        true,
         |s, [x, y]| single2(noise, s, x, y),
         |s, [x, y]| {
             let (gx, gy) = noise_gradient2(noise.noise_type, s, x, y);
@@ -236,7 +235,6 @@ pub(crate) fn fractal3_with_gradient(
         o,
         seed,
         [x, y, z],
-        false,
         |s, [x, y, z]| single3(noise, s, x, y, z),
         |s, [x, y, z]| {
             let (gx, gy, gz) = noise_gradient3(noise.noise_type, s, x, y, z);
@@ -360,5 +358,26 @@ mod tests {
             apart, [true; 3],
             "a point where each rotation's rounding shows"
         );
+    }
+
+    /// Two weighted FBm octaves over a noise that returns 1.5 with a gradient of 1 on every axis, so `n + 1` is past
+    /// the clamp. No hog case reaches it: this is the only thing holding 2D's clamp and 3D's lack of one.
+    #[test]
+    fn the_fbm_gradient_loop_clamps_its_weight_in_2d_and_not_in_3d() {
+        const FBM: Octaves = Octaves {
+            fractal: FractalType::Fbm,
+            octaves: 2,
+            weighted: 1.0,
+            bounding: 1.0,
+            ..ONE
+        };
+        // 2D: the weight clamps to 2, so the step is 1 and its derivative 0. Octave 0: total 1.5, dt 1. Octave 1
+        // (amp 0.5, dn 2): total 1.5 + 0.75, dt 1 + 2 * 0.5.
+        let (total, dt) = with_gradient(&FBM, 0, [0.0; 2], |_, _| 1.5, |_, _| [1.0; 2]);
+        assert_eq!((total, dt), (2.25, [2.0; 2]), "2D clamps");
+        // 3D: the weight is 2.5, so the step is 1.25 and da 0.5. Octave 1 (amp 0.625, da 0.25, dn 2): total
+        // 1.5 + 0.9375, dt 1 + 2 * 0.625 + 1.5 * 0.25.
+        let (total, dt) = with_gradient(&FBM, 0, [0.0; 3], |_, _| 1.5, |_, _| [1.0; 3]);
+        assert_eq!((total, dt), (2.4375, [2.625; 3]), "3D does not");
     }
 }
