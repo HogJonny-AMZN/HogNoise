@@ -92,11 +92,11 @@ pub(crate) fn white_noise2(seed: i64, x: f64, y: f64) -> f64 {
 }
 
 /// scalar.py: `_FNS_F3`.
-const FNS_F3: f64 = 1.0 / 3.0;
+pub(crate) const FNS_F3: f64 = 1.0 / 3.0;
 /// scalar.py: `_FNS_G3`.
-const FNS_G3: f64 = 1.0 / 6.0;
+pub(crate) const FNS_G3: f64 = 1.0 / 6.0;
 /// scalar.py: `_FNS_G33`.
-const FNS_G33: f64 = (3.0 / 6.0) - 1.0;
+pub(crate) const FNS_G33: f64 = (3.0 / 6.0) - 1.0;
 
 /// `x - 1.0` when `step`, else `x`: a corner's offset along one axis.
 fn less_one(x: f64, step: bool) -> f64 {

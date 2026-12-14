@@ -1,6 +1,7 @@
 //! The fractals over the single-octave noises (`scalar.py`'s `fractal2` and `fractal3`), for the types this
 //! build has ported: `NONE`, `FBM`, `RIDGED`, `PING_PONG`, `BILLOW` and `RIGID_MULTI`.
 
+use crate::gradient::noise_gradient2;
 use crate::hash::{lerp, ping_pong, py_min};
 use crate::noise::{Noise, single2, single3};
 use crate::params::FractalType;
@@ -77,7 +78,7 @@ pub(crate) fn fractal2(noise: &Noise, o: &Octaves, seed: i64, x: f64, y: f64) ->
     total
 }
 
-/// scalar.py: `fractal2_with_gradient`. A stub: the value, and a gradient of zeros.
+/// scalar.py: `fractal2_with_gradient`. Only `NONE` so far; the others are a stub of zeros.
 pub(crate) fn fractal2_with_gradient(
     noise: &Noise,
     o: &Octaves,
@@ -85,6 +86,10 @@ pub(crate) fn fractal2_with_gradient(
     x: f64,
     y: f64,
 ) -> (f64, f64, f64) {
+    if o.fractal == FractalType::None {
+        let (gx, gy) = noise_gradient2(noise.noise_type, seed, x, y);
+        return (single2(noise, seed, x, y), gx, gy);
+    }
     (fractal2(noise, o, seed, x, y), 0.0, 0.0)
 }
 
