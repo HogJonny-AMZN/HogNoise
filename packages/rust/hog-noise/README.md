@@ -16,10 +16,17 @@ repository by path or by git.
 | The fractals: none, FBm, Ridged, PingPong, Billow, RigidMulti | ported |
 | The domain warp: BasicGrid, OpenSimplex2, OpenSimplex2Reduced; single, progressive and independent | ported |
 | The perturbs: gradient, gradient fractal, and their normalise modes | ported |
-| The gradients and the slope-damped fractal | the next increment |
+| The slope-damped fractal, over each of the six smooth noises | ported |
+| The gradient: `sample_points_with_gradient(_2d)` for the six smooth noises under none, FBm, Ridged and Billow, with the 3D rotations | ported |
 
-A parameter record that needs something not yet ported is refused by `Sampler::new` with an `Unsupported` error that
-names it (`fractal:SLOPE_DAMPED`). It never gives a wrong answer instead. The gradient calls are not there yet.
+That is the whole hog set: every hog case in `vectors/` passes bit for bit, and none is refused.
+
+### What the gradient call refuses
+
+As `hog_noise`'s samplers do, and in their order, before it checks the slices' lengths:
+`GradientError::NoGradient`, with Python's message word for word, for white noise, a domain warp, a perturb,
+cellular noise, the slope-damped fractal, PingPong and RigidMulti. A configuration Python has no gradient for has none
+here, never a wrong one. Then `GradientError::Length` when the slices disagree. Neither writes anything.
 
 ## Using it
 
@@ -52,6 +59,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // The domain warp alone: the warped raw coordinates, three per point, row-major (two with warp_points_2d).
     let warped: Vec<f32> = sampler.warp_points(&xs, &ys, &zs)?;
+
+    // The values, bit for bit sample_points', and their gradient with respect to the caller's coordinates:
+    // d/dx, d/dy, d/dz per point, row-major (two per point with sample_points_with_gradient_2d, without zs).
+    let mut gradient = vec![0.0f32; 3 * xs.len()];
+    sampler.sample_points_with_gradient(&xs, &ys, &zs, &mut out, &mut gradient)?;
     Ok(())
 }
 ```
@@ -83,8 +95,9 @@ cargo fmt --check
 
 - a hog case passes when every value's bits are equal;
 - an original case is judged as `hog_noise.conformance` judges it;
-- a case for an unported feature must be refused under a name in `tests/pending.rs`. An entry there that no case is
-  refused for fails as stale, so that list only shrinks.
+- a case `Sampler::new` refuses fails. `tests/pending.rs` is empty: an entry there allows a case to be refused for an
+  output the crate has no call for, and an entry that no case is refused for fails as stale, so that list only
+  shrinks.
 
 `tests/record_cases.rs` holds the record to `spec/params.cases.json`, and `tests/tables.rs` holds the tables to
 `spec/manifest.json`. The repository's gate (`make check`) runs all of these through `tests/test_rust_crate.py`, and CI

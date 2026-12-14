@@ -258,7 +258,7 @@ pub enum Number {
 pub enum ErrorKind {
     /// A value that never makes sense (Python's `ValueError`).
     Invalid,
-    /// A combination not built yet (Python's `NotImplementedError`), or a capability this crate has not ported.
+    /// A combination not built yet (Python's `NotImplementedError`).
     Unsupported,
 }
 
