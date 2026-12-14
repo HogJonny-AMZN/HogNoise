@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Started 2026-12-13: pulled forward by the owner, *"write the wgsl.md standard"*; [wgsl.md](../../standards/wgsl.md) written
+**State:** Landed 2026-12-13: [wgsl.md](../../standards/wgsl.md) in [PR #109](https://github.com/HogJonny-AMZN/HogNoise/pull/109), pulled forward by the owner, *"write the wgsl.md standard"*
 **Cost:** 0.25 d
 **Verdict:** Good: `wgsl/noise.wgsl` is 2,000 lines written by hand, and its conventions live only in the GPU port's spec
 **Raised:** [the session journal, 2026-12-13](../../journal/2026-12/2026-12-13-HogJonny-AMZN-0652.md): the owner, *"what's the equivelant for all of the other supported languages?"*, then *"board wgsl.md too"*
