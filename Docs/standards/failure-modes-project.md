@@ -529,6 +529,21 @@ had no release and did not look for one. K came out green, 10 of 10, so no harm 
 hold, not a run. The owner agreed the entry (2026-12-13). Not mechanised: a hold is said between sessions, not in the
 repository. Proposed to the template, generalised to any shared resource ([ai-first-template #535](https://github.com/HogJonny-AMZN/ai-first-template/issues/535)).
 
+### P-39 · A one-bit mutation of a wide constant, rounded away by a narrower output
+
+**Trigger:** you choose a mutation (one constant changed by one bit) to prove a test bites, or write down what it will
+fail.
+**Do:** follow the changed bit to what the test compares. Where the code computes wider than it compares (`f64`
+computed, `f32` stored), change a bit the narrowing keeps: for an `f64` constant feeding an `f32` output, a mantissa bit
+well above 29 (bit 32 worked). Run the mutation before its prediction goes into a plan. A mutation that fails nothing is
+a fault in the mutation until shown otherwise.
+**Because:** [increment 3's plan](../superpowers/plans/2026-12-13-rust-port-increment-3.md) for the Rust port (Q12)
+named the lowest mantissa bit of `simplex2_gradient`'s `99.83685446303647`, and predicted it would fail exactly 11
+cases. It failed none, since every output is rounded to `f32`. The builder moved the change to mantissa bit 32, which
+failed exactly the 11, in [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108). The plan's trial had not run
+the mutation. The owner agreed the entry (2026-12-13). Not mechanised: which bit survives depends on the arithmetic
+after the constant. Proposed to the template ([ai-first-template #555](https://github.com/HogJonny-AMZN/ai-first-template/issues/555)).
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
