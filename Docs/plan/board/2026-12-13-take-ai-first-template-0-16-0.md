@@ -6,6 +6,8 @@
 **Cost:** 0.5 to 1 d: the update, the workflow port, the board's example ticket, and a second commit for `stream_rules_from`
 **Verdict:** Good: HogNoise is on 0.15.5, and the template's checks and skills move on without it
 **Raised:** [the session journal, 2026-12-13](../../journal/2026-12/2026-12-13-HogJonny-AMZN-0652.md): the template's session announced [v0.16.0](https://github.com/HogJonny-AMZN/ai-first-template/releases/tag/v0.16.0); the owner, *"yes to both"*, to boarding it after increment 3
+**Pull request:** [#112](https://github.com/HogJonny-AMZN/HogNoise/pull/112)
+**Proof:** `framework_sync.py --upstream`: "lock is current: 0.16.0 locked"; `tools/check.py` 9 of 9 at `aae74f6`, clean
 
 0.16.0 gives tickets statuses, dependencies, criteria, a proof and an activity log. It checks each pull request's
 `**Board:**` line in CI, and adds work streams (`## Where it stopped`, `make streams`, the skill
@@ -24,3 +26,7 @@ The steps are `updating.md`'s *0.16.0* section. The template's session named whe
 
 The 25-minute limit is not urgent here: HogNoise's Windows job takes about 3.5 minutes, and no run has hit the 15.
 Anything the update gets wrong goes in a findings log, filed on the template.
+
+## Activity log
+
+- 2026-12-15 05:43 | @HogJonny-AMZN | Landed | Merged in [PR #112](https://github.com/HogJonny-AMZN/HogNoise/pull/112) (`0a17a71`); its three template findings filed as [ai-first-template #573](https://github.com/HogJonny-AMZN/ai-first-template/issues/573), [#574](https://github.com/HogJonny-AMZN/ai-first-template/issues/574) and [#575](https://github.com/HogJonny-AMZN/ai-first-template/issues/575).
