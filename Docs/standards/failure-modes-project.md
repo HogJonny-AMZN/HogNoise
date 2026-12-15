@@ -544,6 +544,25 @@ failed exactly the 11, in [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pu
 the mutation. The owner agreed the entry (2026-12-13). Not mechanised: which bit survives depends on the arithmetic
 after the constant. Proposed to the template ([ai-first-template #555](https://github.com/HogJonny-AMZN/ai-first-template/issues/555)).
 
+### P-40 · `main` in the main checkout taken for the published branch
+
+**Trigger:** you are about to run `git checkout main`, switch to it, or branch from `main` in the main checkout
+`D:/Depot/HogNoise`, or tell anyone to. That includes fixing a detached HEAD, catching up after a merge, or reading
+"the default branch is `main`" as a local branch name.
+**Do:** in this clone, the published branch is `origin/main`. Local `main` is the private pre-publication snapshot
+(`412a25f`, 2026-10-11, not in origin), and is never checked out, moved or deleted. To catch the main checkout up, run
+`git fetch origin` then `git checkout --detach origin/main`. To start work, use
+`git worktree add ../HogNoise-<slug> -b <branch> origin/main`. Before you name `main` in a command or in advice, write
+`origin/main` instead.
+**Because:** on 2026-12-13 at 11:26 -06:00, a session not identified ran "checkout: moving from docs/rust-standard to
+main" in the main checkout. That put its working tree back on the October snapshot, 455 commits behind origin. The
+HogNoise↔LargeWorlds sync session caught it up, detached at `origin/main`, on the owner's "catch up". Then, closing
+[PR #112](https://github.com/HogJonny-AMZN/HogNoise/pull/112) and [PR #113](https://github.com/HogJonny-AMZN/HogNoise/pull/113),
+the coordinator session told the owner twice to run `git checkout main` there to fix that same detached HEAD. The sync
+session caught it before anyone ran it. The owner agreed the entry (2026-12-15). Not mechanised: once the snapshot is
+checked out, the checkout's tools, tests and hooks are the snapshot's own October copies, so no check tracked here can
+see it. Not proposed to the template: a private local `main` beside a published one is HogNoise's own history.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
