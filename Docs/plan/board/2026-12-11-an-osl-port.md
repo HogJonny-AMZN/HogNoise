@@ -2,7 +2,7 @@
 
 **Section:** next
 **Owner:** @HogJonny-AMZN
-**State:** Ready: Pulled forward 2026-12-11 by the owner; the spec it waited on lands in [PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95), so it starts when that merges and its own spec and plan are written
+**State:** Ready: pulled forward 2026-12-11 by the owner; waits on its own spec and plan
 **Cost:** 3 to 5 d
 **Verdict:** Good: Arnold, RenderMan, Cycles and 3Delight shade in OSL, and the MaterialX survey's goal 1 needs it
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"what about OSL?"*, then *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*

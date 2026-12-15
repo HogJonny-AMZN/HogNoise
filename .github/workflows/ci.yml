@@ -24,8 +24,8 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # The template's tests alone take about 15 minutes on Windows; at 15 the job was cancelled mid-run, which pytest
-    # reports as a KeyboardInterrupt. The limit leaves room, as the template's own does.
+    # The template's limit: its own tests take about 15 minutes on Windows. HogNoise's job takes about 7, so this
+    # is headroom, kept at the template's value so the next update has nothing to merge here.
     timeout-minutes: 25
     # A run by hand asks for every test; elsewhere a test the release proved is skipped where framework.lock says
     # nothing it tests has changed (Docs/standards/testing.md).
@@ -120,11 +120,11 @@ jobs:
         run: uv python install
 
       - name: Read the description
-        # The description, for the attribution rule (#302), the Board line and the open questions, read from the forge when the job runs: the event's copy is
-        # the description as it was when the event fired, and a re-run replays the event, so a corrected description
-        # would never be seen (#489). The event's copy is used only where the forge cannot be read, with a warning.
-        # A step of its own, so the token is not in the environment of the step that runs the pull request's code.
-        # Each value comes through the environment, so its text is never script.
+        # The description, for the attribution rule (#302), the Board line and the open questions, read from the forge
+        # when the job runs: the event's copy is the description as it was when the event fired, and a re-run replays
+        # the event, so a corrected description would never be seen (#489). The event's copy is used only where the
+        # forge cannot be read, with a warning. A step of its own, so the token is not in the environment of the step
+        # that runs the pull request's code. Each value comes through the environment, so its text is never script.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
