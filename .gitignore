@@ -31,6 +31,7 @@ vectors/manifest.json.new
 # The rendered pages: make board and make journal write them; the row files and session files are the source
 # (Docs/standards/updating.md, a release that adds a renderer)
 Docs/plan/BOARD.md
+Docs/plan/STREAMS.html
 Docs/journal/INDEX.md
 
 # The shader emitter builds in a temporary folder beside hog_noise/shaders/ and removes it; one left by a killed run

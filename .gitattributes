@@ -30,6 +30,7 @@ Makefile  text eol=lf
 *.sh      text eol=lf
 .githooks/pre-commit   text eol=lf
 .githooks/commit-msg   text eol=lf
+.githooks/pre-push     text eol=lf
 
 *.ps1     text eol=crlf
 *.bat     text eol=crlf

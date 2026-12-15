@@ -39,6 +39,11 @@ def test_the_definition_of_done_holds_the_autonomy_protocol_and_its_backstop() -
         "Eight decisions per pull request",
         "a decision not in the table was not reviewed",
         "an agent never merges",
+        "an agent never merges unless the repository's merge policy names it, under its condition",
+        "`[[merge_policy]]`",
+        "framework_config.py merge-policy",
+        "the sync check reports one whose module is off",
+        "A person on the roster may still merge anything",
         "Who merges and who decides",
         "A person on the roster merges",
         "helps them decide",
@@ -107,6 +112,7 @@ def test_the_workflow_has_every_stage_including_the_ux_mock_pass_and_a_persons_m
     flat = " ".join(workflow.split())
     assert "A person on the roster merges and deletes the branch" in flat and "A board yes is not a lock" in flat
     assert "An agent never merges" in flat and "the owner merges" not in flat.lower()
+    assert "An agent never merges unless the repository's merge policy names it, under its condition" in flat
     assert "moves from `Proposed` to `Accepted`" in flat  # a lock uses the closed status vocabulary, no new word
 
 
@@ -126,6 +132,15 @@ def test_the_workflow_says_a_gist_is_analysed_first_and_how_to_ask_for_that() ->
     assert "The report ends in the recommendation" in flat
     assert "the person's pick, not the report, starts the design" in flat
     assert "**How to ask.**" in flat and "This is just the gist, help me think it through." in flat
+
+
+@pins("AGENTS.md")
+def test_the_entry_file_says_an_agent_merges_only_as_the_merge_policy_names_it() -> None:
+    """The rule every harness reads first: the default, its one declared exception, and a person's merge."""
+    flat = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "An agent never merges unless the repository's merge policy names it, under its condition" in flat
+    assert "`[[merge_policy]]` in `framework.toml`" in flat
+    assert "Anyone on the roster merges anything" in flat
 
 
 @pins("AGENTS.md")

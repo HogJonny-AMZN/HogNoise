@@ -1,8 +1,8 @@
 # Take ai-first-template 0.16.0: ticket statuses, work streams and the pre-push guard
 
-**Section:** next
+**Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Boarded 2026-12-13; starts now the Rust port's increment 3 has merged ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108))
+**State:** Landed: ai-first-template 0.16.0 was taken from 0.15.5 in [PR #112](https://github.com/HogJonny-AMZN/HogNoise/pull/112), on the owner's "start the 0.16.0 template update"
 **Cost:** 0.5 to 1 d: the update, the workflow port, the board's example ticket, and a second commit for `stream_rules_from`
 **Verdict:** Good: HogNoise is on 0.15.5, and the template's checks and skills move on without it
 **Raised:** [the session journal, 2026-12-13](../../journal/2026-12/2026-12-13-HogJonny-AMZN-0652.md): the template's session announced [v0.16.0](https://github.com/HogJonny-AMZN/ai-first-template/releases/tag/v0.16.0); the owner, *"yes to both"*, to boarding it after increment 3

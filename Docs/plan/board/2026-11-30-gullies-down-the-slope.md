@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 2 to 3 d (after the slope-damped fractal: a short design for the formula and its parameters, then a new fractal type on the numba and numpy rungs, with hog-only cases)
 **Verdict:** Awesome: the nearest a point-by-point noise gets to ravines and gullies, and it reuses the slope-damped fractal's per-octave gradient
 **Raised:** [the session journal, 2026-11-30](../../journal/2026-11/2026-11-30-HogJonny-AMZN-0452.md): the owner, *"What other types or naturalization and erosion type effects might make sense? Like crevices, ravines, etc.?"*, then *"Board it all, here or there"*

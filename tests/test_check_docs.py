@@ -174,11 +174,40 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     with_design(tickets, None)  # ticket-ref
     tickets["Docs/superpowers/plans/p.md"] = _landed_doc("Accepted. Built 2026-10-01, in review.")  # landed-docs
     tickets["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
+    tickets[f"{BOARD_DIR}/2026-10-10-free.md"] = _ticket("now", "F", "@ada", "Started", "**Kind:** task\n")  # status
+    tickets[f"{BOARD_DIR}/2026-10-11-dep.md"] = _ticket(
+        "now", "D", "@ada", "In progress", "**Depends on:** [b](2026-10-02-build-it.md)\n"
+    )  # ticket-depends: build-it has not landed
+    tickets[f"{BOARD_DIR}/2026-10-12-crit.md"] = _ticket(
+        "now", "C", "@ada", "Landed as #80", "**Proof:** x\n", "## Acceptance criteria\n\n- [ ] not yet\n"
+    )  # ticket-criteria
+    tickets[f"{BOARD_DIR}/2026-10-13-proof.md"] = _ticket("now", "P", "@ada", "Landed as #81", "**Kind:** task\n")
+    tickets[f"{BOARD_DIR}/2026-10-14-ask.md"] = _ticket("blocked", "A", "@ada", "Blocked: x", "**Kind:** task\n")
+    tickets[f"{BOARD_DIR}/2026-10-15-kid.md"] = _ticket(
+        "now", "K", "@ada", "Ready", "**Parent:** [p](2026-10-14-ask.md)\n"
+    )  # ticket-parent: a Parent line outside a folder
+    tickets[f"{BOARD_DIR}/2026-10-16-odd.md"] = _ticket("now", "O", "@ada", "Ready", "**Kind:** spaceship\n")  # field
+    tickets[f"{BOARD_DIR}/2026-10-17-flying.md"] = _ticket(
+        "now", "Y", "@ada", "In progress", body="## Activity log\n\n- 2026-10-17 09:00 | @ada | In progress | Go.\n"
+    )  # ticket-stopped: in flight, logged on the key's day, no Where it stopped
     directory_ctx = cd.load_context(write_repo(tmp_path / "directory", tickets))
-    directory_ctx = dataclasses.replace(directory_ctx, base_tickets=frozenset({"2026-10-01-gone"}))  # ticket-kept
+    directory_ctx = dataclasses.replace(
+        directory_ctx,
+        base_tickets=frozenset({"2026-10-01-gone"}),  # ticket-kept
+        base_logs={f"{BOARD_DIR}/2026-10-02-build-it.md": ("- a line since removed",)},  # ticket-log
+        stream_rules_from="2026-10-17",  # ticket-stopped
+    )
     assert list(cd.CHECKS) == list(dict.fromkeys(cd.CHECKS))
     for name, check in cd.CHECKS.items():
-        on_tickets = name in ("board-state", "waits-on", "ticket-ref", "ticket-kept", "landed-docs")
+        on_tickets = name in (
+            "board-state",
+            "waits-on",
+            "ticket-ref",
+            "ticket-kept",
+            "landed-docs",
+            "ticket-stopped",
+            *NEW_RULES,
+        )
         found = check(directory_ctx if on_tickets else ctx)
         assert found, f"{name} found nothing on a corpus broken for it"
         assert {f.check for f in found} == {name}, [str(f) for f in found]
@@ -694,17 +723,36 @@ ANSWERS = {
 }
 
 
+#: Fixed answers to init's ``<command> --version`` (never the machine's own commands): none answers, so the payload's
+#: list is kept; or one harness answers, so the other is left out with its generated files.
+def _answering(*names: str):
+    def probe(argv: list[str], cwd: Path):
+        import init as ini
+
+        return ini.RunResult(0, f"{argv[0]} 1.0") if argv[0] in names else None
+
+    return probe
+
+
+MACHINES = {"none answers": _answering(), "claude only": _answering("claude"), "copilot only": _answering("copilot")}
+
+
 @pytest.mark.skipif(
     (ROOT / "project.json").exists(),
     reason="runs only against the template's payload, not in a repository made from it",
 )
-def test_the_docs_check_is_clean_on_a_repository_made_from_the_payload(tmp_path: Path) -> None:
-    """Plan task 5's moved verification: the seed passes the checker that enforces it."""
+@pytest.mark.parametrize("machine", MACHINES)
+def test_the_docs_check_is_clean_on_a_repository_made_from_the_payload(tmp_path: Path, machine: str) -> None:
+    """Plan task 5's moved verification: the seed passes the checker that enforces it, whichever harnesses the
+    machine has (a harness left out leaves no file a check could miss), and so does the harness layer."""
     answers = tmp_path / "answers.json"
     answers.write_text(json.dumps(ANSWERS), encoding="utf-8")
     target = tmp_path / "proj"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert ini.main(argv, source=ROOT, today=TODAY) == 0
+    assert ini.main(argv, source=ROOT, today=TODAY, probe=MACHINES[machine]) == 0
+    import sync_adapters
+
+    assert [str(f) for f in sync_adapters.run_checks(target)] == []
     ctx = cd.load_context(target)
     assert len(ctx.files) > 10  # a made repository has documents; an empty scan would pass vacuously
     assert [str(f) for f in cd.run(ctx)] == []
@@ -5515,6 +5563,1131 @@ def test_a_copy_is_found_when_the_link_encodes_a_character_nothing_requires_enco
     assert [f.check for f in alone] == ["status-copy"], alone
 
 
+# --------------------------------------------------------------------------- the pipeline's best: the ticket gains
+# (the design *Tickets take the pipeline's best*, 1.1 to 1.6). Each rule below has a test that breaks exactly it on the
+# directory-form corpus, and a ticket with none of the new lines passes every one of them.
+FEATURE = f"{BOARD_DIR}/2026-10-06-the-feature.md"
+FEATURE_DIR = f"{BOARD_DIR}/2026-10-06-the-feature"
+NEW_RULES = (
+    "ticket-status",
+    "ticket-depends",
+    "ticket-criteria",
+    "ticket-proof",
+    "ticket-question",
+    "ticket-log",
+    "ticket-parent",
+    "ticket-field",
+)
+TICKET_LAYER = """
+[[ticket_field]]
+name = "Attempts"
+module = "ai-studio"
+sections = ["now", "blocked"]
+form = "integer"
+
+[[ticket_field]]
+name = "Lane"
+module = "ai-studio"
+sections = ["now"]
+form = "choice"
+choices = ["art", "code"]
+
+[[ticket_kind]]
+name = "feature-epic"
+module = "ai-studio"
+
+[[child_ids]]
+module = "ai-studio"
+pattern = "<PREFIX>-NNN-<slug>"
+"""
+
+
+def tickets_broken(
+    tmp: Path,
+    expected: str,
+    mutate: Callable[[dict[str, str]], None],
+    *,
+    framework: str | None = None,
+    also: tuple[str, ...] = (),
+) -> list[cd.Finding]:
+    """``broken_dir`` with a ``framework.toml``: the findings come from ``expected`` (and ``also``, for a break that is
+    two rules at once) alone; returns ``expected``'s."""
+    files = directory_board()
+    if framework is not None and "[[people]]" in framework:
+        files[AUTHORED] = GOOD_SESSION  # a roster holds the journal to it
+    mutate(files)
+    found = findings_of(write_repo(tmp, files, framework=framework))
+    assert found, f"no finding at all; the {expected} check did not fire"
+    assert {f.check for f in found} == {expected, *also}, [str(f) for f in found]
+    return [f for f in found if f.check == expected]
+
+
+def passes(tmp: Path, mutate: Callable[[dict[str, str]], None], *, framework: str | None = None) -> None:
+    files = directory_board()
+    if framework is not None and "[[people]]" in framework:
+        files[AUTHORED] = GOOD_SESSION
+    mutate(files)
+    found = findings_of(write_repo(tmp, files, framework=framework))
+    assert found == [], [str(f) for f in found]
+
+
+def test_a_ticket_with_every_new_line_and_section_passes(tmp_path: Path) -> None:
+    def full(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-full.md"] = _ticket(
+            "now",
+            "Full",
+            "@ada",
+            "Landed as #90: every line",
+            "**Kind:** feature\n**Depends on:** [`2026-09-30-done-thing`](2026-09-30-done-thing.md)\n"
+            "**Pull request:** [#90](https://github.com/o/r/pull/90)\n**Proof:** `tests/test_x.py::test_y`\n"
+            "**Rules:** `PY-LOG-002`\n**Tests:** `TC-012`, `TC-013`\n**Question:** @ada: none left?\n",
+            "## Acceptance criteria\n\n- [x] it works\n\n"
+            "## Activity log\n\n- 2026-10-07 14:05 | @ada | Landed | Done.\n",
+        )
+
+    passes(tmp_path, full, framework=toml(extra=ROSTER))
+
+
+def test_old_tickets_pass_every_new_rule_and_a_free_text_state_is_a_warning_that_names_the_word(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Grace (1.1): a ticket written before the change has a free-text `State` and none of the new lines; it fails
+    nothing, and the run prints a warning naming the status to write."""
+    root = write_repo(tmp_path, directory_board())
+    ctx = cd.load_context(root)
+    assert [f for f in cd.run(ctx) if f.check in NEW_RULES] == []
+    warnings = cd.ticket_status_warnings(ctx)
+    assert any("2026-10-02-build-it.md" in w and "`In progress` here" in w for w in warnings), warnings
+    assert any("2026-10-03-then-this.md" in w and "`Ready` here" in w for w in warnings), warnings
+    assert not any("first-gate" in w or "done-thing" in w for w in warnings), warnings  # a gate; a status already
+    assert cd.main([str(root), cd.TICKET_STATUS_LIST], env={}, git=FakeGit({})) == 0
+    out = capsys.readouterr().out
+    assert "ticket-status: warning: Docs/plan/board/2026-10-05-an-idea.md" in out and "`Draft` here" in out
+
+
+def test_the_ordinary_run_folds_the_free_text_states_into_one_warning_with_a_count_and_the_command_for_the_list(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The owner, 2026-12-07: one summary warning, not one line per ticket (the template's own board printed 82)."""
+    root = write_repo(tmp_path, directory_board())
+    count = len(cd.ticket_status_warnings(cd.load_context(root)))
+    assert count == 4  # build-it, then-this, stuck, an-idea: the gate and the landed ticket are not read
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    out = capsys.readouterr().out
+    assert out.count("ticket-status: warning") == 1, out
+    assert "ticket-status: warning: 4 tickets written before ticket statuses" in out
+    assert f"tools/check_docs.py {cd.TICKET_STATUS_LIST}" in out and "2026-10-05-an-idea.md" not in out
+    assert "no drift" in out  # a warning, not a finding
+    assert cd.main([cd.TICKET_STATUS_LIST, str(root)], env={}, git=FakeGit({})) == 0  # the list: one line each
+    listed = capsys.readouterr().out
+    assert listed.count("ticket-status: warning: Docs/plan/board/") == 4 and "docs check:" not in listed
+
+
+def test_one_free_text_state_is_counted_as_one_ticket_and_none_prints_no_summary(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = directory_board()
+    for name, word in (
+        ("2026-10-02-build-it", "In progress"),
+        ("2026-10-03-then-this", "Ready"),
+        ("2026-10-04-stuck", "Blocked"),
+    ):
+        rel = f"{BOARD_DIR}/{name}.md"
+        files[rel] = files[rel].replace("**State:** ", f"**State:** {word}: ")
+    root = write_repo(tmp_path, files)
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    assert "ticket-status: warning: 1 ticket written before ticket statuses" in capsys.readouterr().out
+    idea = f"{BOARD_DIR}/2026-10-05-an-idea.md"
+    (root / idea).write_text(files[idea].replace("**State:** ", "**State:** Draft: "), encoding="utf-8")
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    assert "ticket-status: warning" not in capsys.readouterr().out
+    assert cd.main([cd.TICKET_STATUS_LIST, str(root)], env={}, git=FakeGit({})) == 0
+    assert "no ticket opens its State with free text" in capsys.readouterr().out
+
+
+# ---- ticket-status
+def test_a_free_text_state_on_a_ticket_in_the_new_form_is_a_ticket_status_finding(tmp_path: Path) -> None:
+    def free(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@ada", "Started", "**Kind:** task\n")
+
+    found = tickets_broken(tmp_path, "ticket-status", free)
+    assert len(found) == 1 and "no ticket status" in found[0].detail and "`In progress` here" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    ("section", "state"),
+    [("now", "Draft: an idea"), ("icebox", "In progress"), ("next", "Blocked on G1"), ("now", "In review")],
+)
+def test_a_status_that_does_not_fit_its_section_is_a_finding(tmp_path: Path, section: str, state: str) -> None:
+    ok = state == "In review"  # the control: In review fits now
+
+    def put(f: dict[str, str]) -> None:
+        extra = ICEBOX_LINES if section == "icebox" else ""
+        f[f"{BOARD_DIR}/2026-10-07-placed.md"] = _ticket(section, "Placed", "@ada", state, extra)
+
+    if ok:
+        passes(tmp_path, put)
+        return
+    found = tickets_broken(tmp_path, "ticket-status", put)
+    assert len(found) == 1 and f"not {section}" in found[0].detail
+
+
+@pytest.mark.parametrize("status", list(cd.TICKET_STATUSES))
+def test_every_status_passes_in_every_section_it_fits(tmp_path: Path, status: str) -> None:
+    for section in cd.TICKET_STATUSES[status]:
+        if section == "gate":
+            continue
+        state = f"{status} as #5: fine" if status == "Landed" else f"{status}: fine"
+
+        def put(f: dict[str, str], section: str = section, state: str = state) -> None:
+            extra = ICEBOX_LINES if section == "icebox" else ""
+            f[f"{BOARD_DIR}/2026-10-07-placed.md"] = _ticket(section, "Placed", "@ada", state, extra)
+
+        passes(tmp_path / section, put)
+
+
+def test_landed_outside_now_is_board_states_finding_not_a_second_one(tmp_path: Path) -> None:
+    def landed(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-early.md"] = _ticket("next", "Early", "@ada", "Landed as #3")
+
+    found = findings_of(write_repo(tmp_path, {**directory_board(), **_with(landed)}))
+    assert [f.check for f in found] == ["board-state"], [str(f) for f in found]
+
+
+def _with(mutate: Callable[[dict[str, str]], None]) -> dict[str, str]:
+    files: dict[str, str] = {}
+    mutate(files)
+    return files
+
+
+def test_a_gate_is_not_read_by_ticket_status(tmp_path: Path) -> None:
+    def gate(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _ticket("gate", "G1", "none", "Draft, open", "**Decider:** @ada\n")
+
+    passes(tmp_path, gate)
+
+
+# ---- ticket-depends
+def test_a_dependency_that_is_not_on_the_board_is_a_finding(tmp_path: Path) -> None:
+    def missing(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-later.md"] = _ticket(
+            "next", "Later", "@ada", "Ready", "**Depends on:** [the readme](../../../README.md)\n"
+        )  # a file, and no ticket: a link to no file at all would be the links check's finding too
+
+    found = tickets_broken(tmp_path, "ticket-depends", missing)
+    assert len(found) == 1 and "nothing the board has" in found[0].detail
+
+
+def test_dependencies_that_form_a_cycle_are_one_finding(tmp_path: Path) -> None:
+    def cycle(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-a.md"] = _ticket(
+            "next", "A", "@ada", "Ready", "**Depends on:** [b](2026-10-08-b.md)\n"
+        )
+        f[f"{BOARD_DIR}/2026-10-08-b.md"] = _ticket(
+            "next", "B", "@ada", "Ready", "**Depends on:** [a](2026-10-07-a.md)\n"
+        )
+
+    found = tickets_broken(tmp_path, "ticket-depends", cycle)
+    assert len(found) == 1 and "cycle" in found[0].detail, [str(f) for f in found]
+    assert "`2026-10-07-a` -> `2026-10-08-b` -> `2026-10-07-a`" in found[0].detail
+
+
+def test_a_ticket_that_depends_on_itself_is_a_cycle(tmp_path: Path) -> None:
+    def itself(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-a.md"] = _ticket(
+            "next", "A", "@ada", "Ready", "**Depends on:** [a](2026-10-07-a.md)\n"
+        )
+
+    assert "cycle" in tickets_broken(tmp_path, "ticket-depends", itself)[0].detail
+
+
+def test_in_progress_before_a_dependency_landed_is_a_finding_and_after_it_passes(tmp_path: Path) -> None:
+    def early(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-after.md"] = _ticket(
+            "now", "After", "@ada", "In progress", "**Depends on:** [it](2026-10-02-build-it.md)\n"
+        )
+
+    found = tickets_broken(tmp_path / "early", "ticket-depends", early)
+    assert len(found) == 1 and "before" in found[0].detail and "Build it" in found[0].detail
+
+    def landed(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-after.md"] = _ticket(
+            "now", "After", "@ada", "In progress", "**Depends on:** [done](2026-09-30-done-thing.md)\n"
+        )
+
+    passes(tmp_path / "landed", landed)
+
+    def ready(f: dict[str, str]) -> None:  # not started: waiting for a dependency is what Ready means
+        f[f"{BOARD_DIR}/2026-10-07-after.md"] = _ticket(
+            "next", "After", "@ada", "Ready", "**Depends on:** [it](2026-10-02-build-it.md)\n"
+        )
+
+    passes(tmp_path / "ready", ready)
+
+
+# ---- ticket-criteria
+def test_a_landed_ticket_with_an_unticked_criterion_is_a_finding(tmp_path: Path) -> None:
+    def unticked(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-shipped.md"] = _ticket(
+            "now",
+            "Shipped",
+            "@ada",
+            "Landed as #7",
+            "**Proof:** the run\n",
+            "## Acceptance criteria\n\n- [x] one\n- [ ] two\n",
+        )
+
+    found = tickets_broken(tmp_path, "ticket-criteria", unticked)
+    assert len(found) == 1 and found[0].location == f"{BOARD_DIR}/2026-10-07-shipped.md:11"
+
+
+def test_criteria_ticked_excused_or_on_an_open_ticket_pass(tmp_path: Path) -> None:
+    def fine(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-shipped.md"] = _ticket(
+            "now",
+            "Shipped",
+            "@ada",
+            "Landed as #7",
+            "**Proof:** the run\n",
+            "## Acceptance criteria\n\n- [x] one\n- [ ] two *(not done: moved to #8)*\n",
+        )
+        f[f"{BOARD_DIR}/2026-10-08-open.md"] = _ticket(
+            "now", "Open", "@ada", "In progress", "", "## Acceptance criteria\n\n- [ ] two\n"
+        )
+
+    passes(tmp_path, fine)
+
+
+# ---- ticket-proof
+def test_a_landed_ticket_in_the_new_form_without_proof_is_a_finding(tmp_path: Path) -> None:
+    def unproven(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-shipped.md"] = _ticket("now", "Shipped", "@ada", "Landed as #7", "**Kind:** bug\n")
+
+    found = tickets_broken(tmp_path, "ticket-proof", unproven)
+    assert len(found) == 1 and "Proof" in found[0].detail
+
+
+def test_a_landed_ticket_with_a_proof_line_or_in_the_old_form_passes(tmp_path: Path) -> None:
+    def proven(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-shipped.md"] = _ticket(
+            "now", "Shipped", "@ada", "Landed as #7", "**Kind:** bug\n**Proof:** `tests/test_x.py`\n"
+        )
+
+    passes(tmp_path, proven)  # and 2026-09-30-done-thing, Landed with no new line, passes too
+
+
+# ---- ticket-question
+def test_a_blocked_ticket_in_the_new_form_without_a_question_is_a_finding(tmp_path: Path) -> None:
+    def silent(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket("blocked", "Stuck", "@ada", "Blocked on G1", "**Kind:** task\n")
+
+    found = tickets_broken(tmp_path, "ticket-question", silent)
+    assert len(found) == 1 and "no `**Question:**`" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    ("question", "why"),
+    [("which layout?", "names no one"), ("@zed: which layout?", "not on the roster"), ("@ada", "names no one")],
+)
+def test_a_question_must_name_who_answers_on_the_roster(tmp_path: Path, question: str, why: str) -> None:
+    def ask(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket(
+            "blocked", "Stuck", "@ada", "Blocked on G1", f"**Question:** {question}\n"
+        )
+
+    found = tickets_broken(tmp_path, "ticket-question", ask, framework=toml(extra=ROSTER))
+    assert len(found) == 1 and why in found[0].detail
+
+
+def test_a_question_naming_people_on_the_roster_passes(tmp_path: Path) -> None:
+    def ask(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket(
+            "blocked", "Stuck", "@ada", "Blocked on G1", "**Question:** @ada, @Bo-B: which layout?\n"
+        )
+
+    passes(tmp_path, ask, framework=toml(extra=ROSTER))
+
+
+# ---- ticket-log
+LOGGED = f"{BOARD_DIR}/2026-10-02-build-it.md"
+LOG_LINES = ("- 2026-10-02 09:00 | @ada | In progress | Started.", "- 2026-10-03 10:00 | @ada | In progress | Half.")
+
+
+def _logged(lines: tuple[str, ...]) -> str:
+    return _ticket("now", "Build it", "@ada", "In progress", "", "## Activity log\n\n" + "\n".join(lines) + "\n")
+
+
+def _log_findings(tmp: Path, now: tuple[str, ...]) -> list[cd.Finding]:
+    files = directory_board()
+    files[LOGGED] = _logged(now)
+    ctx = cd.load_context(write_repo(tmp, files))
+    return cd.run(dataclasses.replace(ctx, base_logs={LOGGED: LOG_LINES}))
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        (LOG_LINES[0], "- 2026-10-03 10:00 | @ada | In progress | Half, edited."),  # edited
+        (LOG_LINES[1],),  # removed
+        (),  # the whole log removed
+        (LOG_LINES[1], LOG_LINES[0]),  # the base's lines reordered
+        (LOG_LINES[0], "- 2026-10-09 08:00 | @ada | Ready | Later, put between.", LOG_LINES[1]),  # out of time
+        (LOG_LINES[0], "- no day | @ada | Ready | Put between.", LOG_LINES[1]),  # no day to place it by
+        (
+            LOG_LINES[0],
+            "- 2026-10-03 | @ada | Ready | x.",
+            LOG_LINES[1].replace("Half.", "Half!"),
+        ),  # interleaved, edited
+    ],
+)
+def test_an_activity_log_line_on_the_base_edited_or_removed_is_a_finding(tmp_path: Path, now: tuple[str, ...]) -> None:
+    found = _log_findings(tmp_path, now)
+    assert [f.check for f in found] == ["ticket-log"], [str(f) for f in found]
+    assert found[0].location == LOGGED and "append-only" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    "now",
+    [
+        (*LOG_LINES, "- 2026-10-04 11:00 | @ada | In review | Opened #9."),  # appended
+        (*LOG_LINES, "- no day, appended | @ada | In review | x."),  # appended lines need no day
+        # The base took a review's line while the branch appended its own: resolved in time order (issue 478).
+        (LOG_LINES[0], "- 2026-10-02 15:00 | @bob | In progress | The branch's.", LOG_LINES[1]),
+        (LOG_LINES[0], "- 2026-10-03 08:00 | @bob | In progress | Same day as the next.", LOG_LINES[1]),
+        ("- 2026-10-01 08:00 | @bob | Ready | Before the base's first, by its day.", *LOG_LINES),
+    ],
+)
+def test_an_activity_log_with_lines_appended_or_interleaved_by_day_passes(tmp_path: Path, now: tuple[str, ...]) -> None:
+    assert _log_findings(tmp_path, now) == []
+
+
+def test_the_finding_names_the_base_line_that_is_missing_or_the_line_out_of_time(tmp_path: Path) -> None:
+    moved = _log_findings(tmp_path, (LOG_LINES[1], LOG_LINES[0]))
+    assert "activity-log line 2 on the base was edited, removed or moved" in moved[0].detail
+    late = "- 2026-10-09 08:00 | @ada | Ready | Later, put between."
+    out = _log_findings(tmp_path, (LOG_LINES[0], late, LOG_LINES[1]))
+    assert f"activity-log line 2 ({late[:80]!r}) sits among the base's lines out of day order" in out[0].detail
+
+
+A_DAY, NO_DAY, B_DAY = (
+    "- 2026-10-02 09:00 | @ada | In progress | Started.",
+    "- (moved from the old board) | @ada | Ready | No day.",
+    "- 2026-10-04 10:00 | @ada | In progress | Half.",
+)
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # a day that is no day is no place among the base's lines
+        (LOG_LINES, (LOG_LINES[0], "- 2026-13-45 09:00 | @bob | x | Bad date.", LOG_LINES[1])),
+        # bounded by the nearest base line that has a day, past a neighbour that has none, on either side
+        ((A_DAY, NO_DAY, B_DAY), (A_DAY, NO_DAY, "- 2026-10-01 09:00 | @bob | x | Before A.", B_DAY)),
+        ((A_DAY, NO_DAY, B_DAY), (A_DAY, "- 2026-10-05 09:00 | @bob | x | After B.", NO_DAY, B_DAY)),
+        # within one day the time decides, when both lines have one
+        (LOG_LINES, (LOG_LINES[0], "- 2026-10-03 23:59 | @bob | x | Late that day.", LOG_LINES[1])),
+        (LOG_LINES, (LOG_LINES[0], "- 2026-10-02 08:59 | @bob | x | Early that day.", LOG_LINES[1])),
+    ],
+    ids=[
+        "bad date",
+        "before the dated line behind",
+        "after the dated line ahead",
+        "same day, later",
+        "same day, earlier",
+    ],
+)
+def test_a_line_among_the_bases_out_of_order_by_its_nearest_dated_neighbours_is_a_fault(
+    old: tuple[str, ...], new: tuple[str, ...]
+) -> None:
+    fault = cd.log_fault(tuple(old), new)
+    assert fault is not None and "out of day order" in fault, fault
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        # a copy of a base line is a new line: every base line is still there, unedited and in order
+        (LOG_LINES, (LOG_LINES[0], LOG_LINES[0], LOG_LINES[1])),
+        (LOG_LINES, (*LOG_LINES, LOG_LINES[1])),
+        # a dayless base neighbour is passed over, and the line fits between the dated ones
+        ((A_DAY, NO_DAY, B_DAY), (A_DAY, NO_DAY, "- 2026-10-03 09:00 | @bob | x | Between.", B_DAY)),
+        # the same day with no time on one side cannot be ordered further, so it fits
+        (LOG_LINES, (LOG_LINES[0], "- 2026-10-03 | @bob | x | That day.", LOG_LINES[1])),
+        (LOG_LINES, (LOG_LINES[0], "- 2026-10-03 10:00 | @bob | x | The same minute.", LOG_LINES[1])),
+        # an impossible time is no time: the line is ordered by its day alone, so before 10:00 that day it fits
+        (LOG_LINES, (LOG_LINES[0], "- 2026-10-03 25:99 | @bob | x | No such time.", LOG_LINES[1])),
+    ],
+    ids=[
+        "a copy between",
+        "a copy appended",
+        "past a dayless neighbour",
+        "no time",
+        "the same minute",
+        "an impossible time is no time",
+    ],
+)
+def test_a_line_among_the_bases_in_order_by_its_nearest_dated_neighbours_passes(
+    old: tuple[str, ...], new: tuple[str, ...]
+) -> None:
+    assert cd.log_fault(tuple(old), new) is None
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, text=True)
+
+
+def test_ticket_log_reads_the_default_branch_with_git_and_skips_with_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    files = directory_board()
+    files[LOGGED] = _logged(LOG_LINES)
+    root = write_repo(tmp_path / "repo", files)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "add", "-A")
+    _git(root, "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "-q", "-m", "tickets")
+    env = {"GITHUB_BASE_REF": ""}
+    assert cd.main([str(root)], env=env) == 0
+    (root / LOGGED).write_text(_logged((LOG_LINES[0],)), encoding="utf-8", newline="\n")
+    assert cd.main([str(root)], env=env) == 1
+    assert f"[ticket-log] {LOGGED}: activity-log line 2 on the base" in capsys.readouterr().out
+    plain = write_repo(tmp_path / "plain", files)  # no git repository: skipped, and said
+    assert cd.main([str(plain)], env=env) == 0
+    assert "ticket-log: skipped: " in capsys.readouterr().out
+
+
+# ---- ticket-parent
+def _family(f: dict[str, str], parent_line: str | None = "[`2026-10-06-the-feature`](../2026-10-06-the-feature.md)"):
+    f[FEATURE] = _ticket("now", "The feature", "@ada", "In progress", "**Kind:** feature\n")
+    extra = f"**Parent:** {parent_line}\n" if parent_line is not None else ""
+    f[f"{FEATURE_DIR}/2026-10-07-a-child.md"] = _ticket("now", "A child", "@ada", "In progress", extra)
+    f[f"{FEATURE_DIR}/2026-10-08-another.md"] = _ticket(
+        "next", "Another", "@Bo-B", "Ready", "**Parent:** [`2026-10-06-the-feature`](../2026-10-06-the-feature.md)\n"
+    )
+
+
+def test_a_parent_and_its_children_in_its_folder_pass(tmp_path: Path) -> None:
+    passes(tmp_path, _family)
+
+
+@pytest.mark.parametrize(
+    ("parent_line", "why"),
+    [
+        (None, "no `Parent` line"),
+        ("[`2026-10-02-build-it`](../2026-10-02-build-it.md)", "does not link its folder's ticket"),
+        ("the feature", "does not link its folder's ticket"),
+    ],
+)
+def test_a_childs_parent_line_must_link_its_folders_ticket(tmp_path: Path, parent_line: str | None, why: str) -> None:
+    found = tickets_broken(tmp_path, "ticket-parent", lambda f: _family(f, parent_line))
+    assert len(found) == 1 and why in found[0].detail and found[0].location == f"{FEATURE_DIR}/2026-10-07-a-child.md"
+
+
+def test_a_folder_named_for_a_ticket_that_is_not_there_is_a_finding(tmp_path: Path) -> None:
+    def orphaned(f: dict[str, str]) -> None:
+        _family(f)
+        del f[FEATURE]
+
+    found = tickets_broken(tmp_path, "ticket-parent", orphaned, also=("links",))  # each Parent link is broken too
+    assert any(f.location == FEATURE_DIR and "no parent ticket" in f.detail for f in found), [str(f) for f in found]
+
+
+def test_a_parent_line_on_a_ticket_outside_a_folder_is_a_finding(tmp_path: Path) -> None:
+    def stray(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-loose.md"] = _ticket(
+            "now", "Loose", "@ada", "In progress", "**Parent:** [`2026-10-02-build-it`](2026-10-02-build-it.md)\n"
+        )
+
+    found = tickets_broken(tmp_path, "ticket-parent", stray)
+    assert len(found) == 1 and "outside a folder" in found[0].detail
+
+
+def test_a_parents_folder_holds_child_tickets_only(tmp_path: Path) -> None:
+    def junk(f: dict[str, str]) -> None:
+        _family(f)
+        f[f"{FEATURE_DIR}/notes.md"] = "# Notes\n"
+
+    found = broken_dir(tmp_path, "board", lambda f: (f.update(directory_board()), junk(f)))
+    assert [f.location for f in found] == [f"{FEATURE_DIR}/notes.md"] and "child ticket" in found[0].detail
+
+
+def test_two_tickets_with_one_id_are_a_finding(tmp_path: Path) -> None:
+    def twice(f: dict[str, str]) -> None:
+        _family(f)
+        f[f"{FEATURE_DIR}/2026-10-02-build-it.md"] = _ticket(
+            "now",
+            "Again",
+            "@ada",
+            "In progress",
+            "**Parent:** [`2026-10-06-the-feature`](../2026-10-06-the-feature.md)\n",
+        )
+
+    found = broken_dir(tmp_path, "board", lambda f: (f.update(directory_board()), twice(f)))
+    assert len(found) == 1 and "unique on the board" in found[0].detail
+
+
+def test_a_child_is_a_ticket_to_the_other_checks(tmp_path: Path) -> None:
+    """A design names a child by its id, a ticket waits on a child, and a child gone from the base is ticket-kept's."""
+
+    def named(f: dict[str, str]) -> None:
+        _family(f)
+        with_design(f, "**Board:** [`2026-10-07-a-child`](../plan/board/2026-10-06-the-feature/2026-10-07-a-child.md)")
+        f[f"{BOARD_DIR}/2026-10-03-then-this.md"] = _ticket(
+            "next",
+            "Then this",
+            "@Bo-B",
+            "Queued",
+            "**Waits on:** [a child](2026-10-06-the-feature/2026-10-07-a-child.md)\n",
+        )
+
+    passes(tmp_path / "named", named)
+    files = directory_board()
+    _family(files)
+    ctx = cd.load_context(write_repo(tmp_path / "kept", files))
+    assert "2026-10-07-a-child" in {cd.ticket_id(rel) for rel in cd.ticket_files(ctx)}
+    gone = dataclasses.replace(ctx, base_tickets=frozenset({"2026-10-09-gone-child", "2026-10-07-a-child"}))
+    assert [f.detail.split("`")[1] for f in cd.check_ticket_kept(gone)] == ["2026-10-09-gone-child"]
+
+
+def test_the_base_lists_the_children_in_a_parents_folder(tmp_path: Path) -> None:
+    answers = _work_tree(
+        tmp_path,
+        {
+            "rev-parse|--verify|--quiet|main": (0, "a1\n"),
+            "merge-base|HEAD|main": (0, "abc123\n"),
+            f"ls-tree|--name-only|abc123|--|{BOARD_DIR}/": (0, f"{FEATURE}\n{FEATURE_DIR}\n"),
+            f"ls-tree|--name-only|abc123|--|{FEATURE_DIR}/": (0, f"{FEATURE_DIR}/2026-10-07-a-child.md\n"),
+        },
+    )
+    base = cd.read_base(tmp_path, BOARD_DIR, {}, FakeGit(answers))
+    assert base.tickets == frozenset({"2026-10-06-the-feature", "2026-10-07-a-child"}) and base.ref == "abc123"
+
+
+# ---- ticket-field, and the declarations
+def test_declared_lines_kinds_and_a_child_scheme_pass(tmp_path: Path) -> None:
+    def layered(f: dict[str, str]) -> None:
+        f[FEATURE] = _ticket("now", "The feature", "@ada", "In progress", "**Kind:** feature-epic\n**Attempts:** 2\n")
+        f[f"{FEATURE_DIR}/JUMP-001-the-jump.md"] = _ticket(
+            "now",
+            "The jump",
+            "@ada",
+            "In review",
+            "**Parent:** [`2026-10-06-the-feature`](../2026-10-06-the-feature.md)\n**Lane:** code\n**Attempts:** 0\n",
+        )
+
+    passes(tmp_path, layered, framework=toml(extra=TICKET_LAYER))
+
+
+@pytest.mark.parametrize(
+    ("line", "section", "why"),
+    [
+        ("**Attempts:** many", "now", "not a integer"),
+        ("**Lane:** sound", "now", "not one of art, code"),
+        ("**Lane:** art", "next", "not allowed on a next ticket"),
+        ("**Kind:** spaceship", "now", "`Kind` is 'spaceship'"),
+        ("**Pull request:** soon", "now", "names no pull request"),
+        ("**Proof:**", "now", "`Proof` is empty"),
+    ],
+)
+def test_a_line_out_of_its_form_or_section_is_a_ticket_field_finding(
+    tmp_path: Path, line: str, section: str, why: str
+) -> None:
+    def put(f: dict[str, str]) -> None:
+        state = "Ready" if section == "next" else "In progress"
+        f[f"{BOARD_DIR}/2026-10-07-fielded.md"] = _ticket(section, "Fielded", "@ada", state, line + "\n")
+
+    found = tickets_broken(tmp_path, "ticket-field", put, framework=toml(extra=TICKET_LAYER))
+    assert len(found) == 1 and why in found[0].detail, [str(f) for f in found]
+
+
+def test_an_undeclared_line_and_a_line_of_a_module_that_is_off_are_refused_as_before(tmp_path: Path) -> None:
+    def attempts(f: dict[str, str]) -> None:
+        f[f"{BOARD_DIR}/2026-10-07-fielded.md"] = _ticket("now", "F", "@ada", "In progress", "**Attempts:** 2\n")
+
+    found = broken_dir(tmp_path / "undeclared", "board", lambda f: (f.update(directory_board()), attempts(f)))
+    assert "unknown header line `Attempts`" in found[0].detail
+    off = TICKET_LAYER.replace('module = "ai-studio"', 'module = "devblog"')  # a template module, and it is off
+    found = tickets_broken(tmp_path / "off", "board", attempts, framework=toml(extra=off))
+    assert "unknown header line `Attempts`" in found[0].detail
+    on = toml(extra=off).replace('devblog = "off"', 'devblog = "on"')
+    passes(tmp_path / "on", attempts, framework=on)
+
+
+def test_a_child_named_by_the_default_scheme_in_a_folder_whose_module_declares_another_is_a_finding(
+    tmp_path: Path,
+) -> None:
+    def misnamed(f: dict[str, str]) -> None:
+        f[FEATURE] = _ticket("now", "The feature", "@ada", "In progress", "**Kind:** feature-epic\n")
+        f[f"{FEATURE_DIR}/2026-10-07-a-child.md"] = _ticket(
+            "now",
+            "A child",
+            "@ada",
+            "In progress",
+            "**Parent:** [`2026-10-06-the-feature`](../2026-10-06-the-feature.md)\n",
+        )
+
+    found = tickets_broken(tmp_path, "board", misnamed, framework=toml(extra=TICKET_LAYER))
+    assert len(found) == 1 and "<PREFIX>-NNN-<slug>" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    ("declaration", "field"),
+    [
+        ('[[ticket_field]]\nname = "Cost"\nmodule = "x"\nsections = ["now"]\nform = "text"\n', "ticket_field[0].name"),
+        (
+            '[[ticket_field]]\nname = "N"\nmodule = "x"\nsections = ["now"]\nform = "choice"\n',
+            "ticket_field[0].choices",
+        ),
+        (
+            '[[ticket_field]]\nname = "N"\nmodule = "x"\nsections = ["later"]\nform = "text"\n',
+            "ticket_field[0].sections",
+        ),
+        ('[[ticket_field]]\nname = "N"\nmodule = "x"\nsections = ["now"]\nform = "date"\n', "ticket_field[0].form"),
+        ('[[ticket_kind]]\nname = "bug"\nmodule = "x"\n', "ticket_kind[0].name"),
+        ('[[child_ids]]\nmodule = "x"\npattern = "fixed"\n', "child_ids[0].pattern"),
+        ('[[child_ids]]\nmodule = "x"\npattern = "<PREFIX>.<slug>"\n', "child_ids[0].pattern"),
+    ],
+)
+def test_a_declaration_that_breaks_its_rules_stops_the_run_naming_the_field(
+    tmp_path: Path, declaration: str, field: str
+) -> None:
+    root = write_repo(tmp_path, directory_board(), framework=toml(extra=declaration))
+    with pytest.raises(fc.ConfigError) as caught:
+        cd.load_context(root)
+    assert caught.value.field == field
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 2
+
+
+def test_the_declarations_live_in_framework_toml_beside_the_roster(tmp_path: Path) -> None:
+    config = fc.parse_framework_text(toml(extra=TICKET_LAYER))  # framework_config lets the three tables through
+    assert config.template_version == "0.1.0"
+    schema = cd.load_ticket_schema(write_repo(tmp_path, {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml")
+    assert schema.field_names == ("Attempts", "Lane") and "feature-epic" in schema.kind_names
+    assert schema.child_ids_for("feature-epic").regex.fullmatch("JUMP-001-the-jump")
+    assert schema.child_ids_for("feature") is None
+
+
+# --------------------------------------------------------------------------- a lane field ([[ticket_field]] lane)
+def _lane_field(name: str = "Role", form: str = "text", lane: str = "true", module: str = "ai-studio") -> str:
+    extra = '\nchoices = ["art", "code"]' if form == "choice" else ""
+    return (
+        f'[[ticket_field]]\nname = "{name}"\nmodule = "{module}"\nsections = ["now"]\nform = "{form}"{extra}\n'
+        f"lane = {lane}\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("declaration", "field", "message"),
+    [
+        (_lane_field(lane='"yes"'), "ticket_field[0].lane", "must be true or false"),
+        (_lane_field(lane="1"), "ticket_field[0].lane", "must be true or false"),
+        (
+            _lane_field(form="integer"),
+            "ticket_field[0].lane",
+            "a lane field holds a role's name: form text or choice",
+        ),
+        (
+            _lane_field(form="login"),
+            "ticket_field[0].lane",
+            "a lane field holds a role's name: form text or choice",
+        ),
+        (
+            _lane_field() + "\n" + _lane_field(name="Track", form="choice"),
+            "ticket_field[1].lane",
+            "'Track' is a second lane field; 'Role' is one already, and a repository has at most one",
+        ),
+    ],
+    ids=["a string", "a number", "form integer", "form login", "two lane fields"],
+)
+def test_a_lane_declaration_that_breaks_its_rules_stops_the_run_naming_the_field(
+    tmp_path: Path, declaration: str, field: str, message: str
+) -> None:
+    root = write_repo(tmp_path, directory_board(), framework=toml(extra=declaration))
+    with pytest.raises(fc.ConfigError) as caught:
+        cd.load_context(root)
+    assert caught.value.field == field and caught.value.args[1] == message
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 2
+
+
+@pytest.mark.parametrize("form", ["text", "choice"])
+def test_the_lane_field_is_the_one_declared_lane_true(tmp_path: Path, form: str) -> None:
+    extra = TICKET_LAYER + "\n" + _lane_field(form=form) + "\n" + _lane_field(name="Track", lane="false")
+    schema = cd.load_ticket_schema(write_repo(tmp_path, {}, framework=toml(extra=extra)) / "framework.toml")
+    assert schema.lane_field is not None and schema.lane_field.name == "Role" and schema.lane_field.lane is True
+    assert schema.field("Track").lane is False and schema.field("Attempts").lane is False
+
+
+def test_with_no_lane_declared_or_its_module_off_there_is_no_lane_field(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    plain = cd.load_ticket_schema(write_repo(tmp_path / "a", {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml")
+    assert plain.lane_field is None
+    off = _lane_field(module="devblog")  # a template module, and it is off in toml()
+    schema = cd.load_ticket_schema(write_repo(tmp_path / "b", {}, framework=toml(extra=off)) / "framework.toml")
+    assert schema.lane_field is not None and schema.lane_field.name == "Role"
+    assert schema.active({"devblog": "off"}).lane_field is None
+    assert schema.active({"devblog": "on"}).lane_field == schema.lane_field
+
+
+# --------------------------------------------------------------------------- where it stopped (ticket-stopped)
+STOP_DAY = "2026-10-10"
+STOP_RULES = f'stream_rules_from = "{STOP_DAY}"\n'
+IN_FLIGHT_REL = f"{BOARD_DIR}/2026-10-07-in-flight.md"
+STOP_LOG = f"- {STOP_DAY} 09:00 | @ada | In progress | Started.\n"
+GOOD_STOPPED = "- **Line:** `feat/x`, pushed\n- **Half-built:** nothing\n- **Next:** write the first test\n"
+NO_SECTION = (
+    "a ticket in flight ({status}) has no `## Where it stopped`: add it before `## Activity log`, with its **Line:**, "
+    "**Half-built:** and **Next:**"
+)
+STOPPED_HINTS = {
+    "Line": "the branch and whether it is pushed",
+    "Half-built": "what exists and is not finished, or nothing",
+    "Next": "the first step of whoever picks it up",
+}
+_SECTION_OF = {"In progress": "now", "Changes requested": "now", "In review": "now", "Blocked": "blocked"}
+
+
+def _in_flight(
+    stopped: str | None = GOOD_STOPPED,
+    *,
+    status: str = "In progress",
+    section: str | None = None,
+    log: str | None = STOP_LOG,
+    extra: str = "",
+    heading: str = "## Where it stopped",
+    after_log: bool = False,
+) -> str:
+    """A ticket with ``status``, its *Where it stopped* holding ``stopped`` (``None``: no section) and its log ``log``
+    (``None``: no log)."""
+    if status == "Blocked" and "Question" not in extra:
+        extra += "**Question:** @ada: which of the two?\n"
+    where = "" if stopped is None else f"{heading}\n\n{stopped}\n"
+    logged = "" if log is None else f"## Activity log\n\n{log}\n"
+    body = "Prose.\n\n" + (logged + where if after_log else where + logged)
+    return _ticket(section or _SECTION_OF.get(status, "now"), "In flight", "@ada", f"{status}: the work", extra, body)
+
+
+def _stopped(tmp: Path, *tickets: tuple[str, str], rules: str = STOP_RULES) -> list[str]:
+    """The details of the ``ticket-stopped`` findings over the directory board with ``tickets`` added."""
+    files = directory_board()
+    files.update(dict(tickets))
+    found = findings_of(write_repo(tmp, files, framework=toml(extra=rules)))
+    return [f.detail for f in found if f.check == "ticket-stopped"]
+
+
+def _one(tmp: Path, text: str, rules: str = STOP_RULES) -> list[str]:
+    return _stopped(tmp, (IN_FLIGHT_REL, text), rules=rules)
+
+
+@pytest.mark.parametrize("status", ["In progress", "Changes requested", "In review", "Blocked"])
+def test_ticket_stopped_holds_a_ticket_in_flight_with_no_section(tmp_path: Path, status: str) -> None:
+    assert _one(tmp_path, _in_flight(None, status=status)) == [NO_SECTION.format(status=status)]
+
+
+@pytest.mark.parametrize("status", ["In progress", "Changes requested", "In review", "Blocked"])
+def test_ticket_stopped_passes_a_ticket_in_flight_with_its_section(tmp_path: Path, status: str) -> None:
+    def add(f: dict[str, str]) -> None:
+        f[IN_FLIGHT_REL] = _in_flight(status=status)
+
+    passes(tmp_path, add, framework=toml(extra=STOP_RULES))
+
+
+def test_ticket_stopped_refuses_the_section_after_the_log(tmp_path: Path) -> None:
+    assert _one(tmp_path, _in_flight(after_log=True)) == [
+        "the `## Where it stopped` section comes after `## Activity log`: move it above"
+    ]
+
+
+@pytest.mark.parametrize("label", ["Line", "Half-built", "Next"])
+def test_ticket_stopped_names_a_missing_label(tmp_path: Path, label: str) -> None:
+    lines = "".join(line + "\n" for line in GOOD_STOPPED.splitlines() if f"**{label}:**" not in line)
+    assert _one(tmp_path, _in_flight(lines)) == [f"the `## Where it stopped` section has no **{label}:** line"]
+
+
+@pytest.mark.parametrize("label", ["Line", "Half-built", "Next"])
+def test_ticket_stopped_names_a_label_given_twice(tmp_path: Path, label: str) -> None:
+    twice = next(line for line in GOOD_STOPPED.splitlines() if f"**{label}:**" in line)
+    assert _one(tmp_path, _in_flight(GOOD_STOPPED + twice + "\n")) == [
+        f"**{label}:** is given twice in `## Where it stopped`"
+    ]
+
+
+def test_ticket_stopped_names_the_labels_out_of_order_as_written(tmp_path: Path) -> None:
+    line, half, nxt = GOOD_STOPPED.splitlines()
+    assert _one(tmp_path, _in_flight(f"{nxt}\n{line}\n{half}\n")) == [
+        "the lines are **Line:**, **Half-built:**, **Next:**, in that order; found: Next, Line, Half-built"
+    ]
+
+
+@pytest.mark.parametrize("label", ["Line", "Half-built", "Next"])
+def test_ticket_stopped_names_an_empty_label_with_its_hint(tmp_path: Path, label: str) -> None:
+    emptied = "".join(
+        (f"- **{label}:**\n" if f"**{label}:**" in line else line + "\n") for line in GOOD_STOPPED.splitlines()
+    )
+    assert _one(tmp_path, _in_flight(emptied)) == [f"**{label}:** is empty: {STOPPED_HINTS[label]}"]
+
+
+def test_ticket_stopped_names_another_line_by_its_first_60_characters(tmp_path: Path) -> None:
+    other = "- a note about the work that goes on for longer than sixty characters, to be cut"
+    assert _one(tmp_path, _in_flight(GOOD_STOPPED + other + "\n")) == [
+        f"a line that is not **Line:**, **Half-built:** or **Next:**: {other[:60]}"
+    ]
+
+
+def test_ticket_stopped_names_a_line_out_of_form(tmp_path: Path) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("`feat/x`, pushed", "on my branch, somewhere"))
+    assert _one(tmp_path, text) == [
+        "**Line:** is on my branch, somewhere; write `<branch>`, pushed (or not pushed), or no branch yet"
+    ]
+
+
+def test_ticket_stopped_names_a_pull_request_the_pull_request_line_contradicts(tmp_path: Path) -> None:
+    text = _in_flight(
+        GOOD_STOPPED.replace("`feat/x`, pushed", "`feat/x`, pushed; #41"),
+        extra="**Pull request:** [#42](https://github.com/o/r/pull/42)\n",
+    )
+    assert _one(tmp_path, text) == ["**Line:** names #41, and `Pull request` names #42"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "no branch yet",
+        "No Branch Yet",
+        "`feat/x`, pushed",
+        "`feat/x`, not pushed",
+        "`feat/x`, NOT PUSHED",
+        "`feat/x`, pushed; #41",
+        "`feat/x`, pushed; #41 (draft)",
+        "`feat/x`, pushed; [#41](https://github.com/o/r/pull/41)",
+        "`feat/x`, pushed; [#41](http://forge.example/o/r/pull/41) (Draft)",
+        "`feat/rate-limit`, pushed; #41 (draft)",  # the ADR's own example, its placeholders filled
+        "`feat/x`, pushed; #123456789",
+    ],
+)
+def test_ticket_stopped_passes_every_line_form(tmp_path: Path, line: str) -> None:
+    assert _one(tmp_path, _in_flight(GOOD_STOPPED.replace("`feat/x`, pushed", line))) == []
+
+
+def test_ticket_stopped_is_held_on_the_key_s_day_and_silent_the_day_before(tmp_path: Path) -> None:
+    assert _one(tmp_path / "on", _in_flight(None)) == [NO_SECTION.format(status="In progress")]
+    before = STOP_LOG.replace(STOP_DAY, "2026-10-09")
+    assert _one(tmp_path / "before", _in_flight(None, log=before)) == []
+
+
+def test_ticket_stopped_reads_the_newest_log_day(tmp_path: Path) -> None:
+    log = "- 2026-10-01 09:00 | @ada | In progress | Started.\n" + STOP_LOG
+    assert _one(tmp_path, _in_flight(None, log=log)) == [NO_SECTION.format(status="In progress")]
+
+
+@pytest.mark.parametrize("rules", ["", 'stream_rules_from = "off"\n'], ids=["no key", "off"])
+def test_ticket_stopped_is_silent_with_no_key_or_off(tmp_path: Path, rules: str) -> None:
+    assert _one(tmp_path, _in_flight(None), rules=rules) == []
+
+
+def test_ticket_stopped_runs_with_the_journal_module_off(tmp_path: Path) -> None:
+    files = directory_board()
+    files[IN_FLIGHT_REL] = _in_flight(None)
+    found = findings_of(write_repo(tmp_path, files, framework=toml(journal="off", extra=STOP_RULES)))
+    assert [f.detail for f in found if f.check == "ticket-stopped"] == [NO_SECTION.format(status="In progress")]
+
+
+@pytest.mark.parametrize(
+    ("status", "section"),
+    [("Draft", "next"), ("Ready", "now"), ("Landed", "now"), ("Closed", "now"), ("In progress", "gate")],
+)
+def test_ticket_stopped_is_silent_for_a_ticket_not_in_flight_and_for_a_gate(
+    tmp_path: Path, status: str, section: str
+) -> None:
+    assert _one(tmp_path, _in_flight(None, status=status, section=section)) == []
+
+
+def test_ticket_stopped_is_silent_for_a_parent_and_holds_its_child(tmp_path: Path) -> None:
+    parent_id = "2026-10-07-in-flight"
+    child = _in_flight(None, extra=f"**Parent:** [`{parent_id}`](../{parent_id}.md)\n")
+    found = _stopped(
+        tmp_path, (IN_FLIGHT_REL, _in_flight(None)), (f"{BOARD_DIR}/{parent_id}/2026-10-08-a-child.md", child)
+    )
+    assert found == [NO_SECTION.format(status="In progress")]
+
+
+@pytest.mark.parametrize(
+    "log",
+    [None, "- an undated line | @ada | Started.\n", "- 2026-13-01 09:00 | @ada | In progress | Started.\n"],
+    ids=["no log", "undated", "no such day"],
+)
+def test_ticket_stopped_is_silent_with_no_dated_log_line(tmp_path: Path, log: str | None) -> None:
+    assert _one(tmp_path, _in_flight(None, log=log)) == []
+
+
+def test_a_ticket_that_gains_where_it_stopped_is_in_the_new_form() -> None:
+    text = _ticket("now", "T", "@ada", "Started", body="## Where it stopped\n\n" + GOOD_STOPPED)
+    assert cd.parse_ticket(IN_FLIGHT_REL, text).new_form
+    assert not cd.parse_ticket(IN_FLIGHT_REL, _ticket("now", "T", "@ada", "Started", body="Prose.\n")).new_form
+    assert cd.NEW_TICKET_HEADINGS == (cd.CRITERIA_HEADING, cd.WHERE_HEADING, cd.LOG_HEADING)
+
+
+def test_an_unreadable_ticket_file_earns_no_where_it_stopped_finding(tmp_path: Path) -> None:
+    files = directory_board()
+    root = write_repo(tmp_path, files, framework=toml(extra=STOP_RULES))
+    (root / IN_FLIGHT_REL).write_bytes(_in_flight(None).encode("utf-8") + b"\xff\xfe not UTF-8\n")
+    found = findings_of(root)
+    assert any(f.check == "corpus" and f.location == IN_FLIGHT_REL for f in found), [str(f) for f in found]
+    assert [f for f in found if f.check == "ticket-stopped"] == []
+
+
+# ---- the hostile inputs (P-15)
+def test_ticket_stopped_does_not_read_the_three_lines_inside_a_fence(tmp_path: Path) -> None:
+    fenced = f"```markdown\n{GOOD_STOPPED}```\n"
+    assert sorted(_one(tmp_path, _in_flight(fenced))) == sorted(
+        f"the `## Where it stopped` section has no **{label}:** line" for label in ("Line", "Half-built", "Next")
+    )
+
+
+def test_ticket_stopped_does_not_read_the_heading_inside_a_fence(tmp_path: Path) -> None:
+    fenced = _in_flight(None).replace("Prose.\n", f"Prose.\n\n```markdown\n## Where it stopped\n\n{GOOD_STOPPED}```\n")
+    assert _one(tmp_path, fenced) == [NO_SECTION.format(status="In progress")]
+
+
+def test_ticket_stopped_reads_a_heading_with_words_after_it(tmp_path: Path) -> None:
+    assert _one(tmp_path, _in_flight(heading="## Where it stopped (draft)")) == []
+
+
+def test_ticket_stopped_reads_crlf_as_lf(tmp_path: Path) -> None:
+    assert _one(tmp_path, _in_flight().replace("\n", "\r\n")) == []
+    assert _one(tmp_path / "missing", _in_flight(None).replace("\n", "\r\n")) == [
+        NO_SECTION.format(status="In progress")
+    ]
+
+
+def test_ticket_stopped_reads_a_label_with_only_spaces_after_it_as_empty(tmp_path: Path) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("- **Next:** write the first test", "- **Next:**    "))
+    assert _one(tmp_path, text) == [f"**Next:** is empty: {STOPPED_HINTS['Next']}"]
+
+
+def test_ticket_stopped_does_not_read_a_label_in_a_code_span(tmp_path: Path) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("- **Next:** write the first test", "- `**Next:**` do it"))
+    assert sorted(_one(tmp_path, text)) == sorted(
+        [
+            "a line that is not **Line:**, **Half-built:** or **Next:**: - `**Next:**` do it",
+            "the `## Where it stopped` section has no **Next:** line",
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "`feat/a b`, pushed",
+        "`-x`, pushed",
+        "`HEAD`, pushed",
+        "`a..b`, pushed",
+        "`x.lock`, pushed",
+        "`feat/x`, pushed; #0",
+        "`feat/x`, pushed; #1234567890",
+        "`feat/x`, pushed; [#41](https://h/o/r/pull/42)",
+        "`feat/x`, not pushed; #41",
+        "`feat/x`, not pushed (draft)",
+        "`feat/x`, pushed; [#41](ftp://h/o/r/pull/41)",
+        "feat/x, pushed",
+        "``, pushed",
+    ],
+)
+def test_ticket_stopped_refuses_each_line_out_of_form(tmp_path: Path, line: str) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("`feat/x`, pushed", line))
+    assert _one(tmp_path, text) == [
+        f"**Line:** is {line[:60]}; write `<branch>`, pushed (or not pushed), or no branch yet"
+    ]
+
+
+def test_ticket_stopped_does_not_read_a_lower_case_label(tmp_path: Path) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("- **Line:**", "- **line:**"))
+    assert sorted(_one(tmp_path, text)) == sorted(
+        [
+            "a line that is not **Line:**, **Half-built:** or **Next:**: - **line:** `feat/x`, pushed",
+            "the `## Where it stopped` section has no **Line:** line",
+        ]
+    )
+
+
+def test_ticket_stopped_passes_a_right_to_left_override_inside_a_value(tmp_path: Path) -> None:
+    text = _in_flight(GOOD_STOPPED.replace("write the first test", "write the " + chr(0x202E) + "first test"))
+    assert _one(tmp_path, text) == []
+
+
+# ---- the reader, for the check, the view and the page
+def test_where_it_stopped_reads_the_three_lines_and_takes_the_pull_request_from_its_own_line() -> None:
+    stopped_lines = (
+        "- **Line:** `feat/rate-limit`, pushed; #41 (draft)\n"
+        "- **Half-built:** the limiter counts requests;\n"
+        "  its reset is not written\n"
+        "- **Next:** write the reset's test\n"
+    )
+    text = _in_flight(stopped_lines, extra="**Pull request:** [#41](https://github.com/o/r/pull/41)\n")
+    ticket = cd.parse_ticket(IN_FLIGHT_REL, text)
+    stopped, details = cd.where_it_stopped(ticket, text)
+    assert details == []
+    assert stopped == cd.Stopped(
+        "feat/rate-limit",
+        True,
+        41,
+        True,
+        "the limiter counts requests; its reset is not written",
+        "write the reset's test",
+    )
+
+
+def test_where_it_stopped_reads_no_branch_yet_and_a_pull_request_line_alone() -> None:
+    stopped_lines = GOOD_STOPPED.replace("`feat/x`, pushed", "no branch yet")
+    text = _in_flight(stopped_lines, extra="**Pull request:** [#7](https://github.com/o/r/pull/7)\n")
+    stopped, details = cd.where_it_stopped(cd.parse_ticket(IN_FLIGHT_REL, text), text)
+    assert details == [] and stopped == cd.Stopped(None, False, 7, False, "nothing", "write the first test")
+
+
+def test_where_it_stopped_is_none_with_no_section() -> None:
+    text = _in_flight(None)
+    stopped, details = cd.where_it_stopped(cd.parse_ticket(IN_FLIGHT_REL, text), text)
+    assert stopped is None and details == [NO_SECTION.format(status="In progress")]
+
+
+@pytest.mark.parametrize(
+    ("log", "days"),
+    [
+        (None, []),
+        ("- 2026-10-01 09:00 | @a | Ready | R.\n- 2026-10-03 | @a | In progress | S.\n", ["2026-10-01", "2026-10-03"]),
+        ("* 2026-10-01 x\n+ 2026-10-02 y\n", ["2026-10-01", "2026-10-02"]),
+        ("- 2026-13-01 09:00 | @a | x\n- 2026-02-30 x\n", []),
+        ("- 2026-10-011 x\n- an undated line\n-2026-10-01 x\n  - 2026-10-01 x\n", []),
+    ],
+    ids=["no log", "two days", "other markers", "no such day", "not a day opening a line"],
+)
+def test_log_days_are_the_real_days_that_open_an_activity_log_line(log: str | None, days: list[str]) -> None:
+    text = "# T\n\n**Section:** now\n\n" + ("" if log is None else f"## Activity log\n\n{log}")
+    assert cd.log_days(text) == days
+
+
+def test_ticket_stopped_reads_the_stream_rules_day_with_no_module_condition(tmp_path: Path) -> None:
+    for journal in ("on", "off"):
+        root = write_repo(tmp_path / journal, directory_board(), framework=toml(journal=journal, extra=STOP_RULES))
+        assert cd.load_context(root).stream_rules_day == STOP_DAY
+    off = write_repo(tmp_path / "off-key", directory_board(), framework=toml(extra='stream_rules_from = "off"\n'))
+    assert cd.load_context(off).stream_rules_day is None
+    none = write_repo(tmp_path / "no-key", directory_board(), framework=toml())
+    assert cd.load_context(none).stream_rules_day is None
+
+
+@pins("Docs/plan/board/README.md")
+def test_the_board_readme_s_example_ticket_passes_where_it_stopped() -> None:
+    text = (ROOT / "Docs/plan/board/README.md").read_text(encoding="utf-8")
+    example = text.split("```markdown\n", 1)[1].split("\n```", 1)[0]
+    example = "\n".join(line.split("  <-", 1)[0].rstrip() for line in example.split("\n")) + "\n"
+    ticket = cd.parse_ticket(f"{BOARD_DIR}/2026-12-06-the-thing.md", example)
+    stopped, details = cd.where_it_stopped(ticket, example)
+    assert details == [] and stopped is not None
+    assert cd.WHERE_HEADING in example and example.index(cd.WHERE_HEADING) < example.index(cd.LOG_HEADING)
+
+
 # --------------------------------------------------------------------------- the intent lines (journal-intent)
 RULES_DAY = "2026-10-10"
 RULES = f'journal_rules_from = "{RULES_DAY}"\n'
@@ -5778,6 +6951,144 @@ def test_an_old_form_file_with_a_day_that_is_not_real_gets_the_existing_finding_
     assert found == ["2026-99-99 is not a real day"]
 
 
+# ---- the ticket rule: a file whose entries name tickets (the work-streams build)
+INTENT_LANDED_ID = "2026-10-06-landed-one"
+BUILD_ID = "2026-10-02-build-it"
+THEN_ID = "2026-10-03-then-this"
+CASE_1 = (
+    "**Outcome:** is still open, and @{login}'s session file dated {day} names {id} too: say whether it landed and "
+    "what is left"
+)
+CASE_2 = (
+    "**Outcome:** is still open, and {id} is {status}; @{login} has a session file dated {day}: say whether it landed "
+    "and what is left"
+)
+
+
+def on_board(*ids: str, outcome: str = "open", by: str = "ada", where: str = "header") -> str:
+    """A sound session file whose one entry names ``ids`` in a ``Board:`` line: in its ``header``, its ``body``, a
+    ``fence`` in the body, or after a ``blank`` line below the header (then the body's, and not read)."""
+    board = "**Board:** " + ", ".join(f"[`{i}`](../../plan/board/{i}.md)" if i[:4].isdigit() else i for i in ids)
+    by_line = f"**By:** @{by} · **Agent:** none\n"
+    text = sound(Outcome=outcome).replace("**By:** @ada · **Agent:** none\n", by_line)
+    if where == "header":
+        return text.replace(by_line, by_line + board + "\n")
+    if where == "blank":
+        return text.replace(by_line, by_line + "\n" + board + "\n")
+    if where == "fence":
+        return text.replace("\nP.\n", f"\nP.\n\n```markdown\n{board}\n```\n")
+    return text.replace("\nP.\n", f"\nP.\n\n{board}\n")
+
+
+def _landed(log: str | None = "- 2026-10-12 10:00 | @bob | Landed | Done.\n", status: str = "Landed as #9") -> str:
+    body = "" if log is None else f"## Activity log\n\n{log}"
+    lines = "**Pull request:** [#9](https://github.com/o/r/pull/9)\n**Proof:** `tests/test_x.py`\n"
+    return _ticket("now", "Landed one", "@bob", status, lines, body)
+
+
+def ticket_intent(tmp: Path, files: dict[str, str], *, board: str = "directory") -> list[str]:
+    """The ``journal-intent`` findings over a board in directory form, with ``INTENT_LANDED_ID`` added, or a hand-kept
+    one."""
+    base = directory_board() if board == "directory" else base_files()
+    if board == "directory":
+        base[f"{BOARD_DIR}/{INTENT_LANDED_ID}.md"] = _landed()
+    write_repo(tmp, {**base, **files}, framework=toml(extra=RULES))
+    return [f"{f.location}: {f.detail}" for f in findings_of(tmp) if f.check == "journal-intent"]
+
+
+def _day_file(day: str, login: str = "ada", hhmm: str = "0900") -> str:
+    return f"Docs/journal/{day[:7]}/{day}-{login}-{hhmm}.md"
+
+
+def test_journal_intent_a_file_with_no_board_line_keeps_the_login_rule(tmp_path: Path) -> None:
+    files = {INTENT_FILE: sound(), _day_file("2026-10-12"): on_board(THEN_ID, outcome="landed")}
+    assert ticket_intent(tmp_path, files) == [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+
+
+def test_journal_intent_two_same_day_files_on_different_tickets_are_silent(tmp_path: Path) -> None:
+    files = {INTENT_FILE: on_board(BUILD_ID), _day_file("2026-10-11", hhmm="1500"): on_board(THEN_ID)}
+    assert ticket_intent(tmp_path, files) == []
+
+
+def test_journal_intent_a_later_day_file_on_another_ticket_is_silent(tmp_path: Path) -> None:
+    files = {INTENT_FILE: on_board(BUILD_ID), _day_file("2026-10-12"): on_board(THEN_ID, outcome="landed")}
+    assert ticket_intent(tmp_path, files) == []
+
+
+def test_journal_intent_a_later_day_file_on_the_same_ticket_is_case_1(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: on_board(BUILD_ID, THEN_ID),
+        _day_file("2026-10-13"): on_board(THEN_ID, outcome="landed"),
+        _day_file("2026-10-12"): on_board(BUILD_ID, outcome="landed"),
+    }
+    assert ticket_intent(tmp_path, files) == [
+        f"{INTENT_FILE}: {CASE_1.format(login='ada', day='2026-10-12', id=BUILD_ID)}"
+    ]
+
+
+def test_journal_intent_a_landed_ticket_and_a_later_file_on_its_done_day_is_silent(tmp_path: Path) -> None:
+    files = {INTENT_FILE: on_board(INTENT_LANDED_ID), _day_file("2026-10-12"): on_board(THEN_ID, outcome="landed")}
+    assert ticket_intent(tmp_path, files) == []
+
+
+def test_journal_intent_a_landed_ticket_and_a_later_file_after_its_done_day_is_case_2(tmp_path: Path) -> None:
+    files = {INTENT_FILE: on_board(INTENT_LANDED_ID), _day_file("2026-10-13"): sound(Outcome="landed")}
+    assert ticket_intent(tmp_path, files) == [
+        f"{INTENT_FILE}: {CASE_2.format(id=INTENT_LANDED_ID, status='Landed', login='ada', day='2026-10-13')}"
+    ]
+
+
+def test_journal_intent_case_2_names_a_closed_ticket_by_its_status(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: on_board(INTENT_LANDED_ID),
+        _day_file("2026-10-13"): sound(Outcome="landed"),
+        f"{BOARD_DIR}/{INTENT_LANDED_ID}.md": _landed(status="Closed: not needed"),
+    }
+    assert ticket_intent(tmp_path, files) == [
+        f"{INTENT_FILE}: {CASE_2.format(id=INTENT_LANDED_ID, status='Closed', login='ada', day='2026-10-13')}"
+    ]
+
+
+def test_journal_intent_another_login_s_open_file_naming_a_landed_ticket_is_silent(tmp_path: Path) -> None:
+    bob = _day_file("2026-10-11", "bob")
+    files = {
+        bob: on_board(INTENT_LANDED_ID, by="bob"),
+        _day_file("2026-10-13"): on_board(INTENT_LANDED_ID, outcome="landed"),
+    }
+    assert ticket_intent(tmp_path, files) == []
+
+
+def test_journal_intent_a_done_ticket_with_no_dated_log_line_flags_nothing_by_case_2(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: on_board(INTENT_LANDED_ID),
+        _day_file("2026-10-13"): sound(Outcome="landed"),
+        f"{BOARD_DIR}/{INTENT_LANDED_ID}.md": _landed(log="- undated | @bob | Landed | Done.\n"),
+    }
+    assert ticket_intent(tmp_path, files) == []
+
+
+@pytest.mark.parametrize(
+    "named",
+    ["2026-10-30-nothing", "none (a small patch)"],
+    ids=["a link to no ticket", "none (reason)"],
+)
+def test_journal_intent_a_board_line_that_names_no_ticket_keeps_the_login_rule(tmp_path: Path, named: str) -> None:
+    files = {INTENT_FILE: on_board(named), _day_file("2026-10-12"): on_board(BUILD_ID, outcome="landed")}
+    assert ticket_intent(tmp_path, files) == [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+
+
+@pytest.mark.parametrize("where", ["body", "fence", "blank"])
+def test_journal_intent_a_board_line_outside_an_entry_header_is_not_read(tmp_path: Path, where: str) -> None:
+    files = {INTENT_FILE: on_board(BUILD_ID, where=where), _day_file("2026-10-12"): on_board(THEN_ID, outcome="landed")}
+    assert ticket_intent(tmp_path, files) == [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+
+
+def test_journal_intent_on_a_hand_kept_board_keeps_the_login_rule(tmp_path: Path) -> None:
+    files = {INTENT_FILE: on_board(BUILD_ID), _day_file("2026-10-12"): on_board(THEN_ID, outcome="landed")}
+    found = ticket_intent(tmp_path, files, board="hand-kept")
+    assert found == [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+
+
 def test_journal_intent_is_a_check_the_runner_knows() -> None:
     assert "journal-intent" in cd.CHECKS
 
@@ -5946,3 +7257,525 @@ def test_ticket_id_shape_reads_a_name_and_never_a_path(destination: str, ticket:
 
 def test_is_open_is_the_one_word_in_any_case() -> None:
     assert cd.is_open(" Open ") and not cd.is_open("open, with a note") and not cd.is_open("")
+
+
+@pytest.mark.parametrize("module", fc.RETIRED_MODULES)
+def test_a_declaration_of_a_retired_module_never_applies(module: str) -> None:
+    """A ticket field, a kind or a child-id scheme a retired module declares never applies, whatever its line says;
+    an installed layer's still applies while it is declared."""
+    import ticket_schema
+
+    assert not ticket_schema.applies(module, {module: "on"})
+    assert not ticket_schema.applies(module, {})
+    assert ticket_schema.applies("ai-studio", {})
+
+
+# ---- journal-midnight (#315): a branch's commit adds a section to a journal file dated before its UTC day; a warning
+MIDNIGHT_FILE = "Docs/journal/2026-10/2026-10-04-ada-2200.md"
+MIDNIGHT_TEXT = "# 2026-10-04, ada\n\n**Summary:** Evening.\n\n### The first entry\n\n**By:** @ada\n\nSome wrok done.\n"
+
+
+def _midnight_commit(root: Path, when: str, message: str = "work") -> None:
+    """Stage everything and commit it with ``when`` (ISO 8601, with its offset) as the committer's and author's date."""
+    env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+    for args in (("add", "-A"), ("commit", "-q", "-m", message)):
+        subprocess.run(
+            ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-C", str(root), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+
+def _midnight_repo(tmp_path: Path) -> Path:
+    """A repository whose default branch has the evening's journal file, and a branch ``work`` checked out on it."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    files = base_files()
+    files[MIDNIGHT_FILE] = MIDNIGHT_TEXT
+    root = write_repo(tmp_path / "repo", files)
+    _git(root, "init", "-q", "-b", "main")
+    _midnight_commit(root, "2026-10-04T22:00:00+00:00", "the evening")
+    _git(root, "checkout", "-q", "-b", "work")
+    return root
+
+
+def _midnight(root: Path) -> list[str]:
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    return cd.journal_midnight(cd.load_context(root), base, cd.run_git)
+
+
+def _append(root: Path, text: str, rel: str = MIDNIGHT_FILE) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    path.write_text(old + text, encoding="utf-8", newline="\n")
+
+
+@pytest.mark.parametrize(
+    "when",
+    [
+        "2026-10-05T00:30:00+00:00",  # half past midnight UTC
+        "2026-10-04T19:30:00-05:00",  # the same moment, an evening west of UTC: still the next UTC day
+    ],
+)
+def test_a_section_added_after_midnight_utc_to_the_day_befores_file_is_warned(tmp_path: Path, when: str) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### After midnight\n\n**By:** @ada\n\nMore.\n")
+    _midnight_commit(root, when)
+    out = _midnight(root)
+    assert len(out) == 1, out
+    assert out[0].startswith(f"journal-midnight: warning: {MIDNIGHT_FILE}: commit ")
+    assert "on 2026-10-05 (UTC) adds the section `After midnight` to the file for 2026-10-04" in out[0]
+    assert "`**Continued in:**`" in out[0] and "`**Preceded by:**`" in out[0]
+
+
+@pytest.mark.parametrize(
+    ("change", "why"),
+    [
+        ("continued", "the Continued in: line the rule itself asks for"),
+        ("typo", "a fix inside a section that is there already"),
+        ("retitled", "a heading reworded: one section out, one in"),
+        ("before", "a section added before midnight UTC"),
+        ("new-day", "a section in the new day's own file"),
+        ("readme", "a file in the journal that is no session file"),
+    ],
+)
+def test_what_is_not_a_new_section_after_midnight_is_not_warned(tmp_path: Path, change: str, why: str) -> None:
+    root = _midnight_repo(tmp_path)
+    path = root / MIDNIGHT_FILE
+    when = "2026-10-05T00:30:00+00:00"
+    if change == "continued":
+        _append(root, "\n**Continued in:** [the next day](2026-10-05-ada-0030.md)\n")
+    elif change == "typo":
+        path.write_text(MIDNIGHT_TEXT.replace("wrok", "work"), encoding="utf-8", newline="\n")
+    elif change == "retitled":
+        path.write_text(
+            MIDNIGHT_TEXT.replace("The first entry", "The first entry, renamed"), encoding="utf-8", newline="\n"
+        )
+    elif change == "before":
+        _append(root, "\n### Before midnight\n\nMore.\n")
+        when = "2026-10-04T23:50:00+00:00"
+    elif change == "new-day":
+        _append(
+            root, "# 2026-10-05, ada\n\n### After midnight\n\nMore.\n", "Docs/journal/2026-10/2026-10-05-ada-0030.md"
+        )
+    else:
+        _append(root, "\n### A heading in the journal's README\n", "Docs/journal/README.md")
+    _midnight_commit(root, when)
+    assert _midnight(root) == [], why
+
+
+def test_a_heading_shaped_line_in_a_diffs_content_is_not_read_as_its_header(tmp_path: Path) -> None:
+    """An added line ``++ b/<an older file>`` shows in the diff as ``+++ b/...``: it is content, and the file the
+    section goes to is still the one the diff's header named."""
+    root = _midnight_repo(tmp_path)
+    _append(
+        root,
+        "++ b/Docs/journal/2026-10/2026-10-01-ada-0000.md\n### Today's own\n",
+        "Docs/journal/2026-10/2026-10-05-ada-0030.md",
+    )
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert _midnight(root) == []
+
+
+def test_journal_midnight_reads_only_the_branchs_own_commits_and_not_merges(tmp_path: Path) -> None:
+    root = _midnight_repo(tmp_path)
+    _git(root, "checkout", "-q", "main")  # the default branch's late section is not this branch's to answer
+    _append(root, "\n### Late, on main\n")
+    _midnight_commit(root, "2026-10-05T01:00:00+00:00", "late on main")
+    _git(root, "checkout", "-q", "work")
+    env = {
+        **os.environ,
+        "GIT_COMMITTER_DATE": "2026-10-05T02:00:00+00:00",
+        "GIT_AUTHOR_DATE": "2026-10-05T02:00:00+00:00",
+    }
+    subprocess.run(
+        [
+            "git",
+            "-c",
+            "user.name=Ada",
+            "-c",
+            "user.email=ada@example.com",
+            "-C",
+            str(root),
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "merge main",
+            "main",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert _midnight(root) == []
+
+
+def test_journal_midnight_says_it_could_not_tell_and_stands_down(tmp_path: Path) -> None:
+    plain = write_repo(tmp_path / "plain", base_files())  # no git repository
+    out = cd.journal_midnight(cd.load_context(plain), cd.Base(None, f"{plain} is not a git work tree"), cd.run_git)
+    assert out == [f"journal-midnight: skipped: could not tell: {plain} is not a git work tree"]
+
+    root = _midnight_repo(tmp_path)
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+
+    def refused(argv: list[str]) -> tuple[int, str, str]:
+        return 128, "", "fatal: refused"
+
+    out = cd.journal_midnight(cd.load_context(root), base, refused)
+    assert len(out) == 1 and out[0].startswith("journal-midnight: skipped: could not tell: git log failed (exit 128)")
+
+    def missing(argv: list[str]) -> tuple[int, str, str]:
+        raise FileNotFoundError("git")
+
+    out = cd.journal_midnight(cd.load_context(root), base, missing)
+    assert len(out) == 1 and out[0].startswith("journal-midnight: skipped: could not tell: git could not be run")
+
+
+def test_journal_midnight_is_silent_with_the_journal_module_off(tmp_path: Path) -> None:
+    root = _midnight_repo(tmp_path)
+    (root / "framework.toml").write_text(toml(journal="off"), encoding="utf-8", newline="\n")
+    _append(root, "\n### After midnight\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert _midnight(root) == []
+
+
+def test_the_docs_check_prints_the_midnight_warning_and_still_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### After midnight\n\n**By:** @ada\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 0
+    out = capsys.readouterr().out
+    assert f"journal-midnight: warning: {MIDNIGHT_FILE}: commit " in out and "no drift" in out
+
+
+def _midnight_repo_in(tmp_path: Path, journal_dir: str, text: str = MIDNIGHT_TEXT) -> tuple[Path, str]:
+    """``_midnight_repo`` with the journal in ``journal_dir`` (named in ``framework.toml``); returns the root and the
+    evening's file."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    rel = f"{journal_dir}/2026-10/2026-10-04-ada-2200.md"
+    files = base_files()
+    files[rel] = text
+    root = write_repo(tmp_path / "repo", files, framework=toml(extra=f'[docs]\njournal_dir = "{journal_dir}"\n'))
+    _git(root, "init", "-q", "-b", "main")
+    _midnight_commit(root, "2026-10-04T22:00:00+00:00", "the evening")
+    _git(root, "checkout", "-q", "-b", "work")
+    return root, rel
+
+
+@pytest.mark.parametrize("journal_dir", ["Docs/my journal", "Docs/jöurnal"])
+def test_a_journal_whose_path_git_writes_with_a_tab_or_unquoted_is_read(tmp_path: Path, journal_dir: str) -> None:
+    """git ends a ``+++`` line with a tab when the path holds a space; a non-ASCII path is written unquoted (the log
+    pins ``core.quotepath=false``). Either way the section after midnight is warned."""
+    root, rel = _midnight_repo_in(tmp_path, journal_dir)
+    _append(root, "\n### After midnight\n\nMore.\n", rel)
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and out[0].startswith(f"journal-midnight: warning: {rel}: commit "), out
+
+
+def test_a_path_git_quotes_is_unquoted() -> None:
+    """A path git C-quotes (octal bytes, escaped quotes and backslashes) is read as the path it names."""
+    rel = "Docs/journal/2026-10/2026-10-04-ada-2200.md"
+    quoted = '"b/Docs/j\\303\\266urnal/2026-10/2026-10-04-ada-2200.md"'
+    patch = [
+        "diff --git a/x b/x",
+        f"--- {quoted.replace('b/', 'a/', 1)}",
+        f"+++ {quoted}",
+        "@@ -11,0 +12,2 @@",
+        "+",
+        "+### After midnight",
+    ]
+    log = "\0" + "abc123 1791160200\n" + "\n".join(patch) + "\n"  # 2026-10-05 00:30 UTC
+    crossings = cd.midnight_crossings(log, "Docs/jöurnal")
+    assert [(c.rel, c.titles) for c in crossings] == [(rel.replace("journal", "jöurnal"), ("After midnight",))]
+    assert cd.unquote_git_path('"a\\"b\\\\c\\td"') == 'a"b\\c\td'
+    assert cd.unquote_git_path("plain/path.md") == "plain/path.md"
+
+
+@pytest.mark.parametrize(
+    ("text", "added"),
+    [
+        (MIDNIGHT_TEXT, "\n```markdown\n### Not a section, an example\n```\n"),  # a fence the commit adds
+        (MIDNIGHT_TEXT + "\n```text\nA line.\n```\n", None),  # a heading put inside a fence the file already has
+    ],
+)
+def test_a_heading_inside_a_fence_is_not_a_section(tmp_path: Path, text: str, added: str | None) -> None:
+    root, rel = _midnight_repo_in(tmp_path, "Docs/journal", text)
+    path = root / rel
+    if added is not None:
+        _append(root, added, rel)
+    else:
+        path.write_text(text.replace("A line.\n", "A line.\n### Inside the fence\n"), encoding="utf-8", newline="\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert _midnight(root) == []
+
+
+def _fake_git(log: str) -> Callable[[list[str]], tuple[int, str, str]]:
+    """A git that answers the midnight log with ``log``, and a file at any commit with the evening's file plus a
+    section at line 11, outside any fence."""
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        return (0, log, "") if "log" in argv else (0, MIDNIGHT_TEXT + "\n### A section\n", "")
+
+    return run
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        "abc123 253402300800",  # 10000-01-01: past what a datetime holds
+        "abc123 99999999999999999999",  # past what the platform's time functions take
+        "abc123 -99999999999999",  # far before the epoch
+        "garbage",  # no timestamp at all
+        "abc123 12x",  # not a number
+    ],
+)
+def test_a_record_that_cannot_be_read_is_could_not_tell_and_never_a_crash(tmp_path: Path, record: str) -> None:
+    root = _midnight_repo(tmp_path)
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    patch = f"diff --git a/x b/x\n--- a/{MIDNIGHT_FILE}\n+++ b/{MIDNIGHT_FILE}\n@@ -9,0 +10,2 @@\n+\n+### A section\n"
+    good = "\0" + "def456 1791160200\n" + patch  # a readable record beside it is still read
+    out = cd.journal_midnight(cd.load_context(root), base, _fake_git("\0" + record + "\n" + patch + good))
+    assert out[-1] == "journal-midnight: could not tell: 1 record(s) of the git log unreadable", out
+    assert len(out) == 2 and out[0].startswith(f"journal-midnight: warning: {MIDNIGHT_FILE}: commit def456 "), out
+
+
+def test_the_docs_check_survives_a_commit_dated_past_year_9999(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### Far in the future\n")
+    _midnight_commit(root, "@253402300800 +0000")
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 0
+    assert "journal-midnight: could not tell: 1 record(s) of the git log unreadable" in capsys.readouterr().out
+
+
+def _cat_file_failing(
+    fail: Callable[[list[str]], tuple[int, str, str]], times: int | None = None
+) -> Callable[[list[str]], tuple[int, str, str]]:
+    """A git that answers from the real git, except the first ``times`` ``cat-file`` calls (all, when ``None``), which
+    ``fail`` answers."""
+    seen: list[list[str]] = []
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "cat-file" in argv:
+            seen.append(argv)
+            if times is None or len(seen) <= times:
+                return fail(argv)
+        return cd.run_git(argv)
+
+    return run
+
+
+def _cat_file_exits_128(argv: list[str]) -> tuple[int, str, str]:
+    return 128, "", "fatal: bad object"
+
+
+def _cat_file_times_out(argv: list[str]) -> tuple[int, str, str]:
+    raise TimeoutError("git did not answer in 60 s")
+
+
+def _cat_file_cannot_run(argv: list[str]) -> tuple[int, str, str]:
+    raise PermissionError("git")
+
+
+@pytest.mark.parametrize(
+    "fail", [_cat_file_exits_128, _cat_file_times_out, _cat_file_cannot_run], ids=["exit-128", "timeout", "oserror"]
+)
+def test_a_file_git_cannot_read_is_could_not_tell_and_no_warning(
+    tmp_path: Path, fail: Callable[[list[str]], tuple[int, str, str]]
+) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### After midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    out = cd.journal_midnight(cd.load_context(root), base, _cat_file_failing(fail))
+    assert out == ["journal-midnight: could not tell: 1 record(s) of the git log unreadable"]
+
+
+def test_a_read_that_fails_once_leaves_the_other_commit_warned(tmp_path: Path) -> None:
+    """git log lists the newest commit first, so the read that fails is the second section's."""
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### First after midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    _append(root, "\n### Second after midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:40:00+00:00")
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    out = cd.journal_midnight(cd.load_context(root), base, _cat_file_failing(_cat_file_exits_128, times=1))
+    assert len(out) == 2, out
+    assert out[0].startswith(f"journal-midnight: warning: {MIDNIGHT_FILE}: commit "), out
+    assert "`First after midnight`" in out[0], out
+    assert out[1] == "journal-midnight: could not tell: 1 record(s) of the git log unreadable"
+
+
+def test_a_section_added_while_a_fenced_example_is_removed_is_warned(tmp_path: Path) -> None:
+    """The fenced example was never a section, so taking it out does not cancel the real one put in."""
+    root, rel = _midnight_repo_in(tmp_path, "Docs/journal", MIDNIGHT_TEXT + "\n```markdown\n### An example\n```\n")
+    (root / rel).write_text(MIDNIGHT_TEXT + "\n### After midnight\n\nMore.\n", encoding="utf-8", newline="\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and "adds the section `After midnight` to" in out[0], out
+
+
+def test_a_heading_inside_an_html_comment_is_not_a_section(tmp_path: Path) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n<!--\n### Commented out\n-->\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert _midnight(root) == []
+
+
+def test_a_section_added_while_a_commented_heading_is_removed_is_warned(tmp_path: Path) -> None:
+    root, rel = _midnight_repo_in(tmp_path, "Docs/journal", MIDNIGHT_TEXT + "\n<!--\n### An old note\n-->\n")
+    (root / rel).write_text(MIDNIGHT_TEXT + "\n### After midnight\n\nMore.\n", encoding="utf-8", newline="\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and "adds the section `After midnight` to" in out[0], out
+
+
+MIDNIGHT_MOVED = "Docs/journal/2026-10/2026-10-04-ada-2201.md"
+
+
+def test_a_session_file_moved_after_midnight_is_not_warned(tmp_path: Path) -> None:
+    """A move with ``git mv`` adds no section: git reads it as a rename, not as a new file of the same lines."""
+    root = _midnight_repo(tmp_path)
+    _git(root, "mv", MIDNIGHT_FILE, MIDNIGHT_MOVED)
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    assert _midnight(root) == []
+
+
+def test_a_moved_session_file_with_a_new_section_is_warned_for_that_section_only(tmp_path: Path) -> None:
+    root = _midnight_repo(tmp_path)
+    _git(root, "mv", MIDNIGHT_FILE, MIDNIGHT_MOVED)
+    _append(root, "\n### After midnight\n\nMore.\n", MIDNIGHT_MOVED)
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and out[0].startswith(f"journal-midnight: warning: {MIDNIGHT_MOVED}: commit "), out
+    assert "adds the section `After midnight` to" in out[0], out
+
+
+def test_a_heading_a_moved_file_lost_is_judged_on_the_file_at_its_old_path(tmp_path: Path) -> None:
+    """A reworded heading in a moved file is read on the parent at the old path: a read at the new path, where the
+    parent has nothing, would make the record unreadable."""
+    root = _midnight_repo(tmp_path)
+    _git(root, "mv", MIDNIGHT_FILE, MIDNIGHT_MOVED)
+    text = MIDNIGHT_TEXT.replace("The first entry", "The first entry, renamed")
+    (root / MIDNIGHT_MOVED).write_text(text + "\n### After midnight\n\nMore.\n", encoding="utf-8", newline="\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and out[0].startswith(f"journal-midnight: warning: {MIDNIGHT_MOVED}: commit "), out
+
+
+def test_a_lone_carriage_return_does_not_shift_the_lines_judged(tmp_path: Path) -> None:
+    """git numbers lines by ``\\n`` alone; a lone ``\\r`` earlier in the file must not move the section after a
+    closing fence onto the fence's number."""
+    text = MIDNIGHT_TEXT + "a\rb\n\n```\ncode\n```\n"
+    root, rel = _midnight_repo_in(tmp_path, "Docs/journal", text)
+    (root / rel).write_bytes((text + "### After midnight\n").encode("utf-8"))
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    out = _midnight(root)
+    assert len(out) == 1 and "adds the section `After midnight` to" in out[0], out
+
+
+def test_run_git_keeps_a_lone_carriage_return(tmp_path: Path) -> None:
+    root = _midnight_repo(tmp_path)
+    (root / MIDNIGHT_FILE).write_bytes(b"a\rb\r\nc\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    code, text, _ = cd.run_git(["git", "-C", str(root), "cat-file", "blob", f"HEAD:{MIDNIGHT_FILE}"])
+    assert (code, text) == (0, "a\rb\nc\n")
+
+
+def test_journal_midnight_logs_what_it_read(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### After midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    _append(root, "\nA fix inside the section.\n")
+    _midnight_commit(root, "2026-10-05T00:40:00+00:00")
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        cd.journal_midnight(cd.load_context(root), base, cd.run_git)
+    assert f"journal-midnight: read 2 commit(s) from {base.ref}..HEAD: 1 candidate(s), 1 warned, 0 unreadable" in (
+        caplog.text
+    )
+
+
+def test_context_lines_a_git_diff_opts_asks_for_keep_the_line_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``GIT_DIFF_OPTS`` outranks the log's ``--unified=0``: the hunks then carry context lines, which still count on
+    both sides, so the section is judged at its own line."""
+    root = _midnight_repo(tmp_path)
+    _append(root, "\n### After midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=5")
+    out = _midnight(root)
+    assert len(out) == 1 and "adds the section `After midnight` to" in out[0], out
+
+
+def test_an_empty_context_line_git_prints_bare_keeps_the_line_numbers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With ``diff.suppressBlankEmpty`` git prints an empty context line as an empty line, not a space. The log pins
+    the setting off, and the parser counts a bare empty line inside a hunk as context either way."""
+    root = _midnight_repo(tmp_path)
+    _git(root, "config", "diff.suppressBlankEmpty", "true")
+    _append(root, "\n### After midnight\n\nMore.\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    monkeypatch.setenv("GIT_DIFF_OPTS", "--unified=8")
+    out = _midnight(root)
+    assert len(out) == 1 and "adds the section `After midnight` to" in out[0], out
+    patch = [  # the same change as git prints it with the setting on: the empty context lines are bare
+        "diff --git a/x b/x",
+        f"--- a/{MIDNIGHT_FILE}",
+        f"+++ b/{MIDNIGHT_FILE}",
+        "@@ -1,9 +1,13 @@",
+        " # 2026-10-04, ada",
+        "",
+        " **Summary:** Evening.",
+        "",
+        " ### The first entry",
+        "",
+        " **By:** @ada",
+        "",
+        " Some wrok done.",
+        "+",
+        "+### After midnight",
+        "+",
+        "+More.",
+    ]
+    log = "\0" + "abc123 1791160200\n\n" + "\n".join(patch) + "\n"  # 2026-10-05 00:30 UTC
+
+    def read(rev: str, rel: str) -> str | None:
+        return MIDNIGHT_TEXT + "\n### After midnight\n\nMore.\n"
+
+    crossings = cd.midnight_crossings(log, "Docs/journal", read)
+    assert [c.titles for c in crossings] == [("After midnight",)]
+
+
+def test_a_parent_file_git_cannot_read_is_could_not_tell_and_no_warning(tmp_path: Path) -> None:
+    """A commit that both adds and removes a heading reads the file on each side; the parent's read failing alone
+    makes the record unreadable, never a warning on half the evidence."""
+    root = _midnight_repo(tmp_path)
+    text = MIDNIGHT_TEXT.replace("The first entry", "The first entry, renamed")
+    (root / MIDNIGHT_FILE).write_text(text + "\n### After midnight\n\nMore.\n", encoding="utf-8", newline="\n")
+    _midnight_commit(root, "2026-10-05T00:30:00+00:00")
+    base = cd.read_base(root, "Docs/plan/board", {"GITHUB_BASE_REF": ""}, cd.run_git)
+    seen: list[str] = []
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "cat-file" in argv:
+            seen.append(argv[-1])
+            if "^:" in argv[-1]:
+                return 128, "", "fatal: bad object"
+        return cd.run_git(argv)
+
+    out = cd.journal_midnight(cd.load_context(root), base, run)
+    assert out == ["journal-midnight: could not tell: 1 record(s) of the git log unreadable"]
+    assert len(seen) == 2 and sum("^:" in rev for rev in seen) == 1, seen

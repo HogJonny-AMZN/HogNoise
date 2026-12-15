@@ -10,6 +10,7 @@ import dataclasses
 import errno
 import json
 import os
+import stat
 import sys
 import tomllib
 from pathlib import Path
@@ -1819,6 +1820,148 @@ def test_the_list_form_a_person_would_write_from_the_issue_is_told_the_table_for
     assert "[[layers.accepted_rings]]" in str(error)
 
 
+# --------------------------------------------------------------------------- the [[merge_policy]] tables
+def _policy(**changes: object) -> dict:
+    policy = {
+        "who": "coordinator",
+        "module": "ai-studio",
+        "when": "its review passed and the gate's sign-off is on the pull request",
+        "reason": "the ai-studio's coordinator merges after Testing's PASS",
+    }
+    policy.update(changes)
+    return {key: value for key, value in policy.items() if value is not None}
+
+
+def test_a_valid_merge_policy_loads_and_round_trips(framework_data: dict) -> None:
+    framework_data["merge_policy"] = [_policy(), _policy(who="release-bot", module="journal", when="a tag", reason="r")]
+    config = fc.parse_framework(framework_data)
+    assert config.merge_policy == (
+        fc.MergePolicy(
+            "coordinator",
+            "ai-studio",
+            "its review passed and the gate's sign-off is on the pull request",
+            "the ai-studio's coordinator merges after Testing's PASS",
+        ),
+        fc.MergePolicy("release-bot", "journal", "a tag", "r"),
+    )
+    text = fc.dump_framework(config)
+    assert text.count("[[merge_policy]]") == 2
+    assert fc.parse_framework_text(text) == config
+
+
+def test_no_merge_policy_is_the_default_and_writes_nothing(framework_data: dict) -> None:
+    config = fc.parse_framework(framework_data)
+    assert config.merge_policy == ()
+    assert fc.merge_policy_in_force(config) == ()
+    assert "merge_policy" not in fc.dump_framework(config)
+
+
+@pytest.mark.parametrize("key", ["who", "module", "when", "reason"])
+def test_each_missing_merge_policy_key_is_refused_naming_it(framework_data: dict, key: str) -> None:
+    framework_data["merge_policy"] = [_policy(**{key: None})]
+    error = _refused(fc.parse_framework, framework_data, f"merge_policy[0].{key}")
+    assert "is required" in str(error)
+
+
+@pytest.mark.parametrize("key", ["who", "module", "when", "reason"])
+@pytest.mark.parametrize("value", [7, "", "  ", "two\nlines", ["coordinator"]])
+def test_each_merge_policy_key_that_is_not_one_line_of_text_is_refused_naming_it(
+    framework_data: dict, key: str, value: object
+) -> None:
+    framework_data["merge_policy"] = [_policy(**{key: value})]
+    _refused(fc.parse_framework, framework_data, f"merge_policy[0].{key}")
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("who", "the coordinator"), ("who", "-coordinator"), ("module", "AI Studio"), ("module", "ai_studio")],
+)
+def test_a_merge_policy_name_that_is_not_a_name_is_refused(framework_data: dict, key: str, value: str) -> None:
+    framework_data["merge_policy"] = [_policy(**{key: value})]
+    _refused(fc.parse_framework, framework_data, f"merge_policy[0].{key}")
+
+
+def test_a_merge_policy_with_an_unknown_key_is_refused_naming_it(framework_data: dict) -> None:
+    framework_data["merge_policy"] = [_policy(whom="coordinator")]
+    error = _refused(fc.parse_framework, framework_data, "merge_policy[0].whom")
+    assert "who, module, when, reason" in str(error)
+
+
+def test_one_agent_has_one_merge_policy(framework_data: dict) -> None:
+    framework_data["merge_policy"] = [_policy(), _policy(who="Coordinator", module="journal")]
+    error = _refused(fc.parse_framework, framework_data, "merge_policy[1].who")
+    assert "twice" in str(error)
+
+
+@pytest.mark.parametrize("module", fc.RETIRED_MODULES)
+def test_a_merge_policy_naming_a_retired_module_is_refused(framework_data: dict, module: str) -> None:
+    """A retired module is no template module, so its name would read as an installed layer's, in force while
+    declared, and lift the merge deny. It is refused, naming the module, even with the module's line still there."""
+    framework_data["modules"][module] = "off"
+    framework_data["merge_policy"] = [_policy(module=module)]
+    error = _refused(fc.parse_framework, framework_data, "merge_policy[0].module")
+    assert f"the retired module '{module}'" in str(error)
+
+
+@pytest.mark.parametrize(("value", "field"), [({"who": "x"}, "merge_policy"), (["coordinator"], "merge_policy[0]")])
+def test_a_merge_policy_that_is_not_a_list_of_tables_is_refused(
+    framework_data: dict, value: object, field: str
+) -> None:
+    framework_data["merge_policy"] = value
+    error = _refused(fc.parse_framework, framework_data, field)
+    assert "[[merge_policy]]" in str(error)
+
+
+def test_a_template_module_s_policy_is_in_force_only_while_the_module_is_on(framework_data: dict) -> None:
+    framework_data["merge_policy"] = [
+        _policy(who="journal-bot", module="journal"),  # on
+        _policy(who="devblog-bot", module="devblog"),  # off
+        _policy(who="ux-bot", module="ux"),  # planned
+        _policy(who="coordinator", module="ai-studio"),  # an installed layer: in force while declared
+    ]
+    config = fc.parse_framework(framework_data)
+    assert [p.who for p in fc.merge_policy_in_force(config)] == ["journal-bot", "coordinator"]
+    assert [p.who for p in fc.merge_policy_not_in_force(config)] == ["devblog-bot", "ux-bot"]
+    assert fc.may_merge(config, "coordinator") == config.merge_policy[3]
+    assert fc.may_merge(config, "Coordinator") == config.merge_policy[3]  # names compare as the roster's do
+    assert fc.may_merge(config, "devblog-bot") is None and fc.may_merge(config, "someone") is None
+
+
+def test_the_merge_policy_command_prints_who_may_merge_and_when(
+    tmp_path: Path, framework_data: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    framework_data["merge_policy"] = [_policy(), _policy(who="devblog-bot", module="devblog", when="never", reason="r")]
+    path = tmp_path / "framework.toml"
+    path.write_text(_toml_text(framework_data), encoding="utf-8")
+    assert fc.main(["merge-policy", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "coordinator may merge (the installed layer 'ai-studio')" in out
+    assert "when: its review passed and the gate's sign-off is on the pull request" in out
+    assert "reason: the ai-studio's coordinator merges after Testing's PASS" in out
+    assert "not in force: devblog-bot (the template module 'devblog' is off)" in out
+    assert "a person on the roster may merge anything; no other agent merges" in out
+
+
+def test_the_merge_policy_command_says_when_none_is_declared(
+    tmp_path: Path, framework_data: dict, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "framework.toml"
+    path.write_text(_toml_text(framework_data), encoding="utf-8")
+    assert fc.main(["merge-policy", str(path)]) == 0
+    assert "none declared, so no agent merges; a person on the roster may merge anything" in capsys.readouterr().out
+
+
+def test_the_merge_policy_command_refuses_a_bad_file_and_a_bad_call(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bad = tmp_path / "framework.toml"
+    bad.write_text("[framework]\n", encoding="utf-8")
+    assert fc.main(["merge-policy", str(bad)]) == 1
+    assert "framework.toml" in capsys.readouterr().err
+    assert fc.main(["merge-policy", str(bad), str(bad)]) == 2
+    assert "usage" in capsys.readouterr().err
+
+
 # --------------------------------------------------------------------------- checks.journal_rules_from
 def test_the_journal_rules_day_is_optional_and_absent_by_default(framework_data: dict) -> None:
     config = fc.parse_framework(framework_data)
@@ -1981,3 +2124,161 @@ def test_the_day_after_a_day(day: str, after: str) -> None:
 def test_the_day_after_what_has_none_is_a_value_error(day: str) -> None:
     with pytest.raises(ValueError):
         fc.day_after(day)
+
+
+# --------------------------------------------------------------------------- checks.stream_rules_from
+STREAM_RULES_WORDS = 'must be a quoted day, "YYYY-MM-DD", or "off"'
+
+
+def test_the_stream_rules_day_is_optional_and_absent_by_default(framework_data: dict) -> None:
+    config = fc.parse_framework(framework_data)
+    assert config.stream_rules_from is None
+    assert "stream_rules_from" not in fc.dump_framework(config)
+
+
+@pytest.mark.parametrize("value", ["2026-12-12", "2024-02-29", "off"])
+def test_the_stream_rules_day_is_a_day_or_off_and_round_trips(value: str, framework_data: dict) -> None:
+    assert fc.STREAM_RULES_OFF == "off"
+    framework_data["checks"]["stream_rules_from"] = value
+    config = fc.parse_framework(framework_data)
+    assert config.stream_rules_from == value
+    text = fc.dump_framework(config)
+    assert f'handoff_max_lines = 150\nstream_rules_from = "{value}"\n' in text
+    assert fc.parse_framework_text(text) == config
+
+
+def test_the_stream_rules_day_is_written_after_the_journal_rules_day_and_both_round_trip(framework_data: dict) -> None:
+    framework_data["checks"]["journal_rules_from"] = "2026-12-10"
+    framework_data["checks"]["stream_rules_from"] = "2026-12-12"
+    config = fc.parse_framework(framework_data)
+    text = fc.dump_framework(config)
+    assert 'journal_rules_from = "2026-12-10"\nstream_rules_from = "2026-12-12"\n' in text
+    assert fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize("bad", ["2026-02-30", "2026-13-01", "OFF", "", 20261212, True, None, ["2026-12-12"]])
+def test_a_stream_rules_day_that_is_neither_is_refused(bad: object, framework_data: dict) -> None:
+    framework_data["checks"]["stream_rules_from"] = bad
+    error = _refused(fc.parse_framework, framework_data, "checks.stream_rules_from")
+    assert error.args[1] == STREAM_RULES_WORDS
+
+
+def test_the_stream_rules_day_needs_no_override(framework_data: dict) -> None:
+    framework_data["checks"]["stream_rules_from"] = "2026-12-12"
+    assert fc.parse_framework(framework_data).overrides == ()
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_with_checks_key_adds_the_stream_rules_day_after_the_journal_rules_day(
+    newline: str, framework_data: dict
+) -> None:
+    framework_data["checks"]["journal_rules_from"] = "2026-12-10"
+    before = _toml(framework_data, newline)
+    after = fc.with_checks_key(before, "stream_rules_from", "2026-12-12")
+    assert after == before.replace(
+        f'journal_rules_from = "2026-12-10"{newline}',
+        f'journal_rules_from = "2026-12-10"{newline}stream_rules_from = "2026-12-12"{newline}',
+    )
+    expected = dataclasses.replace(fc.parse_framework_text(before), stream_rules_from="2026-12-12")
+    assert fc.parse_framework_text(after) == expected
+
+
+def test_with_checks_key_reads_only_its_own_key_as_there_already() -> None:
+    text = '[checks]\nhandoff_max_lines = 150\nstream_rules_from = "off"\n'
+    assert fc.with_checks_key(text, "stream_rules_from", "2026-12-12") is None
+    assert fc.with_checks_key(text, "journal_rules_from", "2026-12-12") == text + 'journal_rules_from = "2026-12-12"\n'
+    assert fc.with_journal_rules_from(text, "2026-12-12") == text + 'journal_rules_from = "2026-12-12"\n'
+
+
+@pytest.mark.parametrize("day", ["off", "2026-02-30", ""])
+def test_with_checks_key_refuses_what_is_not_a_day(day: str) -> None:
+    with pytest.raises(ValueError):
+        fc.with_checks_key("[checks]\nhandoff_max_lines = 150\n", "stream_rules_from", day)
+
+
+# --------------------------------------------------------------------------- [streams] stalled_days
+STALLED_WORDS = "must be a whole number of days from 1 to 365"
+
+
+def test_stalled_days_defaults_to_the_constant_and_writes_no_table(framework_data: dict) -> None:
+    config = fc.parse_framework(framework_data)
+    assert config.stalled_days == fc.DEFAULT_STALLED_DAYS == 2
+    framework_data["streams"] = {"stalled_days": fc.DEFAULT_STALLED_DAYS}
+    assert "[streams]" not in fc.dump_framework(fc.parse_framework(framework_data))
+
+
+@pytest.mark.parametrize("pick", ["low", "high", "seven"])
+def test_stalled_days_within_the_range_pass_and_round_trip(pick: str, framework_data: dict) -> None:
+    low, high = fc.STALLED_DAYS_RANGE  # the limits from the code's constant (P-42)
+    value = {"low": low, "high": high, "seven": 7}[pick]
+    framework_data["streams"] = {"stalled_days": value}
+    config = fc.parse_framework(framework_data)
+    assert config.stalled_days == value
+    text = fc.dump_framework(config)
+    assert f"\n[streams]\nstalled_days = {value}\n" in text
+    assert fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize("bad", ["below", "above", True, "2", 2.0, None, -1])
+def test_stalled_days_out_of_range_or_not_a_whole_number_is_refused(bad: object, framework_data: dict) -> None:
+    low, high = fc.STALLED_DAYS_RANGE  # the limits from the code's constant (P-42)
+    bad = {"below": low - 1, "above": high + 1}.get(bad, bad) if isinstance(bad, str) else bad
+    framework_data["streams"] = {"stalled_days": bad}
+    error = _refused(fc.parse_framework, framework_data, "streams.stalled_days")
+    assert error.args[1] == STALLED_WORDS
+
+
+def test_the_streams_table_takes_no_other_key(framework_data: dict) -> None:
+    framework_data["streams"] = {"stalled_day": 3}
+    _refused(fc.parse_framework, framework_data, "streams.stalled_day")
+
+
+def test_the_streams_range_is_the_one_the_message_names() -> None:
+    assert fc.STALLED_DAYS_RANGE == (1, 365)
+
+
+# --------------------------------------------------------------------------- is_branch_name
+@pytest.mark.parametrize("name", ["feat/x", "main", "feat/work-streams", "a.b/c_d"])
+def test_a_branch_name_git_takes_is_one(name: str) -> None:
+    assert fc.is_branch_name(name) is True
+
+
+@pytest.mark.parametrize(
+    "name", ["-x", "HEAD", "a..b", "a/", "a/.b", "x.lock", "a b", "", "a.", "a//b", "a~b", None, 3]
+)
+def test_what_is_not_a_safe_branch_name_is_not_one(name: object) -> None:
+    assert fc.is_branch_name(name) is False
+
+
+# ---- is_link: a Windows junction on every supported Python (#543)
+@pytest.mark.skipif(sys.platform != "win32", reason="a junction is a Windows folder link")
+@pytest.mark.parametrize("has_is_junction", [True, False])
+def test_a_junction_is_a_link_whether_or_not_python_has_is_junction(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_is_junction: bool
+) -> None:
+    import _winapi  # noqa: PLC0415 - Windows only
+
+    target, folder, link = tmp_path / "target", tmp_path / "folder", tmp_path / "link"
+    target.mkdir()
+    folder.mkdir()
+    _winapi.CreateJunction(str(target), str(link))
+    if not has_is_junction:  # Python 3.11, the floor, has no Path.is_junction
+        for cls in type(link).__mro__:  # wherever this version defines it
+            if "is_junction" in vars(cls):
+                monkeypatch.delattr(cls, "is_junction")
+    assert hasattr(link, "is_junction") is (has_is_junction and sys.version_info >= (3, 12))
+    assert fc.is_link(link) is True
+    assert fc.is_link(folder) is False  # the control: a plain folder is no link
+    assert fc.is_link(tmp_path / "absent") is False
+
+
+def test_where_the_platform_has_no_reparse_tag_constant_a_folder_and_a_file_are_no_link(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #543's review: stat.IO_REPARSE_TAG_MOUNT_POINT is Windows-only, and reading it elsewhere raised AttributeError
+    # on every path that is no symlink. Taken away here, so this runs as Linux and macOS do on every platform.
+    monkeypatch.delattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", raising=False)
+    (tmp_path / "folder").mkdir()
+    (tmp_path / "file.txt").write_text("x\n", encoding="utf-8")
+    assert fc.is_link(tmp_path / "folder") is False
+    assert fc.is_link(tmp_path / "file.txt") is False

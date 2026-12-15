@@ -5,8 +5,9 @@ Package: tools/framework_config
 ``framework.toml`` says which modules are on, which harnesses are enabled, the handoff line limit, where the docs check
 looks (the optional ``[docs]`` table; every key defaults to the framework's own layout), the files the hygiene check
 may find an identifier in (``[[hygiene_allow]]``, each with a reason), the layer rules of ``src/`` (the optional
-``[layers]`` table) and the overrides. ``[docs] records_dirs`` names the folders whose ``.md`` files are records
-(the journal, the plan and the handoffs by default), which ``tools/records_only.py`` reads.
+``[layers]`` table), the overrides, and the merge policy (``[[merge_policy]]``: the agents a repository lets merge, each
+with its condition; ``merge-policy`` prints it). ``[docs] records_dirs`` names the folders whose ``.md`` files are
+records (the journal, the plan and the handoffs by default), which ``tools/records_only.py`` reads.
 ``project.json`` holds a project's values. ``answers.json`` is the initialiser's input and uses the ``project.json``
 schema. Every file is validated on load and every refusal names the field (``ConfigError.field``), so a typo is a
 message and never a silently ignored key. The dumpers validate too: this module never writes a file it would refuse.
@@ -20,6 +21,11 @@ The rules that are choices, not facts, and why:
   the new name form and the intent lines, or ``"off"``. Absent and ``off`` both leave the rules silent; they differ
   in that an update adds a day where there is no key and the journal module is on, and leaves ``off`` alone.
   It needs no override: it states when a rule starts, and does not loosen one.
+- ``checks.stream_rules_from`` is read the same way: the day from which ``ticket-stopped`` holds a ticket in flight
+  to its *Where it stopped* section, or ``"off"``. An update adds a day where there is no key, whatever the journal
+  module's state.
+- ``[streams] stalled_days`` is 1 to 365 (default 2): the days a ticket in flight may go without an activity-log line
+  before the view calls it stalled.
 - ``slug`` is lower-case words joined by single hyphens and starts with a letter, so it is a valid package and
   repository name everywhere (a leading digit is refused although PEP 508 allows it).
 - ``owner.email`` is ``local@domain.tld`` over ASCII letters, digits and ``._%+-``; no ``<>,;"'`` or spaces, because the
@@ -55,8 +61,8 @@ from typing import Any
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_config"
-__version__ = "0.8.0"
-__updated__ = "2026-12-06"
+__version__ = "0.10.2"
+__updated__ = "2026-12-13"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 MODULES = (
@@ -82,6 +88,14 @@ OPTIONAL_MODULES = ("process-map", "payload-suite")
 RETIRED_MODULES = ("lanes", "branch-ownership")
 MODULE_STATES = ("on", "off", "planned")
 HARNESSES = ("claude", "gemini", "copilot", "codex", "cursor")
+#: Each harness's command line, by its key: what ``make doctor`` and ``init new`` ask for ``--version``.
+HARNESS_CLIS = {
+    "claude": "claude",
+    "gemini": "gemini",
+    "copilot": "copilot",
+    "codex": "codex",
+    "cursor": "cursor-agent",
+}
 DEFAULT_HANDOFF_MAX_LINES = 150
 HANDOFF_LIMIT_RANGE = (20, 1000)
 #: How long a repository may stay behind the template's latest release before ``framework_sync.py --upstream`` fails.
@@ -91,6 +105,12 @@ HANDOFF_OVERRIDE_TARGET = "handoff_max_lines"
 #: ``checks.journal_rules_from`` switched off by a word: the journal's intent rules are silent, and an update that
 #: would add a day where there is no key leaves this line alone.
 JOURNAL_RULES_OFF = "off"
+#: ``checks.stream_rules_from`` switched off by the same word: ``ticket-stopped`` is silent, and an update leaves it.
+STREAM_RULES_OFF = "off"
+#: ``[streams] stalled_days``: how many days a ticket in flight may go without an activity-log line before it is
+#: stalled; and the range a repository may set.
+DEFAULT_STALLED_DAYS = 2
+STALLED_DAYS_RANGE = (1, 365)
 _DAY_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 _SEMVER_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -107,10 +127,19 @@ LOGIN_PATTERN = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"  # a GitHub login: no leading,
 LOGIN_MAX = 39  # and no more characters than this; the docs check builds its own patterns from these two
 _LOGIN_RE = re.compile(LOGIN_PATTERN)
 PERSON_ROLES = ("owner", "contributor")
+MERGE_POLICY_KEYS = ("who", "module", "when", "reason")
+_AGENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # an agent's name as a harness or a layer writes it
 _NAME_FORBIDDEN = "<>"
 _ROOT = "<root>"
 _FILE = "<file>"
 _NAME_MAX = 80
+#: Tables ``tools/ticket_schema.py`` owns and validates (a module's ticket lines, kinds and child id schemes). They are
+#: let through here and not read: an installed layer writes them, and ``dump_framework`` does not carry them.
+TICKET_TABLES = ("ticket_field", "ticket_kind", "child_ids")
+#: The table ``tools/doctor.py`` owns and validates (a module's own machine checks), let through here the same way.
+DOCTOR_TABLES = ("doctor_check",)
+#: Every table another tool owns: accepted at the root of ``framework.toml``, validated by its owner.
+OWNED_TABLES = (*TICKET_TABLES, *DOCTOR_TABLES)
 
 
 class ConfigError(Exception):
@@ -163,6 +192,18 @@ class Person:
     name: str
     role: str
     emails: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class MergePolicy:
+    """An agent the repository lets merge, as a declared exception to "an agent never merges": ``who`` (the agent's
+    name), ``module`` (a template module, the policy applying only while it is on, or an installed layer such as the
+    ai-studio, applying while declared), ``when`` (the condition, in prose) and ``reason``."""
+
+    who: str
+    module: str
+    when: str
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -223,8 +264,13 @@ class FrameworkConfig:
     upstream: str | None = None  # [host/]owner/name of the template this repository came from (``--upstream`` reads it)
     max_age_days: int = DEFAULT_MAX_AGE_DAYS
     people: tuple[Person, ...] = ()  # the [[people]] roster; empty: no roster, so nothing checks authorship
+    merge_policy: tuple[MergePolicy, ...] = ()  # the [[merge_policy]] tables; empty: no agent merges
     #: ``checks.journal_rules_from``: a real ``YYYY-MM-DD`` day, ``JOURNAL_RULES_OFF``, or ``None`` (no key).
     journal_rules_from: str | None = None
+    #: ``checks.stream_rules_from``: a real ``YYYY-MM-DD`` day, ``STREAM_RULES_OFF``, or ``None`` (no key).
+    stream_rules_from: str | None = None
+    #: ``[streams] stalled_days``.
+    stalled_days: int = DEFAULT_STALLED_DAYS
 
 
 @dataclass(frozen=True)
@@ -685,19 +731,24 @@ def path_kind(path: Path) -> str:
 
 def is_link(path: Path) -> bool:
     """A symlink, or a Windows junction, which ``is_symlink()`` does not see and ``os.walk`` follows (out of the
-    repository, or round a loop until the path is too long). ``Path.is_junction`` is Python 3.12 and later; before it,
-    a junction is not recognised. Read with ``lstat()`` here, not ``is_symlink()``, whose answer to a refusal changes
-    between Python versions.
+    repository, or round a loop until the path is too long). ``Path.is_junction`` is Python 3.12 and later, and the
+    floor is 3.11, so the junction is read from the same ``lstat()``: its reparse tag is a mount point (#543). Read
+    with ``lstat()`` here, not ``is_symlink()``, whose answer to a refusal changes between Python versions.
 
     :raises OSError: the entry is there and cannot be read (a folder that can be listed but not searched refuses it on
         POSIX); a path that is not there is no link.
     """
     try:
-        mode = path.lstat().st_mode
+        found = path.lstat()
     except (FileNotFoundError, NotADirectoryError):
         return False
+    if stat.S_ISLNK(found.st_mode):
+        return True
+    mount_point = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", None)  # Windows only: absent on Linux and macOS
+    if mount_point is not None and getattr(found, "st_reparse_tag", None) == mount_point:
+        return True
     is_junction = getattr(path, "is_junction", None)
-    return stat.S_ISLNK(mode) or bool(is_junction is not None and is_junction())
+    return bool(is_junction is not None and is_junction())
 
 
 def _has_python(folder: Path) -> bool:
@@ -873,10 +924,70 @@ def _parse_people(value: Any) -> tuple[Person, ...]:
     return tuple(result)
 
 
+def _parse_merge_policy(value: Any) -> tuple[MergePolicy, ...]:
+    """The ``[[merge_policy]]`` tables: every key required and one line of text, ``who`` an agent's name, ``module`` a
+    module's name (lower-case words joined by hyphens), and one table per agent (names compare ignoring case)."""
+    if not isinstance(value, list):
+        raise ConfigError("merge_policy", "must be a list of tables, each written under [[merge_policy]]")
+    seen: set[str] = set()
+    result: list[MergePolicy] = []
+    for index, item in enumerate(value):
+        field = f"merge_policy[{index}]"
+        if not isinstance(item, dict):
+            raise ConfigError(
+                field, f"must be a table with {', '.join(MERGE_POLICY_KEYS)}, written under [[merge_policy]]"
+            )
+        _table(item, field, MERGE_POLICY_KEYS, MERGE_POLICY_KEYS)
+        who = _text(item["who"], f"{field}.who", "text naming an agent")
+        if not _AGENT_RE.fullmatch(who):
+            raise ConfigError(f"{field}.who", "must be an agent's name: letters, digits, '.', '_' and '-', no spaces")
+        if who.lower() in seen:
+            raise ConfigError(f"{field}.who", f"'{who}' has a merge policy twice: one agent, one condition")
+        seen.add(who.lower())
+        module = _text(item["module"], f"{field}.module", "text naming a module")
+        if module in RETIRED_MODULES:  # no installed layer: read as one, it would lift the merge deny
+            raise ConfigError(
+                f"{field}.module",
+                f"names the retired module '{module}', which can hold no merge policy: name the module or the "
+                "installed layer that does the merging",
+            )
+        if not _SLUG_RE.fullmatch(module):
+            raise ConfigError(
+                f"{field}.module",
+                "must be a module's name, lower-case words joined by hyphens: a template module "
+                f"({', '.join(MODULES)}) or an installed layer's (such as ai-studio)",
+            )
+        when = _text(item["when"], f"{field}.when", "text giving the condition")
+        reason = _text(item["reason"], f"{field}.reason", "text giving the reason")
+        result.append(MergePolicy(who, module, when, reason))
+    return tuple(result)
+
+
+def merge_policy_in_force(config: FrameworkConfig) -> tuple[MergePolicy, ...]:
+    """The merge policies that apply now: a template module's while that module is ``on``, an installed layer's (any
+    other module name) while it is declared. In the order written."""
+    return tuple(p for p in config.merge_policy if p.module not in MODULES or config.modules[p.module] == "on")
+
+
+def merge_policy_not_in_force(config: FrameworkConfig) -> tuple[MergePolicy, ...]:
+    """The merge policies of a template module that is ``off`` or ``planned``: the sync check reports each."""
+    return tuple(p for p in config.merge_policy if p not in merge_policy_in_force(config))
+
+
+def may_merge(config: FrameworkConfig, who: str) -> MergePolicy | None:
+    """The merge policy in force that names the agent ``who`` (ignoring case), or ``None``: then it never merges."""
+    return next((p for p in merge_policy_in_force(config) if p.who.lower() == who.lower()), None)
+
+
 def parse_framework(data: Any) -> FrameworkConfig:
     """Validate the decoded ``framework.toml``; raises ``ConfigError`` naming the first offending field."""
     required = ("framework", "modules", "harnesses", "checks")
-    _table(data, _ROOT, (*required, "docs", "hygiene_allow", "overrides", "layers", "people"), required)
+    _table(
+        data,
+        _ROOT,
+        (*required, "docs", "hygiene_allow", "overrides", "layers", "people", "merge_policy", "streams", *OWNED_TABLES),
+        required,
+    )
 
     framework = _table(
         data["framework"], "framework", ("template_version", "upstream", "max_age_days"), ("template_version",)
@@ -926,7 +1037,12 @@ def parse_framework(data: Any) -> FrameworkConfig:
     if enabled and modules["harness-adapters"] != "on":
         raise ConfigError("harnesses.enabled", "harnesses need the harness-adapters module to be on")
 
-    checks = _table(data["checks"], "checks", ("handoff_max_lines", "journal_rules_from"), ("handoff_max_lines",))
+    checks = _table(
+        data["checks"],
+        "checks",
+        ("handoff_max_lines", "journal_rules_from", "stream_rules_from"),
+        ("handoff_max_lines",),
+    )
     limit = checks["handoff_max_lines"]
     low, high = HANDOFF_LIMIT_RANGE
     if not _is_plain_int(limit) or not low <= limit <= high:
@@ -935,6 +1051,17 @@ def parse_framework(data: Any) -> FrameworkConfig:
     rules_from = checks.get("journal_rules_from")
     if "journal_rules_from" in checks and rules_from != JOURNAL_RULES_OFF and not is_day(rules_from):
         raise ConfigError("checks.journal_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{JOURNAL_RULES_OFF}"')
+    stream_from = checks.get("stream_rules_from")
+    if "stream_rules_from" in checks and stream_from != STREAM_RULES_OFF and not is_day(stream_from):
+        raise ConfigError("checks.stream_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{STREAM_RULES_OFF}"')
+
+    streams = _table(data.get("streams", {}), "streams", ("stalled_days",), ())
+    stalled_days = streams.get("stalled_days", DEFAULT_STALLED_DAYS)
+    stalled_low, stalled_high = STALLED_DAYS_RANGE
+    if not _is_plain_int(stalled_days) or not stalled_low <= stalled_days <= stalled_high:
+        raise ConfigError(
+            "streams.stalled_days", f"must be a whole number of days from {stalled_low} to {stalled_high}"
+        )
 
     overrides = _parse_overrides(data.get("overrides", []))
     if limit != DEFAULT_HANDOFF_MAX_LINES and HANDOFF_OVERRIDE_TARGET not in {o.target for o in overrides}:
@@ -947,6 +1074,7 @@ def parse_framework(data: Any) -> FrameworkConfig:
     hygiene_allow = _parse_hygiene_allow(data.get("hygiene_allow", []))
     layers = parse_layers(data["layers"]) if "layers" in data else None
     people = _parse_people(data["people"]) if "people" in data else ()
+    merge_policy = _parse_merge_policy(data.get("merge_policy", []))
     return FrameworkConfig(
         version,
         modules,
@@ -959,7 +1087,10 @@ def parse_framework(data: Any) -> FrameworkConfig:
         upstream,
         max_age,
         people,
+        merge_policy,
         journal_rules_from=rules_from,
+        stream_rules_from=stream_from,
+        stalled_days=stalled_days,
     )
 
 
@@ -1014,16 +1145,27 @@ def day_after(day: str) -> str:
 _LINE_RE = re.compile(r"[^\n]*\n|[^\n]+")  # a line as TOML has it: ended by a newline and by nothing else
 _ANY_TABLE_RE = re.compile(r"\s*\[")
 _CHECKS_TABLE_RE = re.compile(r"\s*\[\s*checks\s*\]\s*(#.*)?")
-_RULES_KEY_RE = re.compile(r"\s*journal_rules_from\s*=")
+
+
+def _rules_key_re(key: str) -> re.Pattern[str]:
+    return re.compile(rf"\s*{re.escape(key)}\s*=")
 
 
 def with_journal_rules_from(text: str, day: str) -> str | None:
-    """``text`` (a ``framework.toml``) with ``journal_rules_from = "<day>"`` added as the line after the last key line
-    of its ``[checks]`` table, by plain lines: comments, order and line endings kept. A line ends at a newline only
+    """``with_checks_key(text, "journal_rules_from", day)``.
+
+    :raises ValueError: ``day`` is not a real ``YYYY-MM-DD`` day.
+    """
+    return with_checks_key(text, "journal_rules_from", day)
+
+
+def with_checks_key(text: str, key: str, day: str) -> str | None:
+    """``text`` (a ``framework.toml``) with ``<key> = "<day>"`` added as the line after the last key line of its
+    ``[checks]`` table, by plain lines: comments, order and line endings kept. A line ends at a newline only
     (``str.splitlines`` also breaks at U+2028, a form feed and others, which a TOML comment may hold, and what
     follows one would be read as a line of its own). ``None`` when that cannot be
-    done: no ``[checks]`` header on a line of its own, more than one, or the key there already. ``init`` and the
-    update both add the line here; the caller checks that the result parses to what it expects.
+    done: no ``[checks]`` header on a line of its own, more than one, or ``key`` there already. ``init`` and the
+    update both add the day keys here; the caller checks that the result parses to what it expects.
 
     :raises ValueError: ``day`` is not a real ``YYYY-MM-DD`` day.
     """
@@ -1037,14 +1179,15 @@ def with_journal_rules_from(text: str, day: str) -> str | None:
     start = headers[0]
     end = next((i for i in range(start + 1, len(bare)) if _ANY_TABLE_RE.match(bare[i])), len(bare))
     keys = [i for i in range(start + 1, end) if bare[i].strip() and not bare[i].lstrip().startswith("#")]
-    if any(_RULES_KEY_RE.match(bare[i]) for i in keys):
+    key_re = _rules_key_re(key)
+    if any(key_re.match(bare[i]) for i in keys):
         return None
     after = keys[-1] if keys else start
     ending = lines[after][len(bare[after]) :]
     newline = ending or ("\r\n" if "\r\n" in text else "\n")
     if not ending:
         lines[after] += newline
-    lines.insert(after + 1, f"journal_rules_from = {toml_string(day)}{newline}")
+    lines.insert(after + 1, f"{key} = {toml_string(day)}{newline}")
     return "".join(lines)
 
 
@@ -1057,6 +1200,10 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
     }
     if config.journal_rules_from is not None:
         data["checks"]["journal_rules_from"] = config.journal_rules_from
+    if config.stream_rules_from is not None:
+        data["checks"]["stream_rules_from"] = config.stream_rules_from
+    if config.stalled_days != DEFAULT_STALLED_DAYS:
+        data["streams"] = {"stalled_days": config.stalled_days}
     if config.upstream is not None:
         data["framework"]["upstream"] = config.upstream
     if config.max_age_days != DEFAULT_MAX_AGE_DAYS:
@@ -1078,6 +1225,10 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
         data["hygiene_allow"] = [{"path": a.path, "reason": a.reason} for a in config.hygiene_allow]
     if config.overrides:
         data["overrides"] = [{"target": o.target, "reason": o.reason} for o in config.overrides]
+    if config.merge_policy:
+        data["merge_policy"] = [
+            {"who": p.who, "module": p.module, "when": p.when, "reason": p.reason} for p in config.merge_policy
+        ]
     if config.people:
         data["people"] = [
             {"login": p.login, "name": p.name, "role": p.role, **({"emails": list(p.emails)} if p.emails else {})}
@@ -1112,6 +1263,10 @@ def dump_framework(config: FrameworkConfig) -> str:
     lines += [f"handoff_max_lines = {config.handoff_max_lines}"]
     if config.journal_rules_from is not None:
         lines += [f"journal_rules_from = {toml_string(config.journal_rules_from)}"]
+    if config.stream_rules_from is not None:
+        lines += [f"stream_rules_from = {toml_string(config.stream_rules_from)}"]
+    if config.stalled_days != DEFAULT_STALLED_DAYS:
+        lines += ["", "[streams]", f"stalled_days = {config.stalled_days}"]
     changed = _docs_changes(config.docs)
     if changed:
         lines += ["", "[docs]"]
@@ -1147,6 +1302,9 @@ def dump_framework(config: FrameworkConfig) -> str:
     for override in config.overrides:
         lines += ["", "[[overrides]]", f"target = {toml_string(override.target)}"]
         lines += [f"reason = {toml_string(override.reason)}"]
+    for policy in config.merge_policy:
+        lines += ["", "[[merge_policy]]"]
+        lines += [f"{key} = {toml_string(getattr(policy, key))}" for key in MERGE_POLICY_KEYS]
     for person in config.people:
         lines += ["", *dump_person(person).rstrip("\n").split("\n")]  # not splitlines: a name may hold U+2028
     return "\n".join(lines) + "\n"
@@ -1172,19 +1330,26 @@ def _login(value: Any, field: str) -> str:
     return value
 
 
-def _branch(value: Any) -> str:
+def is_branch_name(value: Any) -> bool:
+    """``value`` is a safe git branch name: letters, digits and ``. _ - /`` only, no leading ``-``, not ``HEAD``, no
+    ``..``, no trailing ``.``, and no part that is empty, starts with ``.`` or ends ``.lock``. The default branch's
+    rule, and the rule a ticket's *Where it stopped* ``Line`` names its branch by."""
     if not isinstance(value, str) or not value:
-        raise ConfigError("default_branch", "must be a branch name")
-    parts = value.split("/")
-    bad = (
+        return False
+    return not (
         not _BRANCH_CHARS_RE.fullmatch(value)
         or value[0] in "-"
         or value == "HEAD"
         or ".." in value
         or value.endswith(".")
-        or any(not part or part.startswith(".") or part.endswith(".lock") for part in parts)
+        or any(not part or part.startswith(".") or part.endswith(".lock") for part in value.split("/"))
     )
-    if bad:
+
+
+def _branch(value: Any) -> str:
+    if not isinstance(value, str) or not value:
+        raise ConfigError("default_branch", "must be a branch name")
+    if not is_branch_name(value):
         raise ConfigError(
             "default_branch",
             f"{value!r} is not a safe git branch name (letters, digits and . _ - / only; no empty or dotted parts)",
@@ -1327,10 +1492,53 @@ def load_answers(path: Path) -> ProjectConfig:
     return load_project(path)
 
 
+def merge_policy_report(config: FrameworkConfig, source: str) -> list[str]:
+    """The lines ``merge-policy`` prints: each agent in force with its module, condition and reason, then each policy
+    not in force and why, then the rule for everyone else."""
+    if not config.merge_policy:
+        return [
+            f"merge policy of {source}: none declared, so no agent merges; a person on the roster may merge anything"
+        ]
+    lines = [f"merge policy of {source}:"]
+    for policy in merge_policy_in_force(config):
+        kind = "template module" if policy.module in MODULES else "installed layer"
+        lines += [
+            f"  {policy.who} may merge (the {kind} '{policy.module}')",
+            f"    when: {policy.when}",
+            f"    reason: {policy.reason}",
+        ]
+    for policy in merge_policy_not_in_force(config):
+        state = config.modules[policy.module]
+        lines += [f"  not in force: {policy.who} (the template module '{policy.module}' is {state})"]
+    lines += ["a person on the roster may merge anything; no other agent merges"]
+    return lines
+
+
+def _merge_policy_command(arguments: list[str]) -> int:
+    """``merge-policy [framework.toml]``: print who may merge and when; 0 printed, 1 the file refused, 2 a bad call."""
+    if len(arguments) > 1:
+        print("usage: framework_config.py merge-policy [path/to/framework.toml]", file=sys.stderr)
+        return 2
+    target = Path(arguments[0]) if arguments else Path(__file__).resolve().parent.parent / "framework.toml"
+    try:
+        config = load_framework(target)
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print("\n".join(merge_policy_report(config, str(target))))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Validate each named file (``*.toml`` as framework.toml, anything else as project.json); 0 if all are valid."""
+    """Validate each named file (``*.toml`` as framework.toml, anything else as project.json); 0 if all are valid.
+
+    ``merge-policy [framework.toml]`` instead prints the repository's merge policy (this repository's by default).
+    """
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments[:1] == ["merge-policy"]:
+        return _merge_policy_command(arguments[1:])
     status = 0
-    for argument in sys.argv[1:] if argv is None else argv:
+    for argument in arguments:
         target = Path(argument)
         try:
             (load_framework if target.suffix == ".toml" else load_project)(target)

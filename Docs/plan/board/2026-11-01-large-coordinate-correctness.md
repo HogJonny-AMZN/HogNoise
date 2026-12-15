@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 2 to 3 d
 **Verdict:** Good
 **Raised:** [README, Wanted](../../../README.md)

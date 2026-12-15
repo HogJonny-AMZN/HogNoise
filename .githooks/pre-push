@@ -1,0 +1,8 @@
+#!/bin/sh
+# pre-push: refuse a push to the default branch (project.json's default_branch) unless ALLOW_DEFAULT_PUSH=1 is set for
+# that command; where .gitattributes uses Git LFS, hand the push to git lfs pre-push as git-lfs's own hook does.
+#
+# The rules and their reasons are in tools/check_push.py and Docs/standards/tooling.md (The git hooks).
+#
+# Enabled once per clone by: make hooks   (see Docs/standards/tooling.md)
+exec uv run python tools/check_push.py "$@"

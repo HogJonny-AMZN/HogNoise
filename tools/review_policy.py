@@ -9,7 +9,8 @@ Three commands, each printing one line per outcome:
   and the reason. What a person did not write by hand is set aside first: documents, tests, the locks, dependency
   tables, what a template update brings, the template's own mirror and version lines, and, in the template or a fork
   of it, what a release whose tag the head has taken brings (a file equal to the tag's copy). Of what is left, 200 or
-  more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is ``none``.
+  more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is ``none``. Commits only:
+  read at a checkout's own head, a tree holding work not committed is said on stderr, the answer and exit unchanged.
 * ``request NUMBER``: asks the forge for its automated review of the pull request, once, after its checks pass.
   A forge write, as opening a pull request is. Nothing waits for the review.
 * ``remedied NUMBER``: whether the review is posted and remedied, as far as the forge shows it: *Review* in the
@@ -44,6 +45,7 @@ from typing import Any
 import framework_config as fc
 import init
 import log_setup
+import process_tree as pt
 import required_checks as rc
 
 # -------------------------------------------------------------------------
@@ -136,21 +138,17 @@ def run_ended(argv: list[str], *, input: bytes | None = None, timeout: float, en
 
     :raises subprocess.TimeoutExpired: it did not finish in ``timeout`` seconds; its process tree was ended first.
     :raises OSError: the program could not start (``FileNotFoundError`` when it is not installed)."""
-    group: dict[str, Any] = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    )
-    process = subprocess.Popen(
+    process = pt.start(
         argv,
         stdin=subprocess.DEVNULL if input is None else subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=env,
-        **group,
     )
     try:
         out, said = process.communicate(input, timeout=timeout)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        rc._end_tree(process)
+        pt.end(process)
         raise
     return subprocess.CompletedProcess(argv, process.returncode, out, said)
 
@@ -468,8 +466,30 @@ def decide(kept: list[Change]) -> tuple[str, str]:
     return "ordinary", f"{count} changed lines of code"
 
 
-def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], say: Say) -> int:
+def uncommitted(run: Runner, root: Path) -> str | None:
+    """A warning when the working tree or the index holds work not committed (untracked files included, ignored
+    ones not), or when git cannot say; ``None`` when it is clean. The answer reads commits only, so work read
+    before its commit is not in it (issue 545)."""
+    try:
+        done = _call(run, ["git", "-C", str(root), "status", "--porcelain=v1", "-z", "--no-renames", "-uall"])
+    except (OSError, subprocess.TimeoutExpired) as e:
+        why = str(e)
+    else:
+        if done.returncode == 0:
+            count = len([record for record in done.stdout.split(b"\0") if record])
+            if count == 0:
+                return None
+            return f"tier: {count} {'path' if count == 1 else 'paths'} not committed; the answer covers commits only"
+        why = _said(done)
+    return f"tier: could not tell whether any path is not committed ({why}); the answer covers commits only"
+
+
+def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], say: Say, warn: Say) -> int:
     mb, head = commits(run, root, base, environ)
+    if not _HEX_RE.fullmatch(environ.get("HEAD") or ""):  # the checkout's own head, not a commit named for CI
+        warning = uncommitted(run, root)
+        if warning is not None:
+            warn(warning)
     at = Commits(run, root, mb, head)
     found = changes(run, root, mb, head)
     ctx = context(at)
@@ -663,8 +683,8 @@ def _review_section(text: str) -> str | None:
 
 def _review_findings(text: str) -> list[str]:
     section = _review_section(text)
-    # Code formatting is read through (issue 510): the template shows the Tier: line in code, so it is copied that way.
-    plain = (line.replace("`", "").strip() for line in (section or "").split("\n"))
+    # Code formatting and emphasis are read through (issues 510, 515): the template shows the Tier: line in code.
+    plain = (line.replace("`", "").replace("*", "").strip() for line in (section or "").split("\n"))
     lines = [line for line in plain if line]
     match = _TIER_RE.match(lines[0]) if lines else None
     name = match.group(1).strip(".,;:") if match else None
@@ -728,7 +748,10 @@ def main(
     *,
     environ: Mapping[str, str] | None = None,
     say: Say = print,
+    warn: Say | None = None,
 ) -> int:
+    """The command line. ``say`` prints the answer (stdout); ``warn`` a line beside it that changes no answer and no
+    exit code (stderr by default)."""
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="backslashreplace")
@@ -748,7 +771,15 @@ def main(
     say = lambda line: shown(rc._plain(line))  # noqa: E731  what git and the forge gave, safe to print
     try:
         if args.command == "tier":
-            return tier(run, args.root, args.base, os.environ if environ is None else environ, say)
+            warned = warn if warn is not None else (lambda line: print(line, file=sys.stderr))
+            return tier(
+                run,
+                args.root,
+                args.base,
+                os.environ if environ is None else environ,
+                say,
+                lambda line: warned(rc._plain(line)),
+            )
         if args.command == "request":
             return request(run, args.root, args.number, say)
         return remedied(run, args.root, args.number, say)

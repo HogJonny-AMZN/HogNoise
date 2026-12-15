@@ -74,7 +74,8 @@ as one issue.
    (`uv run python tools/required_checks.py` names a required check that the commit it reads has not reported),
    correct the
    file, and then a person, never an agent, runs `uv run python tools/required_checks.py --apply`
-   ([ci.md](ci.md), *Required checks: the ruleset*).
+   ([ci.md](ci.md), *Required checks: the ruleset*). It speaks to github.com only: on another forge, import the file
+   by hand ([#473](https://github.com/HogJonny-AMZN/ai-first-template/issues/473)).
 
 ## What the files mean afterwards
 

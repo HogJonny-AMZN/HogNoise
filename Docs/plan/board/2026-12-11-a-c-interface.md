@@ -2,7 +2,7 @@
 
 **Section:** next
 **Owner:** @HogJonny-AMZN
-**State:** Pulled forward 2026-12-11 by the owner; the Rust port it waited on lands in [PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108), so it starts when that merges and its own spec and plan are written
+**State:** Ready: pulled forward 2026-12-11 by the owner; waits on its own spec and plan
 **Cost:** 1 to 2 d
 **Verdict:** Good: engines and tools of every kind get HogNoise's noise, bit for bit, for little work
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*

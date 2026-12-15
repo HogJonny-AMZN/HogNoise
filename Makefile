@@ -15,7 +15,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help sync check fast test lint format docs adapters journal board hooks hooks-check shaders spec
+.PHONY: help sync check fast test lint format docs adapters journal board streams hooks hooks-check doctor shaders spec
 
 help:
 	@echo Every task is a thin wrapper over uv. Without make, each is one uv command, and Docs/standards/tooling.md lists them
@@ -29,8 +29,10 @@ help:
 	@echo   make adapters    - generate the adapters and skills mirrors of the enabled harnesses
 	@echo   make journal     - render the journal index page, which is git-ignored and never committed
 	@echo   make board       - render the board page from its row files, which is git-ignored and never committed
+	@echo   make streams     - print the work streams and write their page, which is git-ignored and never committed
 	@echo   make hooks       - install the git hooks in this clone, once
 	@echo   make hooks-check - say whether the git hooks are installed
+	@echo   make doctor      - say whether this machine is ready to work here, and what to do if not
 	@echo   make shaders     - write the HLSL, GLSL, SPIR-V, tables and manifest from noise.wgsl with the pinned naga
 	@echo   make spec        - write the port spec under spec/ from hog_noise, and hog-noise-spec --check checks it
 
@@ -64,11 +66,17 @@ journal:
 board:
 	uv run python tools/render_board.py
 
+streams:
+	uv run python tools/render_streams.py --page
+
 hooks:
 	uv run python tools/install_hooks.py
 
 hooks-check:
 	uv run python tools/install_hooks.py --check
+
+doctor:
+	uv run python tools/doctor.py
 
 shaders:
 	uv run hog-noise-emit-shaders

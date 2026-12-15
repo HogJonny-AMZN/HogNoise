@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 1.5 to 2.5 d (after the derivatives' stage 3, Swiss first; Jordan about 1 d more if asked)
 **Verdict:** Awesome for mountains: sharp ridgelines with eroded flanks from one noise. It waits on stage 3, which brings a warp's derivatives
 **Raised:** [the session journal, 2026-11-30](../../journal/2026-11/2026-11-30-HogJonny-AMZN-0452.md): the owner, *"What other types or naturalization and erosion type effects might make sense? Like crevices, ravines, etc.?"*, then *"Board it all, here or there"*

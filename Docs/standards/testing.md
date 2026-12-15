@@ -107,11 +107,16 @@ bug that only the error path shows.** Each item below is a case a test names; wr
   caller to have done the work it would have skipped ([python.md](python.md), *Errors and logging*).
 - **A malformed or partial result is an error**, not a smaller result: a truncated stream, a record that is not an object, an
   inventory that is not a list.
-- **A timeout holds with child processes**: the limit applies to the process group, not the first process.
+- **A timeout holds with child processes**: the limit applies to the process group, not the first process. The
+  template's tools start such a command with `tools/process_tree.py`, which on Windows ends a job: a walk of the tree
+  by parent misses a grandchild whose parent already exited, and one started as the walk runs (issue 520).
 - **Symlinks**: cyclic, dangling, to identical content, and a path through a linked directory.
 - **A path leaves the root** (`..`, a drive letter, a device name, an absolute path) and is refused before use.
 - **A check, then a use**: a file created between them is not replaced; create without replace, or open exclusively.
 - **A guard's negative control**: the test breaks the thing the guard guards, and requires the finding (framework ledger 12).
+- **A test that code fails, where that code can also skip**, tells failed, skipped and ran apart, and is seen to fail
+  once against a path that skips: `pytest.raises(pytest.fail.Exception)` lets `pytest.skip` through, the test is
+  reported skipped, and the gate stays green (framework ledger 59).
 
 The first version of a tool passes the cases its author thought of; this list is the cases that review has found after that, in
 pull requests 17 to 46 of the template.

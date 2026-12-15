@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 0.1 d (a shape check in `gpu.GpuSampler.sample_grid`, or in `pack_grid`, and its test)
 **Verdict:** Minor, but cheap and worth it before PyPI if one is pulled forward: a public caller who passes a negative shape should read their shape, not `struct`'s. Not built in the buffer limit's pull request, whose plan did not name it
 **Raised:** [the session journal, 2026-11-25](../../journal/2026-11/2026-11-25-HogJonny-AMZN-0245.md), the deliberate review of [the buffer limit's build](../../superpowers/plans/2026-11-25-a-call-past-the-buffer-limit.md)

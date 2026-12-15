@@ -920,7 +920,7 @@ def test_an_interrupted_call_ends_its_child_first(monkeypatch: pytest.MonkeyPatc
         process.communicate()
 
     monkeypatch.setattr(subprocess.Popen, "communicate", interrupt)
-    monkeypatch.setattr(rc, "_end_tree", end)
+    monkeypatch.setattr(rc.pt, "end", end)
     with pytest.raises(KeyboardInterrupt):
         rc.run_ended(
             [sys.executable, "-c", "import time; time.sleep(60)"], input=None, timeout=30, env=dict(os.environ)
@@ -1079,8 +1079,27 @@ def _alive(pid: int) -> bool:
         return True
     try:  # a child ended and not yet reaped by init still has an entry
         return "zombie" not in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").split("State:")[1].split("\n")[0]
+    except FileNotFoundError:  # reaped between the two reads: gone (issue 546)
+        return False
     except (OSError, IndexError):
         return True
+
+
+def test_alive_counts_a_process_reaped_between_its_two_reads_as_gone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """On POSIX, ``_alive`` asks ``os.kill(pid, 0)`` and then reads ``/proc/<pid>/status``; a process reaped in
+    between has no status file, and is gone (issue 546). The POSIX branch is run on every system with both faked."""
+
+    class Gone:
+        def __init__(self, *_: object) -> None:
+            pass
+
+        def read_text(self, **_: object) -> str:
+            raise FileNotFoundError(2, "No such file or directory")
+
+    here = sys.modules[__name__]
+    monkeypatch.setattr(here, "os", type("PosixOs", (), {"name": "posix", "kill": staticmethod(lambda pid, sig: None)}))
+    monkeypatch.setattr(here, "Path", Gone)
+    assert _alive(4772) is False
 
 
 def test_a_timeout_ends_the_child_of_the_child(tmp_path: Path) -> None:

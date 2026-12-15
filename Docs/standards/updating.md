@@ -58,6 +58,12 @@ issue carries the label `release: patch` or `release: minor` by this table
   with `--update`, the branch it should start from: the default branch, a worktree on a local branch at it, or a
   branch holding only the commits the update needs first (the removal of a copy, or a restored locked copy, below). `--update` makes
   `template-update/vB` from there itself, so a branch made only to hold it is left unused.
+- **In a worktree** ([#526](https://github.com/HogJonny-AMZN/ai-first-template/issues/526)), give it a branch of any
+  name but `template-update/vB`, at the default branch's tip: `git fetch origin` then
+  `git worktree add -b update-base <path> origin/<default>`, and run `--update` there. The two usual ways are both
+  refused: `-b template-update/vB` makes the branch `--update` makes itself (`template-update/vB exists`), and
+  `--detach` leaves no branch (`HEAD is detached`). `update-base` is left unused; once the update has merged,
+  remove the worktree and then the branch (`git worktree remove <path>`, then `git branch -D update-base`).
 - `uv run python tools/framework_sync.py --check` is clean. An edit that is already there would be mixed into the update's
   diff and hidden by the new lock.
 - When `--check` names an `edited` file that is already on the default branch (an accepted suggestion on an earlier pull
@@ -298,6 +304,13 @@ with the issue and the paths. For each one:
   release: run step 1 again.
 - *A file you did not expect is in the list.* The release changed a managed file for every repository; read the release
   notes before keeping an override.
+- *`git status` lists git-lfs's hooks in `.githooks/` as untracked* (`post-checkout`, `post-commit`, `post-merge`),
+  in a repository that uses Git LFS. Do not commit them. If it also lists `.githooks/pre-push` as modified, git-lfs
+  wrote its own over the template's: restore the template's (`git checkout -- .githooks/pre-push`), which runs
+  `git lfs pre-push` itself. Then run `make hooks` on a release from 0.16.0 on: it keeps git-lfs's other
+  three, writes any that is missing, and names them in the clone's `info/exclude`, so `git status` no longer lists
+  them; run it once in each clone and worktree. A repository that already committed them may keep them
+  ([#519](https://github.com/HogJonny-AMZN/ai-first-template/issues/519)).
 
 Missing the next release costs more than this one: `--upstream` exits 1 when a lock has been behind for longer than
 `max_age_days` (default 14, under `[framework]` in `framework.toml`), so the procedure is best run when it is first reported.
@@ -1743,3 +1756,207 @@ of the release; open an issue with the finding.
 2. **Port the workflow** above if you keep it as the template does.
 3. **Check it.** `make check` passes, and `--upstream` says `lock is current: 0.15.5 locked`.
 4. **After it merges**, delete the two retired lines in a later pull request.
+
+## 0.16.0: tickets take the pipeline's best, work streams, and the findings from taking 0.15.x
+
+0.16.0 is a minor. A ticket gains a status, dependencies, acceptance criteria, a proof, an activity log, children and
+lines a module declares; a pull request moves its ticket and answers its questions in CI; the board page says what
+waits on whom; a pre-push guard and harness denies refuse a push to the default branch and an agent's merge or
+force-push; `make doctor` says whether a machine is ready
+([the design](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/design/2026-12-06-tickets-take-the-pipeline-s-best.md),
+[PR #528](https://github.com/HogJonny-AMZN/ai-first-template/pull/528)). Work streams follow the work, not only the
+person: a ticket in flight says where it stopped, `make streams` shows each holder's stream and writes a page, and the
+skill `pick-up-where-it-stopped` opens a session
+([#480](https://github.com/HogJonny-AMZN/ai-first-template/issues/480),
+[PR #527](https://github.com/HogJonny-AMZN/ai-first-template/pull/527)). It also fixes what repositories found taking
+0.15.x. It adds no stage, nine docs-check finding names (`ticket-status`, `ticket-depends`, `ticket-criteria`,
+`ticket-proof`, `ticket-question`, `ticket-log`, `ticket-parent`, `ticket-field`, `ticket-stopped`), a docs-check
+warning (`journal-midnight`), a sync finding (`merge-policy-off`), an adapters finding (`permissions`), three hooks
+findings (`lfs-pre-push-missing`, `lfs-hooks-missing`, `pre-push-replaced`), and framework ledger entries 59 to 61. It
+asks several things by hand, and **one of them, the workflow, turns the gate red until it is done** (step 2). A
+repository on 0.15.4 or older takes the earlier releases' hand steps too, by *Several releases at once*.
+
+**Your gate names something it did not before**, in four places:
+
+- **The managed tests read your workflow.** `tests/test_tooling.py` holds the `commits` job's description read
+  (`jq -er ...`) and `persist-credentials: false` on every checkout of the jobs the template seeds (`changed`,
+  `check`, `commits`, where you have them). Until the workflow is ported (step 2) three of its tests fail, five cases
+  in all: `test_the_workflow_checks_every_commit_of_a_pull_request`,
+  `test_every_checkout_leaves_no_token_in_git_config[ci.yml]` and the three cases of
+  `test_the_description_is_the_forges_and_the_events_copy_only_where_the_forge_cannot_be_read`. A job of your own is
+  not read.
+- **A managed test reads your board README.** Where the board is a directory of ticket files,
+  `tests/test_check_docs.py::test_the_board_readme_s_example_ticket_passes_where_it_stopped` fails until the board
+  README's example ticket is ported (step 4).
+- **The `adapters` stage names `permissions`** for each enabled harness that takes permission rules until
+  `make adapters` writes its denies (step 1 runs it).
+- **CI's `commits` job reads the description's Board line and its open questions.** Where the board is a directory
+  of ticket files, every pull request description needs a `**Board:**` line naming the tickets it works on (a link to
+  the ticket file, or its id in backticks), each changed by the branch, its `State` or its progress, or
+  `none (reason)`. **Where the board is a page kept by hand** (no ticket files under the board folder at either end
+  of the branch), the Board line's value is taken as written: any words, a link or `none (reason)`; an empty value,
+  a bare `none` or an empty list item is still refused. Each `Q<n> (@login):` needs its `A<n> (@login):`. A pull
+  request a bot in `BOTS` opened needs no Board line.
+
+And it **warns**, without failing:
+
+- a ticket written before ticket statuses whose `State` opens with free text. It passes in 0.16.0 and becomes a
+  finding in a later minor
+  ([the ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-13-a-free-text-ticket-state-becomes-a-finding.md)).
+  The ordinary run prints one line with the count; `uv run python tools/check_docs.py --ticket-status-list` lists
+  each, with the status to write. Only a ticket in a board section other than the gate's, with a `State`, no ticket
+  status, and none of the new lines or sections is warned of; one that has any new line or section (*Where it
+  stopped* among them) is held by the rules at once.
+- `journal-midnight`: a commit on the branch that adds a new section to a journal file dated before the commit's
+  UTC day (a session that crossed midnight UTC and kept writing to the day before). Close the old file with its
+  `**Continued in:**` line and write on in the new day's file.
+- `tools/review_policy.py tier`, read at the checkout's own head, says on standard error how many paths the working
+  tree holds that are not committed: the answer covers commits only
+  ([#545](https://github.com/HogJonny-AMZN/ai-first-template/issues/545)). The answer and the exit code are unchanged.
+
+**What else it holds.** Each arrives with the update unless it says otherwise; the steps below give the hand work.
+
+- **Tickets** ([PR #528](https://github.com/HogJonny-AMZN/ai-first-template/pull/528)): `State` opens with a
+  **ticket status** from a fixed list (Draft, Ready, In progress, In review, Changes requested, Blocked, Landed,
+  Closed, Dropped); `Kind`, `Parent`, `Depends on`, `Pull request`, `Proof`, `Rules`, `Tests` and `Question` lines; the
+  `## Acceptance criteria` and append-only `## Activity log` sections; child tickets in a folder named for the parent;
+  lines a module declares as `[[ticket_field]]` in `framework.toml`. Every rule reads only a line that exists, so a
+  ticket written before stays valid. The board README's seed says how (*Seeds it fixed*). The activity log accepts the
+  default branch's lines merged in among the branch's by day and time, each base line kept as it was
+  ([#478](https://github.com/HogJonny-AMZN/ai-first-template/issues/478)).
+- **The board page** opens with a warnings block for a ticket it cannot render and with each person's inbox, *Waiting
+  on you*; *Now* has a column per ticket status.
+- **A merge policy**, `[[merge_policy]]` in `framework.toml`, is the one way an agent may merge;
+  `uv run python tools/framework_config.py merge-policy` prints it. A policy naming a template module that is off is
+  `merge-policy-off`; one naming a retired module is refused.
+- **The pre-push guard**, `.githooks/pre-push` running `tools/check_push.py`, refuses a push that updates or deletes
+  the default branch, unless `ALLOW_DEFAULT_PUSH=1` is set for that command; the push that creates it goes. Where
+  `.gitattributes` uses Git LFS it hands the push to `git lfs pre-push`.
+- **Harness denies**: `make adapters` adds to an enabled harness's settings file a deny for an agent's `gh pr merge`
+  (left out while the merge policy lets that harness's agent merge) and for a force-push. A guard against a slip,
+  not a lock.
+- **`make doctor`** (`tools/doctor.py`) says whether this machine is ready: git, `uv` at the floor, the forge's CLI,
+  the hooks, the enabled harnesses' commands, and any `[[doctor_check]]` a module declares. It changes nothing.
+- **`init new` enables the harnesses whose command answers** `--version` on the machine that makes the repository,
+  and keeps the payload's list when none does
+  ([#476](https://github.com/HogJonny-AMZN/ai-first-template/issues/476)). A harness left out gets no adapter
+  and no skills mirror; its settings file stays, so enabling it later in `framework.toml` and running
+  `make adapters` is enough. **In a repository that already exists**, a payload harness its `framework.toml` does not
+  enable has its adapter and skills mirror dropped from `framework.lock` on this update; the files stay on disk, for
+  you to delete or to keep by enabling the harness again (step 8).
+- **The pull request template** (managed) gains `**Review round:**` and `**Person time (minutes):**`; the
+  `review-and-pr` skill sends the work to a person after a third failed round; `deliberate-review` ends its report
+  with `Review result: PASS` or `FAIL`.
+- **The definition of done** says a pull request's records are written as they read after its merge, never "being
+  taken" or "on the branch"; a dated field (a ticket's Landed activity-log line, a plan's Accepted day) is written
+  after the merge, from the merge time, all together in one records-only pull request
+  ([#435](https://github.com/HogJonny-AMZN/ai-first-template/issues/435)).
+- **Work streams** ([PR #527](https://github.com/HogJonny-AMZN/ai-first-template/pull/527)): a ticket in flight carries
+  `## Where it stopped` (`Line`, `Half-built`, `Next`), held by `ticket-stopped` from the day in
+  `checks.stream_rules_from`; `make streams` (`tools/render_streams.py`) prints each holder's stream from git and
+  writes `Docs/plan/STREAMS.html`, git-ignored; `--brief` is the session-start line; `[streams] stalled_days`
+  (default 2) says when a ticket is stalled. `journal-intent` keys on a session file's `Board:` tickets. The skill
+  `pick-up-where-it-stopped` is in `AGENTS.md`'s *Read first*.
+- **A timed-out command ends with every process under it.** The tools that run git or gh with a time limit start each
+  command through `tools/process_tree.py`, which on Windows puts it in a job object and ends the job: a walk of the
+  tree by parent missed a grandchild whose parent had exited and one started a moment before
+  ([#520](https://github.com/HogJonny-AMZN/ai-first-template/issues/520)). `make doctor`'s commands keep their time
+  limit the same way.
+- **Fixes from taking 0.15.x**: the commits job's description read falls back on an answer with no `body` field,
+  and no checkout keeps the job's token (#523, #518, #542; the workflow is a seed: step 2); `remedied` reads a tier in
+  bold (#515); two encoding tests clear `PYTHONIOENCODING` (#517); *Before you start* gives a worktree command
+  `--update` accepts (#526); `make hooks` chains git-lfs's hooks (#519); `is_link` sees a junction on Python 3.11
+  (#543); the gate's tree print sees a second edit inside a dirty submodule (#470); the streams page links only a
+  ticket copy on the default branch (#536); `init new`'s last step says `--apply` needs github.com (#473); two
+  flaky tests settled (#546, #545).
+- **Framework ledger entries 59 to 61**: a test that code fails, satisfied by a skip; a file written by a relative
+  path from PowerShell lands in another checkout; a resource hold confirmed to another session, forgotten before its
+  release.
+
+**Seeds it fixed.** Each is project-owned, so the update leaves it alone: port it by hand from the release's copy under
+`payload/` at the tag `v0.16.0`, or pass over one that does not apply.
+
+- `.github/workflows/ci.yml` ([#523](https://github.com/HogJonny-AMZN/ai-first-template/issues/523),
+  [#542](https://github.com/HogJonny-AMZN/ai-first-template/issues/542)): in *Read the description*, the `jq` filter
+  becomes `jq -er 'if type == "object" and has("body") then (.body // "") else error("no body field") end'`; and
+  every `actions/checkout` step of the `changed`, `check` and `commits` jobs gains `persist-credentials: false` under
+  `with:` (the `changed` job's checkout has no `with:` yet: add one). The comment above *Read the description* now
+  names the Board line and the open questions beside the attribution rule. The `commits` job's own comment, which
+  names a *Records only* step, is unchanged: where your workflow has no such step, keep your own. The test job's
+  `timeout-minutes` becomes 25: the template's tests alone take about 15 minutes on Windows, so at 15 GitHub
+  cancels the job mid-run ("exceeded the maximum execution time of 15m0s"), and pytest reports a `KeyboardInterrupt`.
+  Step 2.
+- `.gitattributes`: `.githooks/pre-push     text eol=lf`, beside the other two hooks' lines, so a Windows checkout
+  keeps the hook runnable.
+- `Makefile`: a `streams` target, `uv run python tools/render_streams.py --page`, and a `doctor` target,
+  `uv run python tools/doctor.py`, each in `.PHONY` with its `help` line.
+- `.gitignore`: `Docs/plan/STREAMS.html`, beside `Docs/plan/BOARD.md`.
+- `Docs/plan/board/README.md`, where the board is a directory of ticket files: copy *The ticket status*, *Depends on,
+  Waits on*, *Landing a ticket in the new form*, *The activity log*, *Where it stopped*, *Handing a ticket over*, *A
+  parent and its children* and *Lines a module declares*, and the example ticket's new lines and sections.
+- `Docs/glossary.md`, 23 rows: **Ticket status**, **Depends on**, **Acceptance criteria**, **Proof**, **Child
+  ticket**, **Activity log**, **Ticket field**, **Work stream**, **Holder**, **Lane**, **Ticket in flight**, **Where it
+  stopped**, **Stalled**, **Streams page**, **Inbox**, **Merge policy**, **Review round**, **Review result line**,
+  **Person time**, **Open question**, **Harness deny**, **Doctor** and **Pre-push guard**; and **Board page** says what
+  the page now opens with. Copy each from the release's `payload/Docs/glossary.md`: the standards that arrive with the
+  update use each word.
+- `Docs/handoffs/CURRENT.md`: *In flight* becomes "`make streams` lists the work in flight, who holds it and where it
+  stopped."; the paragraph on session truth gains "What is mid-build on a ticket is on the ticket, in its *Where it
+  stopped*." The day-0 checklist's step 3 names the pre-push guard and `make doctor`; a repository past day 0 passes
+  over it.
+- `README.md`: one clause, "`make doctor` says what this machine still lacks". Optional.
+- An enabled harness's settings file: not by hand. `make adapters` (step 1) writes the denies.
+
+1. **Take 0.16.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*), then sync as your CI syncs, extras included, then `make adapters` (the update does not
+   run it). Do this before step 3: your 0.15.5 tools do not know the new key. Write the session's journal entry
+   (*With `--update`*) before `make check`: until it exists, `make check` stops at `journal-branch`, before the
+   tests that name what steps 2 and 4 repair.
+2. **Port the workflow** above, in the same pull request: the five workflow test cases fail until it is done.
+3. **State the streams' day.** Under `[checks]` in `framework.toml`, add one line, and commit it after the update's
+   own commit, with the journal entry and the repairs of steps 1, 2 and 4 (the settings file `make adapters` wrote,
+   the workflow, the seeds):
+
+   ```toml
+   [checks]
+   journal_rules_from = "2026-12-10"
+   stream_rules_from = "<the day after this update's commit, UTC>"   # a quoted day, or "off"
+   ```
+
+   From that day a ticket in flight (In progress, Changes requested, In review or Blocked) whose newest
+   activity-log line is dated that day or later needs its `## Where it stopped` section; a gate, a parent and a
+   ticket with no dated log line are not held. Write `"off"` to keep the rule silent. The update that brings the next
+   release adds the line where it is missing.
+4. **Port the seeds** above that apply: the Makefile, `.gitignore`, `.gitattributes`, the board README, the glossary
+   and the handoff. Where the board is a directory of ticket files, the board README is not optional: the gate fails
+   until its example ticket is ported.
+5. **Run `make hooks` once in each clone and worktree**, after the update merges: it makes the new pre-push guard
+   executable and, where Git LFS is used, writes git-lfs's other three hooks and names them in the clone's
+   `info/exclude`. Do not commit those stubs. `make hooks-check` then names `lfs-pre-push-missing`,
+   `lfs-hooks-missing` or `pre-push-replaced` with its reason. A `pre-push` you merged by hand that runs
+   `git lfs pre-push "$1" "$2"` is read as missing: restore the template's, which runs it for you.
+6. **If an agent of yours merges**, declare it as a `[[merge_policy]]` table (the glossary's **Merge policy**); until
+   then the harness deny refuses its `gh pr merge`.
+7. **Give your old tickets a ticket status** (`check_docs.py --ticket-status-list`), in this pull request or soon
+   after: they pass in 0.16.0 and become a finding in a later minor. A ticket that gains `## Where it stopped` is in
+   the new form from that commit: give it its status and the lines its status needs in the same commit.
+8. **If you do not use a payload harness**, check that your `framework.toml` leaves it out: this update stops
+   tracking its adapter and skills mirror (the report lists them under *Left in place, no longer locked*). Delete
+   them, or enable the harness again: the `adapters` stage refuses an adapter of a harness that is not enabled, before
+   this update and after it.
+9. **A fork that designed work streams of its own** replaces that design and its ADR with the template's.
+10. **Check it.** `make check` passes, `make doctor` has no FAIL, `--upstream` says `lock is current: 0.16.0 locked`
+    (once the `v0.16.0` tag exists; before it, `lock is ahead`), and `make streams` prints your streams.
+
+**Stated limits.**
+- The guard and the denies match the command as written; `--no-verify` skips the guard.
+- `make hooks` uses `git rev-parse --path-format=absolute`, which needs git 2.31 or later.
+- A `pre-push` merged by hand with git-lfs's is read as missing (step 5).
+- The commits check reads the base and the head's history: in a shallow clone, or a branch with no history shared
+  with its base, it cannot run (exit 2) and says why; CI's checkout fetches the whole history.
+- A link in the board folder with a ticket's name counts by its name: one that leads to a folder or to nothing makes
+  the board "ticket files" to the commits check and not to the docs check.
+- `journal-midnight` does not see a commit that adds one section and removes another. It reads a file moved in from
+  outside the journal folder, or one git's rename detection does not pair, as new; and since it dates a commit by its
+  committer date, an amend, rebase or cherry-pick after midnight UTC warns of the sections it re-dates.
+- `make streams` reads `origin`'s default branch: in a clone with no `origin` it cannot run (exit 2) and says so.

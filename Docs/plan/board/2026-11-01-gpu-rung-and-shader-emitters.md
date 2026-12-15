@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 3 to 5 d (a spike first, then per feature)
 **Verdict:** Good
 **Raised:** [README, Wanted](../../../README.md)

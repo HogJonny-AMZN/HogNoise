@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 1.5 d (pyfastnoisesimd about 1 d, pyfastnoiselite about 0.5 d, each after its API is listed call by call)
 **Verdict:** Good, cheap, and worth it before PyPI: "change one import" is the strongest thing HogNoise can say to the people the README speaks to first
 **Raised:** [the session journal, 2026-11-28](../../journal/2026-11/2026-11-28-HogJonny-AMZN-0006.md): the owner, *"Should we consider a API wrapper that would make it a drop in replacement compatible without requiring some to re-write their code?"*, then *"Yes"* to this row

@@ -81,6 +81,7 @@ ALWAYS_SHIPPED = (
     "build-test-first",
     "find-the-cause",
     "deliberate-review",
+    "pick-up-where-it-stopped",
     "review-and-pr",
     "think-it-through",
     "write-a-plan",
@@ -224,6 +225,8 @@ def test_review_and_pr_keeps_the_rules_the_ledger_and_the_definition_of_done_sta
         "Stage named paths",
         "a person's identity, never an agent's",
         "an agent never merges",
+        "an agent never merges unless the repository's merge policy names it, under its condition",
+        "and may merge anything",
         "`signoff` true",
         "no attribution line for an AI",
         "read it; do not assume it",
@@ -432,6 +435,69 @@ def test_the_pull_request_template_takes_a_batch() -> None:
     assert "a batch lists each of its tickets" in text and "one block per ticket" in text
 
 
+# ---- the pull request and its review (the design *Tickets take the pipeline's best*, section 2)
+@pins(".github/pull_request_template.md")
+def test_the_pull_request_template_asks_open_questions_of_a_login_and_records_the_round_and_person_time() -> None:
+    text = TEMPLATE.read_text(encoding="utf-8")
+    assert re.search(r"^## Open questions\s*$", text, re.MULTILINE)
+    assert re.search(r"^\*\*Review round:\*\* ", text, re.MULTILINE)
+    assert re.search(r"^\*\*Person time \(minutes\):\*\* ", text, re.MULTILINE)
+    flat = " ".join(text.split())
+    for phrase in (
+        "`Q1 (@login): ...`",
+        "`A1 (@login): ...`",
+        "Nothing merges with a question open",
+        "its State or its progress",
+        "review and decisions included",
+        "After the third that fails",
+    ):
+        assert phrase in flat, phrase
+
+
+@pins(".github/pull_request_template.md")
+def test_the_template_as_it_stands_names_no_ticket_and_asks_no_question() -> None:
+    """Its own examples sit in comments, which the description check does not read, so they name no ticket and ask
+    nothing. Its Board line left as it stands is an omission, which the template says is not an answer."""
+    import check_commit_msg as ccm
+
+    text = TEMPLATE.read_text(encoding="utf-8")
+    assert ccm.board_tickets(text) == [] and ccm.question_reasons(text, frozenset({"ada"})) == []
+    assert ccm.check_description(text) == []
+    (empty,) = ccm.board_line_reasons(text)
+    assert "names no ticket" in empty
+
+
+@pins(".agents/skills/review-and-pr/SKILL.md")
+def test_review_and_pr_escalates_after_the_third_failed_round_and_reads_the_description_first() -> None:
+    skill = _flat(SKILLS / "review-and-pr" / "SKILL.md")
+    for phrase in (
+        "Review rounds.",
+        "`Review round:`",
+        "After the third round that fails, the work goes to a person on the roster",
+        "a summary of what was tried",
+        "never a fourth round by the same author",
+        "issues/376",
+        "`Q1 (@login): ...`",
+        "--pr-body",
+        "its State or its progress",
+        "Person time (minutes)",
+    ):
+        assert phrase in skill, phrase
+
+
+@pins(".agents/skills/deliberate-review/SKILL.md", ".agents/skills/deliberate-review/references/rubric.md")
+def test_the_review_report_ends_with_one_machine_readable_result_line() -> None:
+    skill = _flat(SKILLS / "deliberate-review" / "SKILL.md")
+    rubric = (SKILLS / "deliberate-review" / "references" / "rubric.md").read_text(encoding="utf-8")
+    assert "`Review result: PASS` or `Review result: FAIL`" in skill
+    template = rubric.split("## Output template", 1)[1]
+    report = template.split("```", 2)[1]
+    assert report.rstrip().splitlines()[-1] == "Review result: <PASS | FAIL>", report
+    flat = " ".join(rubric.split())
+    assert "`PASS` when the verdict is `pass`, `FAIL` when it is `needs work`" in flat
+    assert "nothing after it" in flat
+
+
 # The skills adapted from another pack: each skill here, and the pack's skills it was adapted from.
 PORTED_FROM = {
     "think-it-through": ("brainstorming",),
@@ -636,6 +702,27 @@ def test_agents_md_links_every_skill_every_repository_has_and_carries_no_count_o
         assert f"](.agents/skills/{name}/SKILL.md)" in text, name
     skills = text.split("## Skills and tools")[1]
     assert not re.search(r"\b(two|three|four|five|six|seven|eight|nine|ten|\d+)\b", skills, re.IGNORECASE), "a count"
+
+
+@pins(".agents/skills/pick-up-where-it-stopped/SKILL.md")
+def test_pick_up_where_it_stopped_names_the_brief_the_previous_holder_and_the_section() -> None:
+    skill = _flat(SKILLS / "pick-up-where-it-stopped" / "SKILL.md")
+    for phrase in (
+        "render_streams.py --brief",
+        "Was owned by",
+        "## Where it stopped",
+        "- <UTC day> <HH:MM> | @<new> | <status> | Picked up from @<old>.",
+    ):
+        assert phrase in skill, phrase
+
+
+@pins("AGENTS.md")
+def test_agents_md_read_first_follows_pick_up_where_it_stopped() -> None:
+    read_first = _flat(ROOT / "AGENTS.md").split("## Read first")[1].split("## Non-negotiable rules")[0]
+    assert (
+        "Then follow the [pick-up-where-it-stopped](.agents/skills/pick-up-where-it-stopped/SKILL.md) skill: it says"
+        " whether a work stream changed or stalled since your last session, and says nothing when none did."
+    ) in read_first
 
 
 @pins("Docs/standards/workflow.md")

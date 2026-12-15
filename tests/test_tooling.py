@@ -41,6 +41,14 @@ _SH_SYNTAX = re.compile(r"""[;()'"&|<>$`\\*?\[\]{}~#!]""")
 
 
 # ---- the Makefile
+
+
+def _no_harness(argv: list[str], cwd: Path) -> None:
+    """init's harness probe answered by no command, as on a machine with none: the payload's list is kept. A test
+    never runs the machine's own harness commands."""
+    return None
+
+
 def _makefile_recipes(text: str) -> dict[str, list[str]]:
     """``{target: [recipe lines]}``; recipe lines are tab-indented, and a leading ``@`` (silencing) is removed."""
     recipes: dict[str, list[str]] = {}
@@ -157,9 +165,10 @@ def test_the_makefile_avoids_what_gnu_make_3_81_lacks() -> None:
 
 # ---- the hooks
 #: The template's own hooks, each one ``exec`` line into ``tools/``.
-OWN_HOOKS = ("commit-msg", "pre-commit")
+OWN_HOOKS = ("commit-msg", "pre-commit", "pre-push")
 #: The hooks git-lfs writes into the hooks folder, which is ``.githooks/`` here, and writes again when one is missing.
-LFS_HOOKS = ("post-checkout", "post-commit", "post-merge", "pre-push")
+#: Its ``pre-push`` is not among them: the template's own runs ``git lfs pre-push`` where LFS is in use.
+LFS_HOOKS = ("post-checkout", "post-commit", "post-merge")
 _LFS_FILTER_RE = re.compile(r"(?<!\S)filter=lfs(?!\S)")
 #: The one line git-lfs writes before its command, whole: ``git-lfs`` is installed, or a message and ``exit 2``. The
 #: message is printed with ``printf`` (git-lfs 3) or ``echo`` (git-lfs 2) and holds nothing ``sh`` expands or that
@@ -226,10 +235,11 @@ def _lfs_hook_problem(name: str, text: str) -> str | None:
 def hook_problem(name: str, text: str, lfs: bool, root: Path = ROOT) -> str | None:
     """What is wrong with the hook ``name`` holding ``text``, or None.
 
-    One of the template's hooks is one ``exec`` line into a script under ``tools/`` that exists. One of git-lfs's four
-    is allowed in a repository that uses Git LFS (``lfs``), and is held to exactly what git-lfs writes
-    (``_lfs_hook_problem``). Leaving its ``pre-push`` out of the tree is worse than a failing test: every other clone
-    then pushes pointers without their objects, and the push succeeds. Any other file is a hook nobody reviewed.
+    One of the template's hooks is one ``exec`` line into a script under ``tools/`` that exists. Three of git-lfs's
+    hooks are allowed in a repository that uses Git LFS (``lfs``), and are held to exactly what git-lfs writes
+    (``_lfs_hook_problem``). Its fourth, ``pre-push``, is the template's own: ``tools/check_push.py`` hands a push it
+    lets go to ``git lfs pre-push``, so every clone still pushes the objects and not only their pointers. Any other
+    file is a hook nobody reviewed.
     """
     if name in LFS_HOOKS and lfs:
         return _lfs_hook_problem(name, text)
@@ -276,6 +286,13 @@ def test_a_git_lfs_hook_is_allowed_where_gitattributes_uses_lfs_and_only_there(n
     older += f"""deleting .git/hooks/{name}.\\n"; exit 2; }}"""
     assert hook_problem(name, _lfs_hook(name, older), lfs=True) is None  # git-lfs 2.x: echo, not printf
     assert "routes anything through filter=lfs" in str(hook_problem(name, _lfs_hook(name), lfs=False))
+
+
+def test_git_lfs_s_own_pre_push_is_not_allowed_since_the_template_s_runs_it() -> None:
+    # the template's pre-push hands the push to git lfs pre-push; git-lfs's own in its place drops the guard
+    for lfs in (True, False):
+        assert "exactly one command" in str(hook_problem("pre-push", _lfs_hook("pre-push"), lfs=lfs))
+    assert hook_problem("pre-push", '#!/bin/sh\nexec uv run python tools/check_push.py "$@"\n', lfs=True) is None
 
 
 @pytest.mark.parametrize(
@@ -387,6 +404,7 @@ def test_where_git_cannot_say_the_root_gitattributes_alone_is_read(tmp_path: Pat
 def test_the_pre_commit_hook_runs_the_fast_stages_and_commit_msg_gets_the_message_file() -> None:
     assert "exec uv run python tools/check.py --fast" in (ROOT / ".githooks/pre-commit").read_text(encoding="utf-8")
     assert 'tools/check_commit_msg.py "$1"' in (ROOT / ".githooks/commit-msg").read_text(encoding="utf-8")
+    assert 'exec uv run python tools/check_push.py "$@"' in (ROOT / ".githooks/pre-push").read_text(encoding="utf-8")
 
 
 def test_the_hooks_and_the_makefile_keep_lf_line_endings_on_every_system() -> None:
@@ -776,7 +794,7 @@ def test_the_workflow_runs_on_pushes_to_the_projects_own_default_branch(tmp_path
     )
     target = tmp_path / "made"
     argv = ["new", "--answers", str(answers), "--target", str(target), "--no-sync", "--no-checks"]
-    assert init.main(argv, source=ROOT, today="2026-10-13") == 0
+    assert init.main(argv, source=ROOT, today="2026-10-13", probe=_no_harness) == 0
     capsys.readouterr()
     text = (target / ".github/workflows/ci.yml").read_text(encoding="utf-8")
     assert f"branches: [{branch}]" in text and "{{" not in text.replace("${{", "")
@@ -803,13 +821,110 @@ def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     assert "GH_TOKEN" not in _step(job, "Commit messages")  # the step that runs the pull request's code has no token
     url = '"$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"'  # the forge's own API, an enterprise one too
     assert f"url={url}" in workflow_commands(read)
-    assert """jq -r '.body // ""'""" in read  # an empty description is null on the forge; the stub does not read it
+    # An empty description is null on the forge, and an answer with no body field, or one that is not an object, is
+    # no answer (#523). The text is pinned here and its meaning is jq's: the run below uses the real jq where there
+    # is one (the CI legs), and a stand-in that reads only the -e flag and the filter's guards where there is none.
+    assert """jq -er 'if type == "object" and has("body") then (.body // "") else error("no body field") end'""" in read
+    # The step that runs the pull request's code finds no token in the checkout's git config either (#523).
+    checkout = job.split("- name:")[0]  # the checkout, the job's first step, has no name
+    assert "uses: actions/checkout@" in checkout and "persist-credentials: false" in checkout
     want = (
         'uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY" '
         '--pr-body "$RUNNER_TEMP/pr-body.md"'
     )
     assert want in commands
     assert not [c for c in commands if "${{" in c], "an expression in a run line runs text an author controls"
+
+
+def _checkouts(text: str) -> list[str]:
+    """Each ``actions/checkout`` step of a workflow, from its ``- `` line to the next step or the end of the job,
+    whichever key the step is written with first (``- uses:`` or ``- name:``); a commented-out line is not a step."""
+    lines = text.splitlines()
+    found: list[str] = []
+    for i, line in enumerate(lines):
+        if not re.match(r"^\s*- ", line):
+            continue
+        indent = len(line) - len(line.lstrip())
+        body = [line]
+        for after in lines[i + 1 :]:
+            if after.strip() and len(after) - len(after.lstrip()) <= indent:
+                break  # the next step, or the next job
+            body.append(after)
+        # the step's own uses key: on its dash line, or on a line at its keys' indent (indent + 2), never deeper
+        keys = [line[indent + 2 :]] + [b[indent + 2 :] for b in body[1:] if len(b) - len(b.lstrip()) == indent + 2]
+        if any(key.startswith("uses: actions/checkout@") for key in keys):
+            found.append("\n".join(body))
+    return found
+
+
+#: The workflows whose jobs run code a pull request can change; the template's own two are not in a made repository.
+CHECKOUT_WORKFLOWS = (WORKFLOW, ROOT / ".github/workflows/payload.yml", ROOT / "payload/.github/workflows/ci.yml")
+#: The jobs the seed workflow gives a made repository. Its workflow is project-owned, so a job the project adds is its
+#: own to decide: one that needs git to authenticate keeps its token (#542's review).
+SEEDED_JOBS = ("changed", "check", "commits")
+#: A repository made from the template: it has its records, and is not the template, which holds the payload.
+MADE_REPOSITORY = (ROOT / "project.json").is_file() and not (ROOT / "payload").is_dir()
+
+
+def checkouts_keeping_the_token(text: str, made: bool) -> list[str]:
+    """The checkout steps of a workflow that leave the job's token in git config: every one in the template, and in
+    a made repository only those of the jobs the template seeds."""
+    if made:
+        named = [name for name in SEEDED_JOBS if f"  {name}:" in text.splitlines()]
+        steps = [step for name in named for step in _checkouts(_job(text, name))]
+    else:
+        steps = _checkouts(text)
+    return [s for s in steps if not re.search(r"^\s*persist-credentials: false\b", s, re.M)]
+
+
+@pytest.mark.parametrize("workflow", CHECKOUT_WORKFLOWS, ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_every_checkout_leaves_no_token_in_git_config(workflow: Path) -> None:
+    # #542: actions/checkout writes the job's token into .git/config unless told not to, and every job here runs code
+    # a pull request can change (the scheduled changed job reads only git log, which needs none either)
+    if not workflow.is_file():
+        pytest.skip(f"{workflow.relative_to(ROOT).as_posix()} is the template's own, not in a made repository")
+    text = workflow.read_text(encoding="utf-8")
+    assert _checkouts(text), "no checkout found: the reader no longer matches the workflow"
+    keeping = [s.splitlines()[0].strip() for s in checkouts_keeping_the_token(text, MADE_REPOSITORY)]
+    assert keeping == [], f"{len(keeping)} checkouts keep the token"
+
+
+_TWO_JOBS = (
+    "jobs:\n"
+    "  check:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n"
+    "  deploy:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n"
+)
+
+
+def test_in_the_template_every_checkout_is_held_and_a_project_s_own_job_is_named() -> None:
+    # #542's review: the template holds every checkout of its own workflows and of the seed
+    assert [s.splitlines()[0].strip() for s in checkouts_keeping_the_token(_TWO_JOBS, made=False)] == [
+        "- uses: actions/checkout@v7"
+    ]
+
+
+def test_in_a_made_repository_only_the_seeded_jobs_checkouts_are_held() -> None:
+    # A job the project added is the project's: one that needs git to authenticate keeps its token
+    assert checkouts_keeping_the_token(_TWO_JOBS, made=True) == []
+    unported = _TWO_JOBS.replace("persist-credentials: false", "fetch-depth: 0")
+    assert len(checkouts_keeping_the_token(unported, made=True)) == 1  # a seeded job is still held
+
+
+def test_the_checkout_reader_sees_each_step_and_a_missing_setting() -> None:
+    text = (
+        "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          fetch-depth: 0\n"
+        "      - name: x\n        run: echo persist-credentials: false\n"
+        "  b:\n    steps:\n      - uses: actions/checkout@v7\n        with:\n          persist-credentials: false\n"
+        "      # - uses: actions/checkout@v7\n"
+        "  c:\n    steps:\n      - name: Check out\n        uses: actions/checkout@v7\n        with:\n"
+        "          fetch-depth: 0\n      - run: echo persist-credentials: false\n"
+        "      - name: not a checkout\n        run: echo actions/checkout@v7\n"
+    )
+    steps = _checkouts(text)
+    assert len(steps) == 3  # a step written name-first is a step too (#542's second review)
+    assert "persist-credentials" not in steps[0]  # the next step's text is not the checkout's
+    assert "persist-credentials: false" in steps[1]
+    assert steps[2].startswith("      - name: Check out") and "persist-credentials" not in steps[2]
 
 
 def _posix_bash() -> str | None:
@@ -828,7 +943,8 @@ def _posix_bash() -> str | None:
 
 
 #: Stand-ins for the runner's curl and jq. curl records its arguments and answers as the case says: a description, a
-#: null one, a page that is not JSON (a proxy's), or a refusal (-f turns an HTTP error into exit 22).
+#: null one, a page that is not JSON (a proxy's), no answer, an answer with no body field, or a refusal (-f turns an
+#: HTTP error into exit 22).
 _CURL_STUB = """#!/bin/bash
 printf '%s\\n' "$@" > "$CALLS"
 out=""
@@ -840,18 +956,37 @@ case "$CASE" in
   body) printf '{"body":"the corrected description"}' > "$out" ;;
   null) printf '{"body":null}' > "$out" ;;
   garbage) printf '<html>a proxy page</html>' > "$out" ;;
+  empty) : > "$out" ;;
+  nobody) printf '{}' > "$out" ;;
+  notobject) printf 'null' > "$out" ;;
   refused) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22 ;;
 esac
 """
-_JQ_STUB = '#!/bin/bash\nexec "$PY" "$JQ_PY" "${@: -1}"\n'
+_JQ_STUB = '#!/bin/bash\nexec "$PY" "$JQ_PY" "$@"\n'
+#: As the runner's jq answers the step's filter (#523): empty input is no value, so exit 0 and nothing printed, or 4
+#: under -e; a filter that asks for a body field fails (5) on an answer that has none; a page that is not JSON fails.
+#: A filter with no guard reads a JSON null as an empty description, as jq's ``.body // ""`` does on null; with one,
+#: any answer that is not an object fails (5). Used only where there is no real jq.
 _JQ_PY = """import json
 import sys
 
+*args, path = sys.argv[1:]
+flags = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+program = next(a for a in args if not a.startswith("-"))
+with open(path, encoding="utf-8") as f:
+    text = f.read()
+if not text.strip():
+    sys.exit(4 if "e" in flags else 0)
 try:
-    with open(sys.argv[1], encoding="utf-8") as f:
-        data = json.load(f)
+    data = json.loads(text)
 except ValueError as e:
     sys.exit(f"jq: error: {e}")
+if data is None and "has(" not in program:  # .body of null is null; has() on null is an error
+    print("")
+    sys.exit(0)
+if not isinstance(data, dict) or ("body" not in data and 'has("body")' in program):
+    print("jq: error: no body field", file=sys.stderr)
+    sys.exit(5)
 body = data.get("body")
 print("" if body is None else body)
 """
@@ -863,6 +998,9 @@ print("" if body is None else body)
         ("body", "the corrected description\n", False),
         ("null", "\n", False),
         ("garbage", "the event's copy", True),
+        ("empty", "the event's copy", True),  # a 200 with no answer is not an empty description (#523)
+        ("nobody", "the event's copy", True),  # nor is an answer with no body field
+        ("notobject", "the event's copy", True),  # nor one that is not an object
         ("refused", "the event's copy", True),
     ],
 )
@@ -875,7 +1013,10 @@ def test_the_description_is_the_forges_and_the_events_copy_only_where_the_forge_
     read = _step(_job(WORKFLOW.read_text(encoding="utf-8"), "commits"), "Read the description")
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, text in (("curl", _CURL_STUB), ("jq", _JQ_STUB)):
+    stubs = [("curl", _CURL_STUB)]
+    if shutil.which("jq") is None:  # the real jq where there is one, so its meaning of the filter is what is tested
+        stubs.append(("jq", _JQ_STUB))
+    for name, text in stubs:
         (bin_dir / name).write_text(text, encoding="utf-8", newline="\n")
         (bin_dir / name).chmod(0o755)
     (tmp_path / "jq.py").write_text(_JQ_PY, encoding="utf-8")

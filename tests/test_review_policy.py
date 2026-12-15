@@ -155,6 +155,84 @@ def test_the_default_base_is_origin_of_the_default_branch(repo: Path) -> None:
     assert tier_env(repo, {}) == (0, "ordinary: 3 changed lines of code")
 
 
+# --------------------------------------------------------------------------- uncommitted work (issue 545, item 1)
+def test_uncommitted_work_is_warned_of_on_stderr_and_the_answer_is_unchanged(repo: Path, capsys) -> None:
+    write(repo, "src/a.py", lines(3))
+    commit(repo)
+    write(repo, "src/staged.py", lines(300))
+    git(repo, "add", "src/staged.py")  # in the index only
+    write(repo, "src/keep.py", "keep = 2\n")  # changed in the working tree only
+    write(repo, "tools/-new é.py", lines(3))  # untracked, with a name that is not plain
+    code = rp.main(["tier", "--base", "main", "--root", str(repo)], environ={})
+    out, err = capsys.readouterr()
+    assert (code, out) == (0, "ordinary: 3 changed lines of code\n")
+    assert err == "tier: 3 paths not committed; the answer covers commits only\n"
+
+
+def test_one_uncommitted_path_is_named_in_the_singular(repo: Path, capsys) -> None:
+    write(repo, "src/keep.py", "keep = 2\n")
+    assert rp.main(["tier", "--base", "main", "--root", str(repo)], environ={}) == 0
+    assert capsys.readouterr().err == "tier: 1 path not committed; the answer covers commits only\n"
+
+
+def test_a_clean_tree_says_nothing_on_stderr_and_ignored_files_are_not_work(repo: Path, capsys) -> None:
+    write(repo, "src/a.py", lines(3))
+    commit(repo)
+    write(repo, ".git/info/exclude", "*.log\n")
+    write(repo, "run.log", "ignored\n")
+    code = rp.main(["tier", "--base", "main", "--root", str(repo)], environ={})
+    assert (code, capsys.readouterr()) == (0, ("ordinary: 3 changed lines of code\n", ""))
+
+
+def test_commits_named_in_the_environment_are_not_warned_of_a_dirty_tree(repo: Path, capsys) -> None:
+    base = git(repo, "rev-parse", "main")
+    write(repo, "src/a.py", lines(5))
+    head = commit(repo)
+    write(repo, "src/keep.py", "keep = 2\n")  # the answer is about BASE..HEAD, not this checkout
+    assert rp.main(["tier", "--root", str(repo)], environ={"BASE": base, "HEAD": head}) == 0
+    assert capsys.readouterr() == ("ordinary: 5 changed lines of code\n", "")
+
+
+def test_a_tree_that_cannot_be_read_is_said_and_the_answer_is_unchanged(repo: Path, capsys) -> None:
+    write(repo, "src/a.py", lines(3))
+    commit(repo)
+
+    def no_status(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if "status" in argv:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: index file corrupt")
+        return rp.run_ended(argv, **kwargs)
+
+    code = rp.main(["tier", "--base", "main", "--root", str(repo)], run=no_status, environ={})
+    out, err = capsys.readouterr()
+    assert (code, out) == (0, "ordinary: 3 changed lines of code\n")
+    assert err == (
+        "tier: could not tell whether any path is not committed (fatal: index file corrupt);"
+        " the answer covers commits only\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("error", "why"),
+    [(FileNotFoundError(2, "No such file", "git"), "No such file"), (subprocess.TimeoutExpired("git", 30), "30")],
+)
+def test_a_status_git_cannot_run_is_said_and_the_answer_is_unchanged(
+    repo: Path, capsys, error: BaseException, why: str
+) -> None:
+    write(repo, "src/a.py", lines(3))
+    commit(repo)
+
+    def no_status(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if "status" in argv:
+            raise error
+        return rp.run_ended(argv, **kwargs)
+
+    code = rp.main(["tier", "--base", "main", "--root", str(repo)], run=no_status, environ={})
+    out, err = capsys.readouterr()
+    assert (code, out) == (0, "ordinary: 3 changed lines of code\n")
+    assert err.startswith("tier: could not tell whether any path is not committed (") and why in err
+    assert err.endswith("); the answer covers commits only\n")
+
+
 class Broken:
     """A runner that fails as git would fail, or cannot run it at all."""
 
@@ -901,6 +979,29 @@ def test_a_raised_label_in_code_is_not_a_review(tmp_path: Path) -> None:
 
 def test_a_word_in_backticks_that_is_not_a_tier_is_still_no_tier(tmp_path: Path) -> None:
     assert remedied(tmp_path, "Tier: `big` (x)") == (1, ["no tier: *Review* names no tier"])
+
+
+@pytest.mark.parametrize(
+    "line", ["Tier: **none** (no code changed by hand)", "**Tier:** none (x)", "**Tier: `none`**", "Tier: *none*"]
+)
+def test_a_tier_written_in_bold_is_read(tmp_path: Path, line: str) -> None:
+    # Issue 515: emphasis, like code formatting, is read through.
+    assert remedied(tmp_path, f"{line}\nReviewers: no AI review") == (0, ["remedied"])
+
+
+def test_a_bold_significant_tier_is_still_held_to_a_posted_review(tmp_path: Path) -> None:
+    review = "Tier: **significant** (x)\n**Reviewers:** owed\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+
+
+def test_a_bold_reviewers_line_naming_a_reviewer_is_read_as_posted(tmp_path: Path) -> None:
+    table = "| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    review = f"Tier: **ordinary** (x)\n**Reviewers:** deliberate review\n\n{table}"
+    assert remedied(tmp_path, review) == (0, ["remedied"])
+
+
+def test_a_word_in_bold_that_is_not_a_tier_is_still_no_tier(tmp_path: Path) -> None:
+    assert remedied(tmp_path, "Tier: **big** (x)") == (1, ["no tier: *Review* names no tier"])
 
 
 def test_a_thread_with_no_reply_is_named(tmp_path: Path) -> None:

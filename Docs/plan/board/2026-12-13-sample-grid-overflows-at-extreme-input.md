@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 0.5 d (find what Python's `sample_grid` does at the extremes, match it, and test at `i64::MAX` in debug)
 **Verdict:** Good: rust.md holds that extreme input never panics, and this is the one place in the crate where it can
 **Raised:** [PR #104](https://github.com/HogJonny-AMZN/HogNoise/pull/104)'s deliberate review, finding 8; [issue #106](https://github.com/HogJonny-AMZN/HogNoise/issues/106)

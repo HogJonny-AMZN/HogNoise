@@ -523,6 +523,40 @@ def test_a_value_error_from_any_read_of_a_locked_file_is_unreadable_and_the_othe
     assert [(f.rule, f.path) for f in found] == [("edited", "AGENTS.md"), ("unreadable", "tools/one.py")]
 
 
+# ---- the merge policy
+def _with_policy(root: Path, who: str, module: str) -> Path:
+    """``root``'s framework.toml with one ``[[merge_policy]]`` table appended, as a person would write it."""
+    table = f'\n[[merge_policy]]\nwho = "{who}"\nmodule = "{module}"\nwhen = "its review passed"\nreason = "r"\n'
+    with (root / "framework.toml").open("a", encoding="utf-8") as handle:
+        handle.write(table)
+    return root
+
+
+def test_a_merge_policy_for_a_template_module_that_is_off_is_a_finding(tmp_path: Path) -> None:
+    root = _with_policy(_repo(tmp_path), "devblog-bot", "devblog")
+    assert _check(root) == [
+        "[merge-policy-off] framework.toml: merge_policy[0] lets 'devblog-bot' merge while the template module "
+        "'devblog' is on, and it is off: turn the module on or remove the policy"
+    ]
+
+
+def test_a_merge_policy_for_a_planned_template_module_is_a_finding_too(tmp_path: Path) -> None:
+    root = _with_policy(_repo(tmp_path), "journal-bot", "journal")  # the fixture's journal is planned
+    assert [f.rule for f in fs.check(root)] == ["merge-policy-off"]
+
+
+def test_a_merge_policy_in_force_is_no_finding_and_is_printed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _with_policy(_with_policy(_repo(tmp_path), "coordinator", "ai-studio"), "uv-bot", "python-uv")
+    assert _check(root) == []
+    assert fs.main(["--check", "--root", str(root)]) == 0
+    out = capsys.readouterr().out
+    assert "merge policy in force: coordinator (ai-studio): its review passed" in out
+    assert "merge policy in force: uv-bot (python-uv): its review passed" in out
+    assert "sync check: clean" in out
+
+
 # ---- a module that is on, with none of its managed files locked (#483)
 MANIFEST = """[[rule]]
 pattern = "tools/render_process_map.py"
@@ -730,7 +764,10 @@ class _ClosedTty(_Stream):
         raise ValueError("I/O operation on closed file")
 
 
-def test_a_report_redirected_to_a_file_is_written_as_utf8_whatever_the_code_page() -> None:
+def test_a_report_redirected_to_a_file_is_written_as_utf8_whatever_the_code_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)  # a shell that sets it is the person's choice (issue 517)
     stream = _Stream(tty=False)
     fs.set_up_stream(stream)
     stream.write("### <PREFIX>-<n> \u00b7 <title>\n")
@@ -752,6 +789,7 @@ def test_a_stream_that_cannot_say_whether_it_is_a_terminal_is_left_as_it_is() ->
 
 
 def test_main_sets_up_both_streams_before_it_reports(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PYTHONIOENCODING", raising=False)  # issue 517
     out, err = _Stream(tty=False), _Stream(tty=False)
     monkeypatch.setattr(sys, "stdout", out)
     monkeypatch.setattr(sys, "stderr", err)

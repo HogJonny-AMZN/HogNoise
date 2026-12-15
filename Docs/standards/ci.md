@@ -159,9 +159,18 @@ pull request's two commits, which exist only on the forge. **The other is the `c
 job**, on a pull request: `tools/check_commit_msg.py --range` checks every commit the pull request brings, and who opened
 it (a bot's commit keeps the bot's own sign-off on a pull request the bot opened, or when a release tag in the
 repository holds it: the job prints each of those with its tag, and what is trusted is whoever can push a tag), and holds the pull request's description to the attribution rule (`--pr-body`; fenced code is an example and is not
-read). The description is read from the forge when the job runs, on each push, so after correcting it re-run the failed
-job; an edit to it alone runs nothing. Where the forge cannot be read, the job warns and checks the copy the event
-carried (#489). That exists only on the forge: locally there is no pull request, so a stage could only guess its base, and the
+read) and to two rules of the record: its `Board` line names tickets or says `none (reason)`, read as `ticket-ref`
+reads a document's (a description with none is rejected, unless a bot such as Dependabot opened the pull request),
+its value the label's own line and a list directly under it, ended by anything that is not a list item or by an
+item that opens with a bold label, and each ticket it names is changed by the branch, its `State` or its progress (a
+criterion ticked, a log line). Where the board is one page kept by hand (no ticket file under `board_dir` at the
+branch's head nor where it left the base, the form in which the docs check stands down), the value is taken as written: anything but an empty
+value or `none` without a reason; and each
+open question (`Q1 (@login): ...`) has its answer (`A1 (@login): ...`), every `Q`/`A` line held to that form
+under an `## Open questions` heading or bold title, and elsewhere a line whose parentheses open with a login. The
+description is read from the forge when the job runs, on each push, so after correcting it re-run the failed
+job, or push again; an edit to it alone runs nothing. Where the forge cannot be read, the job warns and checks the
+copy the event carried (#489). That exists only on the forge: locally there is no pull request, so a stage could only guess its base, and the
 `commit-msg` hook already checks each commit as it is made. Any other check is a stage. The job runs the pull request's
 own `tools/check_commit_msg.py`, `project.json` and roster, so a pull request that edits any of them is checked by its
 edited copy: that change is in its diff, and the merge is where it is reviewed, as for a new roster row.

@@ -57,8 +57,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check"
-__version__ = "0.4.0"
-__updated__ = "2026-12-04"
+__version__ = "0.4.1"
+__updated__ = "2026-12-13"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The repository root: the parent of the folder this file is in.
@@ -258,13 +258,16 @@ _OID_RE = re.compile(r"[0-9a-f]{7,64}")
 _STATUS = ("git", "status", "--porcelain=v2", "--branch", "--untracked-files=all", "--ignore-submodules=none")
 #: The paths whose working copy is not the index's or is untracked, NUL-separated and unquoted, for the print below.
 _CHANGED = ("git", "ls-files", "-z", "--modified", "--others", "--exclude-standard")
+#: The same status NUL-separated, for the submodules' paths: without ``-z`` git C-quotes a name outside ASCII (#470).
+_STATUS_Z = ("git", "status", "--porcelain=v2", "-z", "--untracked-files=all", "--ignore-submodules=none")
 
 
 @dataclass(frozen=True)
 class Tree:
     """The tree a run measures. ``label`` is what the verdict prints; ``print`` is compared and never printed: the
     status text (which holds the staged content's ids) and the size and time of each changed or untracked file, so a
-    second edit to a file that was already dirty is a different tree with the same label."""
+    second edit to a file that was already dirty is a different tree with the same label; the same again for each
+    submodule whose work tree is changed, whose line in the status does not change with a second edit (#470)."""
 
     label: str
     print: tuple[Any, ...] = ()
@@ -283,14 +286,16 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
         _LOGGER.info(f"which tree {root} is at could not be told: {why}")
         return Tree(f"an unknown tree ({why})")
 
-    def ask(argv: tuple[str, ...], *, raw: bool = False) -> Any:
+    def ask(argv: tuple[str, ...], *, raw: bool = False, where: Path = root) -> Any:
         """git's answer, or ``_CouldNotTell`` with the reason; bytes when ``raw``, for paths the disk is asked about."""
+        if where != root and not where.is_dir():  # else the run's error reads as a git that is not there
+            raise _CouldNotTell(f"the submodule folder {where.relative_to(root).as_posix()} is not there")
         try:
             # UTF-8 with replacement, not the machine's encoding: a path or a message that encoding cannot read
             # would raise UnicodeDecodeError here and end the gate over a line that only informs. Paths to be
             # looked up are bytes instead: a name decoded with replacement is another name (#464)
             text = {} if raw else {"encoding": "utf-8", "errors": "replace"}
-            done = run(list(argv), cwd=root, capture_output=True, timeout=GIT_TIMEOUT, check=False, **text)
+            done = run(list(argv), cwd=where, capture_output=True, timeout=GIT_TIMEOUT, check=False, **text)
         except FileNotFoundError:
             raise _CouldNotTell("git is not installed") from None
         except subprocess.TimeoutExpired:
@@ -303,6 +308,49 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
             raise _CouldNotTell(f"git {argv[1]} exited {done.returncode}" + (f": {said[0]}" if said else ""))
         return done.stdout or (b"" if raw else "")
 
+    def changed_files(where: Path, prefix: str) -> list[tuple[str, int | None, int | None]]:
+        """Each changed or untracked file under ``where`` with its size and mtime, named from ``root``."""
+        files = []
+        for raw_name in filter(None, ask(_CHANGED, raw=True, where=where).split(b"\0")):
+            name = os.fsdecode(raw_name)
+            try:
+                found = os.lstat(where / name)
+                files.append((prefix + name, found.st_size, found.st_mtime_ns))
+            except (OSError, ValueError):  # deleted, or unreadable: that is its state, and it is compared as such
+                files.append((prefix + name, None, None))
+        return files
+
+    def submodules(where: Path, status: str, prefix: str, prints: list[Any]) -> None:
+        """Fold in each submodule whose work tree git marks changed (``S.M.``) or holding untracked files
+        (``S..U``): its own status and its files, and its own such submodules, since a second edit inside it changes
+        neither its line in ``status`` nor the file list above (#470). Their paths are read NUL-separated, as git
+        wrote them, and never unquoted."""
+
+        def dirty(fields: list[str]) -> bool:
+            return len(fields) > 2 and fields[2].startswith("S") and (fields[2][2] == "M" or fields[2][3] == "U")
+
+        if not any(dirty(line.split(" ", 3)) for line in status.splitlines() if line[:2] in ("1 ", "2 ")):
+            return  # the common case: no second call to git
+        records = ask(_STATUS_Z, raw=True, where=where).split(b"\0")
+        names = []
+        index = 0
+        while index < len(records):
+            record = os.fsdecode(records[index])
+            index += 1
+            kind = record[:2]
+            if kind == "2 ":
+                index += 1  # a rename's next record is its old path
+            if kind not in ("1 ", "2 "):
+                continue
+            fields = record.split(" ", 9 if kind == "2 " else 8)
+            if dirty(fields):
+                names.append(fields[-1])
+        for name in names:
+            inner = where / name
+            text = ask(_STATUS, where=inner)
+            prints.append((prefix + name, text, tuple(sorted(changed_files(inner, f"{prefix}{name}/")))))
+            submodules(inner, text, f"{prefix}{name}/", prints)
+
     try:
         status = ask(_STATUS)
         lines = status.splitlines()
@@ -314,18 +362,14 @@ def tree_state(root: Path, run: Callable[..., Any] = subprocess.run) -> Tree | N
         else:
             return unknown("git status named no commit")
         paths = sum(1 for ln in lines if ln and not ln.startswith("#"))
-        files = []
-        for raw_name in filter(None, ask(_CHANGED, raw=True).split(b"\0")) if paths else ():
-            name = os.fsdecode(raw_name)
-            try:
-                found = os.lstat(root / name)
-                files.append((name, found.st_size, found.st_mtime_ns))
-            except (OSError, ValueError):  # deleted, or unreadable: that is its state, and it is compared as such
-                files.append((name, None, None))
+        files = changed_files(root, "") if paths else []
+        inside: list[Any] = []
+        if paths:
+            submodules(root, status, "", inside)
     except _CouldNotTell as e:
         return unknown(str(e))
     words = "clean" if not paths else f"dirty: {paths} path" + ("s" if paths != 1 else "")
-    return Tree(f"{commit} ({words})", (status, tuple(sorted(files))))
+    return Tree(f"{commit} ({words})", (status, tuple(sorted(files)), tuple(inside)))
 
 
 class _CouldNotTell(Exception):
@@ -371,11 +415,16 @@ def hooks_note(root: Path) -> str:
     import install_hooks
 
     try:
-        installed = install_hooks.status(root) == "installed"
+        state = install_hooks.status(root)
+        why = install_hooks.reason(state, root)
     except install_hooks.HooksError as e:  # a reminder is never worth failing the run for
         _LOGGER.info(f"could not tell whether the hooks are installed: {e}")
         return ""
-    return "" if installed else "note: the git hooks are not installed; run: make hooks"
+    if state == "installed":
+        return ""
+    if why:  # a state make hooks does not fix says what does (#519)
+        return f"note: the git hooks: {state}: {why}"
+    return "note: the git hooks are not installed; run: make hooks"
 
 
 def main(argv: list[str] | None = None) -> int:

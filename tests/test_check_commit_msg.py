@@ -396,11 +396,21 @@ DEPENDABOT_SIGNOFF = "Signed-off-by: dependabot[bot] <support@github.com>"
 
 
 def _git(repo: Path, *args: str, author: tuple[str, str] = ("Ada Example", "ada@example.org")) -> str:
-    """Run git in ``repo`` with no machine configuration, as ``author``; returns its standard output."""
+    """Run git in ``repo`` with no machine configuration, as ``author``; returns its standard output.
+
+    Automatic maintenance is off: a commit can leave ``git maintenance run --auto`` holding a lock in ``.git`` after
+    it returns, and ``_a_copy`` copies the folder (issue 545). An inherited ``GIT_CONFIG_COUNT`` is dropped, not
+    added to, so the count and its keys stay one set."""
+    inherited = ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "GIT_CONFIG_PARAMETERS")
     env = {
-        **os.environ,
+        **{k: v for k, v in os.environ.items() if not k.startswith(inherited)},
         "GIT_CONFIG_GLOBAL": os.devnull,
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_0": "maintenance.auto",
+        "GIT_CONFIG_VALUE_0": "false",
+        "GIT_CONFIG_KEY_1": "gc.auto",
+        "GIT_CONFIG_VALUE_1": "0",
         "GIT_AUTHOR_NAME": author[0],
         "GIT_AUTHOR_EMAIL": author[1],
         "GIT_COMMITTER_NAME": author[0],
@@ -408,6 +418,18 @@ def _git(repo: Path, *args: str, author: tuple[str, str] = ("Ada Example", "ada@
     }
     done = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, env=env, check=True)
     return done.stdout.strip()
+
+
+def test_the_scratch_git_runs_with_automatic_maintenance_off(tmp_path: Path, monkeypatch) -> None:
+    """A commit can start ``git maintenance run --auto`` detached, holding ``.git/objects/maintenance.lock`` after it
+    returns; ``_a_copy`` then races it (issue 545, item 3). The race is not reproduced here: this holds the cause off,
+    through git's own reading of the configuration, with an inherited count that would otherwise be clobbered."""
+    monkeypatch.setenv("GIT_CONFIG_COUNT", "1")
+    monkeypatch.setenv("GIT_CONFIG_KEY_0", "maintenance.auto")
+    monkeypatch.setenv("GIT_CONFIG_VALUE_0", "true")
+    _git(tmp_path, "init", "-q")
+    said = [_git(tmp_path, "config", "--default", "unset", "--get", key) for key in ("maintenance.auto", "gc.auto")]
+    assert said == ["false", "0"]
 
 
 def _commit(repo: Path, message: str, author: tuple[str, str] = ("Ada Example", "ada@example.org")) -> str:
@@ -1232,6 +1254,47 @@ def test_a_long_run_of_blanks_is_read_in_linear_time(blank: str) -> None:
     started = time.perf_counter()
     assert ccm.check_description(blank * 100_000 + "x\n") == []
     assert ccm._attributions([blank * 100_000 + "x"]) == []  # a commit message is read by this too
+    run = blank * 100_000
+    for body in (  # each pattern of the Board value and of the open questions, where its blanks are
+        f"**Board:** x\n{run}x\n",
+        f"**Board:**\n{run}x\n",
+        f"**Board:**{run}x\n",
+        f"**Board:** x\n{('>' + blank) * 50_000}x\n",
+        f"**Board:** x\n-{run}x\n",
+        f"**Board:** x\n- **a{run}x\n",
+        f"**Board:** x\n- [{run}x\n",
+        f"**a**{run}x\n",
+        f"**a**{run}:{run}x\n",
+        f"##{run}x\n",
+        f"## Open questions{run}#{run}x\n",
+        f"## Open questions\n\nA1{run}x\n",
+        f"## Open questions\n\nA1 (@ada){run}x\n",
+        f"## Open questions\n\nQ1{run}x\n",
+        f"## Open questions\n\nQ1 (@ada){run}x\n",
+        f"Q1{run}(@ada): x\n",
+    ):
+        ccm.board_line_reasons(body)
+        ccm.board_tickets(body)
+        ccm.question_reasons(body, frozenset())
+    assert time.perf_counter() - started < 30.0
+
+
+def test_many_board_lines_each_over_a_list_are_read_in_linear_time() -> None:
+    """Each Board label's value ends at the next one, and is read by index, so a long run of them is not read once
+    per label: a copy of the lines after each took 109 s here, the index 2."""
+    started = time.perf_counter()
+    assert ccm.board_line_reasons("- Board: x\n" * 150_000) == [ccm.NAMES_NO_TICKET] * 150_000
+    assert time.perf_counter() - started < 30.0
+
+
+@pytest.mark.parametrize("n", [50_000, 200_000])
+def test_a_long_board_line_over_a_long_list_is_read_in_linear_time(n: int) -> None:
+    """Whether the label's line is ``none`` is decided once, not again for each item under it (review 4): at 200,000
+    each way, deciding it per item took over a minute."""
+    body = "**Board:** " + "x" * n + "\n" + "- y\n" * n
+    started = time.perf_counter()
+    assert ccm.board_line_reasons(body) == [ccm.NAMES_NO_TICKET]
+    assert ccm.board_tickets(body) == [] and ccm.question_reasons(body, frozenset()) == []
     assert time.perf_counter() - started < 30.0
 
 
@@ -1244,7 +1307,7 @@ def _with_body(repo: Path, body: str | bytes) -> Path:
 def test_the_range_mode_reads_a_clean_description_and_says_so(tmp_path: Path, capsys) -> None:
     repo, base = _repo(tmp_path)
     _commit(repo, f"One\n\n{SIGNOFF}\n")
-    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "A fix.\n")))
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"{NONE}A fix.\n")))
     assert code == 0 and err == ""
     assert "commit-msg: 1 commit(s) checked, 0 rejected; the description: accepted" in out
 
@@ -1258,9 +1321,14 @@ def test_the_range_mode_rejects_a_description_with_a_footer_and_clean_commits(tm
     assert "commit-msg: 1 commit(s) checked, 0 rejected; the description: rejected" in out
 
 
-def test_an_empty_description_is_accepted(tmp_path: Path, capsys) -> None:
+def test_an_empty_description_is_its_missing_board_line_and_nothing_else(tmp_path: Path, capsys) -> None:
+    """Empty, it breaks no attribution and asks no question; it names no ticket, which a person's description must."""
     repo, base = _repo(tmp_path)
-    code, out, _ = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "")))
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "")))
+    assert code == 1 and "the description: rejected" in out
+    told = [line for line in err.splitlines() if "description:" in line]
+    assert len(told) == 2 and "no Board line" in told[0] and "re-run the failed job" in told[1], err
+    code, out, _ = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "")), "--opened-by", "dependabot[bot]")
     assert code == 0 and "the description: accepted" in out
 
 
@@ -1311,3 +1379,747 @@ def test_a_footer_in_a_fence_under_a_block_tag_that_ends_a_paragraph_is_found(ta
 
 def test_a_fence_under_an_inline_tag_that_follows_a_paragraph_is_still_a_fence() -> None:
     assert ccm.check_description(f"Text.\n<span>\n```\n{NAMED}\n```\n") == []  # the control: both answers exist
+
+
+# ---- the description names its ticket and changes it (the design *Tickets take the pipeline's best*, section 2)
+TICKET = "Docs/plan/board/2026-12-06-the-thing.md"
+URL = "https://github.com/o/r/blob/proto/drop-2/" + TICKET  # a branch name with a slash in it
+CHILD = "Docs/plan/board/2026-12-01-p1/2026-12-03-c.md"
+#: The Board line of a description that moves no ticket, for a test about something else.
+NONE = "**Board:** none (a test of something else)\n\n"
+
+
+def _board(*targets: str) -> str:
+    return "**Board:** " + ", ".join(f"[`{t.rsplit('/', 1)[-1][:-3]}`]({t})" for t in targets) + "\n\n## What changed\n"
+
+
+def test_the_board_line_names_its_tickets_by_link_and_by_id_once_each() -> None:
+    child = "Docs/plan/board/2026-12-06-the-thing/2026-12-07-a-child.md"
+    body = (
+        _board(URL, f"https://h/o/r/blob/main/{child}") + "\n**Board:** `2026-12-05-bare-id` and [`x`](" + URL + ")\n"
+    )
+    assert ccm.board_tickets(body) == [TICKET, child, "Docs/plan/board/2026-12-05-bare-id.md"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "**Board:** none (a nit)\n",
+        "**Board:** <!-- as [`<ticket id>`](https://h/o/r/blob/<branch>/Docs/plan/board/<ticket id>.md) -->\n",
+        f"```\n**Board:** [`x`]({URL})\n```\n",
+        f"A line that mentions {URL} and is no Board line.\n",
+        "",
+    ],
+    ids=["none", "the template's comment", "in a fence", "not the Board line", "empty"],
+)
+def test_a_description_whose_board_line_names_no_ticket_names_none(body: str) -> None:
+    assert ccm.board_tickets(body) == []
+
+
+def test_the_board_line_is_read_through_its_markup_and_under_a_configured_board_directory() -> None:
+    assert ccm.board_tickets(f"- **Board:** [`x`]({URL})\n") == [TICKET]
+    assert ccm.board_tickets(f"> **Board:** [`x`]({URL})\n") == [TICKET]
+    tracker = "https://h/o/r/blob/main/plan/tickets/2026-12-06-the-thing.md"
+    assert ccm.board_tickets(f"**Board:** [`x`]({tracker})\n", board_dir="plan/tickets") == [
+        "plan/tickets/2026-12-06-the-thing.md"
+    ]
+    assert ccm.board_tickets(f"**Board:** [`x`]({tracker})\n") == []  # not under the default directory
+
+
+def test_a_board_value_that_starts_with_none_names_nothing_whatever_its_reason_mentions() -> None:
+    """The reason may name the ticket it leaves alone, in backticks or as a link: ``none`` names none (review D23)."""
+    assert ccm.board_tickets("**Board:** none (the template's own `2026-12-06-x` is untouched)\n") == []
+    assert ccm.board_line_reasons("**Board:** none (the template's own `2026-12-06-x` is untouched)\n") == []
+    assert ccm.board_tickets(f"**Board:** None: [`x`]({URL}) is another pull request's\n") == []
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["none", "None.", f"None: [`x`]({URL}) is another pull request's", f"nonesuch [`x`]({URL})", "none ()"],
+)
+def test_none_without_a_reason_in_parentheses_is_a_reason_as_the_docs_check_reads_it(value: str) -> None:
+    """``none`` is an answer only as ``none (reason)``, the docs check's rule for a document's Board line (round 2)."""
+    assert ccm.board_tickets(f"**Board:** {value}\n") == []
+    (reason,) = ccm.board_line_reasons(f"**Board:** {value}\n")
+    assert "none (reason)" in reason, reason
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "**Board:** N/A\n",
+        "**Board:** TBD\n",
+        "**Board:** the design's ticket\n",
+        "**Board:** [#12](https://h/o/r/pull/12)\n",
+    ],
+    ids=["N/A", "TBD", "prose", "a link to no ticket file"],
+)
+def test_a_board_value_that_names_no_ticket_and_is_not_none_is_a_reason(body: str) -> None:
+    """Only links, ids or ``none (reason)`` answer it: anything else is an omission in other words (round 2)."""
+    assert ccm.board_tickets(body) == []
+    (reason,) = ccm.board_line_reasons(body)
+    assert "names no ticket" in reason, reason
+
+
+def test_a_description_with_no_board_label_is_a_reason_unless_a_bot_opened_it() -> None:
+    """A deleted label is an omission too; Dependabot writes its own description and is held to no template."""
+    for body in ("## What changed\n\nA fix.\n", ""):
+        (reason,) = ccm.board_line_reasons(body)
+        assert "no Board line" in reason and "none (reason)" in reason, reason
+        assert ccm.board_line_reasons(body, required=False) == []
+
+
+def test_the_range_mode_asks_a_board_line_of_a_person_and_not_of_dependabot(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "Bumps x.\n")))
+    assert code == 1 and "the pull request's description: it has no Board line" in err, err
+    code, out, err = _range(
+        repo, base, capsys, "--pr-body", str(_with_body(repo, "Bumps x.\n")), "--opened-by", "dependabot[bot]"
+    )
+    assert code == 0 and err == "" and "the description: accepted" in out, err
+
+
+def test_a_rejected_description_says_ci_reads_it_from_the_forge(tmp_path: Path, capsys) -> None:
+    """The job reads the description from the forge when it runs (#489): an edit is read by re-running it."""
+    repo, base = _ticket_repo(tmp_path)  # a board of ticket files: TBD names none of them
+    for body in ("**Board:** TBD\n", f"{NONE}Q1 (@ada): which?\n"):
+        code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+        assert code == 1 and "from the forge" in err and "re-run the failed job" in err and "push again" in err, err
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, NONE)))
+    assert code == 0 and "re-run the failed job" not in err
+
+
+def test_none_with_a_ticket_in_its_reason_is_accepted_by_the_range_mode(tmp_path: Path, capsys) -> None:
+    repo, base = _ticket_repo(tmp_path)
+    _commit_files(repo, {"a.txt": "work\n"})  # the ticket the reason mentions is not changed, and need not be
+    body = f"**Board:** none (a nit; [`the-thing`]({URL}) is untouched)\n"
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+    assert code == 0 and err == "" and "the description: accepted" in out, err
+
+
+A_URL = "https://github.com/o/r/blob/b/Docs/plan/board/2026-12-01-a.md"
+B_URL = "https://github.com/o/r/blob/b/Docs/plan/board/2026-12-02-b.md"
+A_REL, B_REL = "Docs/plan/board/2026-12-01-a.md", "Docs/plan/board/2026-12-02-b.md"
+
+
+def _both_ends(bodies: dict[str, str]) -> list:
+    """Each body twice, as written and with CRLF line ends, which the forge may hand the job."""
+    return [pytest.param(body, id=name) for name, body in bodies.items()] + [
+        pytest.param(body.replace("\n", "\r\n"), id=f"{name}, CRLF") for name, body in bodies.items()
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    _both_ends(
+        {
+            "a list under the label": f"**Board:**\n- [`2026-12-01-a`]({A_URL})\n- [`2026-12-02-b`]({B_URL})\n",
+            "a blank line, then the list": f"**Board:**\n\n- [`2026-12-01-a`]({A_URL})\n- [`2026-12-02-b`]({B_URL})\n",
+            "a nested list": (
+                f"- **Board:**\n  - [`2026-12-01-a`]({A_URL})\n  - [`2026-12-02-b`]({B_URL})\n\n## What changed\n"
+            ),
+            "label-shaped items": f"**Board:**\n- Limiter: [`a`]({A_URL})\n- Docs: [`b`]({B_URL})\n",
+            "a label-shaped later item": f"**Board:**\n- [`a`]({A_URL})\n- Follow-up: [`b`]({B_URL})\n",
+            "numbered": f"**Board:**\n1. [`2026-12-01-a`]({A_URL})\n2. `2026-12-02-b`\n",
+            "task boxes": f"**Board:**\n- [ ] [`2026-12-01-a`]({A_URL})\n* [x] `2026-12-02-b`\n",
+            "the line, then the list": f"**Board:** [`a`]({A_URL})\n+ [`b`]({B_URL})\n## What changed\n",
+            "in a quote": f"> **Board:**\n> - [`a`]({A_URL})\n> - [`b`]({B_URL})\n",
+            "a quote, a blank line, the list": f"> **Board:**\n>\n> - [`a`]({A_URL})\n> - [`b`]({B_URL})\n",
+        }
+    ),
+)
+def test_a_board_value_is_its_line_and_the_list_directly_under_it(body: str) -> None:
+    """A batch lists its tickets under the label: each item is read, whatever its text starts with, unless that is a
+    bold label; with nothing on the label's own line, a blank line before the list is read past (review 3)."""
+    assert ccm.board_tickets(body) == [A_REL, B_REL]
+    assert ccm.board_line_reasons(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    _both_ends(
+        {
+            "a blank line": f"**Board:** [`a`]({A_URL})\n\nSee [`b`]({B_URL}) for the background.\n",
+            "a blank line, then a list": f"**Board:** [`a`]({A_URL})\n\n- [`b`]({B_URL})\n",
+            "the next label": f"**Board:** [`a`]({A_URL})\n**Review round:** 1, after [`b`]({B_URL})\n",
+            "a heading": f"**Board:** [`a`]({A_URL})\n## What changed\n[`b`]({B_URL})\n",
+            "prose naming an id": f"**Board:** [`a`]({A_URL})\nThis also touches `2026-12-02-b` in passing.\n",
+            "a sentence that opens with an id": f"**Board:** [`a`]({A_URL})\n`2026-12-02-b` is the follow-up.\n",
+            "prose with a link": f"**Board:** [`a`]({A_URL})\nSee [`b`]({B_URL}), which this follows.\n",
+            "a wrapped line of links": f"**Board:** [`a`]({A_URL}),\n[`b`]({B_URL})\n",
+            "a label": f"**Board:** [`a`]({A_URL})\n**Person time (minutes):** @ada 5, after `2026-12-02-b`\n",
+            "an item opening with a bold label": f"**Board:** [`a`]({A_URL})\n- **Depends on:** `2026-12-02-b`\n",
+            "the labels as a list": f"- **Board:** [`a`]({A_URL})\n- **Depends on:** `2026-12-02-b`\n",
+            "a boxed item, a bold label": f"**Board:** [`a`]({A_URL})\n- [ ] __Depends on__: `2026-12-02-b`\n",
+            "a list after the list": f"**Board:**\n- [`a`]({A_URL})\n\n- [`b`]({B_URL})\n",
+        }
+    ),
+)
+def test_a_board_value_ends_at_a_blank_line_a_heading_prose_or_a_bold_label(body: str) -> None:
+    """Only the label's line and a list directly under it are the value: prose under it is commentary, an item that
+    opens with a bold label is the next label, and a ticket either mentions is not one the pull request moves."""
+    assert ccm.board_tickets(body) == [A_REL]
+    assert ccm.board_line_reasons(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    _both_ends(
+        {
+            "a list of links": f"**Board:** none (a typo fix)\n- [`a`]({A_URL})\n",
+            "a list of notes": "**Board:** none (a typo fix)\n- also bumps the lock\n",
+            "prose": f"**Board:** none (a typo fix)\nSee [`a`]({A_URL}), which lands it.\n",
+        }
+    ),
+)
+def test_none_with_a_reason_is_read_from_the_labels_line_alone_and_names_nothing(body: str) -> None:
+    """``none (reason)`` takes no continuation: a list or prose under it is neither ticket nor reason (review 3)."""
+    assert ccm.board_tickets(body) == []
+    assert ccm.board_line_reasons(body) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    _both_ends(
+        {
+            "a reason on the next item": "**Board:** none\n- (a typo fix)\n",
+            "a ticket on the next item": f"**Board:** none\n- [`a`]({A_URL})\n",
+        }
+    ),
+)
+def test_none_without_a_reason_on_its_line_is_a_reason_whatever_is_under_it(body: str) -> None:
+    assert ccm.board_tickets(body) == []
+    assert ccm.board_line_reasons(body) == [ccm.NONE_WITHOUT_REASON]
+
+
+@pytest.mark.parametrize(
+    "body",
+    _both_ends(
+        {
+            "a none item": "**Board:**\n- none (a typo fix)\n",
+            "bold-labelled items": f"**Board:**\n1. **Limiter:** [`a`]({A_URL})\n2. **Docs:** `2026-12-02-b`\n",
+            "prose under it": f"**Board:**\nThe limiter, [`a`]({A_URL}).\n",
+        }
+    ),
+)
+def test_an_empty_board_line_with_no_ticket_listed_under_it_names_no_ticket(body: str) -> None:
+    """``none`` answers only on the label's own line, and an item opening with a bold label ends the value before it
+    starts: each is told to name its tickets, never skipped as an answer."""
+    assert ccm.board_tickets(body) == []
+    assert ccm.board_line_reasons(body) == [ccm.NAMES_NO_TICKET]
+
+
+@pytest.mark.parametrize(
+    "value, rel",
+    [
+        (f'[`2026-12-03-c`](https://github.com/o/r/blob/b/{CHILD} "child")', CHILD),
+        (f"[`2026-12-03-c`](https://github.com/o/r/blob/b/{CHILD} 'child')", CHILD),
+        (f"[`2026-12-03-c`](<https://github.com/o/r/blob/b/{CHILD}>)", CHILD),
+        (f"[`2026-12-03-c`]( https://github.com/o/r/blob/b/{CHILD} )", CHILD),
+    ],
+    ids=["a double-quoted title", "a single-quoted title", "an angle destination", "blanks inside"],
+)
+def test_a_link_with_a_title_or_in_angle_brackets_names_its_file_and_no_phantom(value: str, rel: str) -> None:
+    """The link is read as the docs check reads one (``_BOARD_LINK_RE``); a narrower reading fell back to the link's
+    text and named a top-level ticket that is not there (round 2)."""
+    assert ccm.board_tickets(f"**Board:** {value}\n") == [rel]
+    assert ccm.board_line_reasons(f"**Board:** {value}\n") == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "**Board:**\n\n## What changed\n",
+        "**Board:** <!-- the ticket this lands -->\n**Review round:** 1\n",
+        "**Board:**",
+    ],
+    ids=["nothing under it", "the template's comment alone", "the last line"],
+)
+def test_a_board_label_with_no_value_and_no_none_is_a_reason(body: str) -> None:
+    (reason,) = ccm.board_line_reasons(body)
+    assert "Board line names no ticket" in reason and "none (reason)" in reason
+
+
+def test_the_range_mode_rejects_an_empty_board_label(tmp_path: Path, capsys) -> None:
+    repo, base = _ticket_repo(tmp_path)  # a board of ticket files (a hand-kept one is below)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "**Board:**\n\n## What changed\n")))
+    assert code == 1 and "the pull request's description: its Board line names no ticket" in err, err
+    assert "the description: rejected" in out
+
+
+def test_two_children_with_one_file_name_under_two_parents_are_two_tickets() -> None:
+    """Duplicates are dropped on the repository path: a child's name is unique in its parent's folder only (D23)."""
+    one, two = "Docs/plan/board/2026-12-01-p1/item-001.md", "Docs/plan/board/2026-12-02-p2/item-001.md"
+    body = f"**Board:** [`a`](https://github.com/o/r/blob/b/{one}), [`b`](https://github.com/o/r/blob/b/{two})\n"
+    assert ccm.board_tickets(body) == [one, two]
+    twice = f"**Board:** [`2026-12-01-a`]({A_URL}), `2026-12-01-a`, [`again`]({A_URL})\n"
+    assert ccm.board_tickets(twice) == [A_REL]  # a bare id is its top-level ticket, once
+    rel = "Docs/plan/board/2026-12-01-p1/2026-12-03-c.md"
+    child = f"**Board:** [`2026-12-03-c`](https://github.com/o/r/blob/b/{rel})\n"
+    assert ccm.board_tickets(child) == [rel]  # a link's id-shaped text is its label, not a top-level ticket
+    assert ccm.board_tickets("**Board:** [`2026-12-01-a`](https://example.org/elsewhere)\n") == [A_REL]
+
+
+def _ticket_text(state: str, extra: str = "") -> str:
+    return f"# The thing\n\n**Section:** now\n**Owner:** @ada\n**State:** {state}\n{extra}\nProse.\n"
+
+
+def _commit_files(repo: Path, files: dict[str, str], subject: str = "Work") -> str:
+    for rel, text in files.items():
+        path = repo / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+        _git(repo, "add", "--", rel)
+    _git(repo, "commit", "-q", "-m", f"{subject}\n\n{SIGNOFF}")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _ticket_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository whose base commit has the ticket, In progress; returns it and the base's sha."""
+    repo, _ = _repo(tmp_path)
+    return repo, _commit_files(repo, {TICKET: _ticket_text("In progress: started")}, "Base ticket")
+
+
+def test_a_pull_request_that_moves_the_ticket_it_names_is_accepted(tmp_path: Path, capsys) -> None:
+    repo, base = _ticket_repo(tmp_path)
+    _commit_files(repo, {"a.txt": "work\n", TICKET: _ticket_text("In review: [#5](https://h/o/r/pull/5)")})
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 0 and err == "", err
+    assert "the description: accepted" in out
+
+
+def test_a_pull_request_that_names_a_ticket_it_does_not_change_is_rejected(tmp_path: Path, capsys) -> None:
+    repo, base = _ticket_repo(tmp_path)
+    _commit_files(repo, {"a.txt": "work\n"})
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 1, err
+    assert f"the pull request's description: its Board line names {TICKET}, which this branch does not change" in err
+    assert "its State, a criterion ticked or a log line" in err and "the description: rejected" in out
+
+
+def test_progress_on_a_ticket_that_leaves_its_state_is_accepted(tmp_path: Path, capsys) -> None:
+    """A criterion ticked and a log line added, the ticket still In progress: the Board line names the work done on
+    it (issue 477). The control, a ticket the branch does not touch, is the test above."""
+    repo, base = _repo(tmp_path)
+    before = "## Acceptance criteria\n\n- [ ] one\n- [ ] two\n\n## Activity log\n\n- 2026-12-01 09:00 | @ada | x | y\n"
+    base = _commit_files(repo, {TICKET: _ticket_text("In progress: started", before)}, "Base ticket")
+    after = before.replace("- [ ] one", "- [x] one") + "- 2026-12-02 09:00 | @ada | In progress | One done.\n"
+    _commit_files(repo, {"a.txt": "work\n", TICKET: _ticket_text("In progress: started", after)})
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert (code, err) == (0, ""), err
+    assert "the description: accepted" in out
+
+
+def test_a_ticket_the_branch_adds_is_a_change_and_one_it_does_not_have_is_named(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _commit_files(repo, {TICKET: _ticket_text("Draft: an idea")})
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 0 and err == "", err
+    missing = "Docs/plan/board/2026-12-06-not-here.md"
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL, missing))))
+    assert code == 1 and f"names {missing}, which is not in this branch's tree" in err, err
+
+
+def test_the_change_is_measured_from_where_the_branch_left_the_base_not_from_the_base_now(
+    tmp_path: Path, capsys
+) -> None:
+    """The base moved on and changed the ticket's State after the branch left it: that is not this branch's change."""
+    repo, _ = _ticket_repo(tmp_path)
+    _git(repo, "checkout", "-q", "-b", "work")
+    _commit_files(repo, {"a.txt": "work\n"})
+    _git(repo, "checkout", "-q", "main")
+    moved = _commit_files(repo, {TICKET: _ticket_text("Changes requested: by another pull request")})
+    _git(repo, "checkout", "-q", "work")
+    code, _, err = _range(repo, moved, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 1 and "which this branch does not change" in err, err
+
+
+def test_git_failing_to_read_the_ticket_cannot_run_and_is_not_an_unchanged_ticket(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    repo, base = _ticket_repo(tmp_path)
+    _commit_files(repo, {TICKET: _ticket_text("In review: moved")})
+    real = ccm._git
+
+    def failing(root: Path, *args: str) -> str:
+        if "merge-base" in args:
+            raise ccm.RangeError("git merge-base failed: fatal: bad object")
+        return real(root, *args)
+
+    monkeypatch.setattr(ccm, "_git", failing)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 2 and "commit-msg: cannot run: git merge-base failed" in err and "accepted" not in out
+
+
+def test_a_ticket_path_that_leaves_the_tree_is_never_read(tmp_path: Path, capsys) -> None:
+    repo, base = _ticket_repo(tmp_path)
+    body = "**Board:** [`x`](https://h/o/r/blob/main/Docs/plan/board/../../../outside.md)\n"
+    assert ccm.board_tickets(body) == []
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+    assert code == 1 and "names no ticket" in err and "not in this branch's tree" not in err, err  # never read
+
+
+#: A Board line as a repository with a hand-kept board writes it (the 0.16.0 release scan, F1): prose and a link to
+#: the board page, no ticket file, since there are none.
+HAND_KEPT = (
+    "**Board:** the ticket *Take ai-first-template 0.11.5*, in "
+    "[the board](https://github.com/o/r/blob/main/Docs/plan/BOARD.md)\n\n## What changed\n"
+)
+
+
+def _hand_kept_repo(tmp_path: Path) -> tuple[Path, str]:
+    """A repository whose board is one page kept by hand: ``Docs/plan/BOARD.md`` and no ticket file under the board
+    directory (only its README, which is no ticket). Returns it and its base's sha."""
+    repo, _ = _repo(tmp_path)
+    files = {"Docs/plan/BOARD.md": "# Board\n\n| Ticket | State |\n", "Docs/plan/board/README.md": "# Tickets\n"}
+    base = _commit_files(repo, files, "Base board")
+    _commit_files(repo, {"a.txt": "work\n", "Docs/plan/BOARD.md": "# Board\n\n| Ticket | State |\n| x | Done |\n"})
+    return repo, base
+
+
+def test_a_hand_kept_board_takes_the_board_line_as_written(tmp_path: Path, capsys) -> None:
+    """The docs check stands down for a board kept as one page; so does the ticket rule here. A value is an answer."""
+    repo, base = _hand_kept_repo(tmp_path)
+    for body in (HAND_KEPT, "**Board:** `2026-12-01-an-id`\n", "**Board:** row 4, Take the release\n", NONE):
+        code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+        assert (code, err) == (0, ""), (body, err)
+        assert "the description: accepted" in out
+
+
+def test_a_hand_kept_board_still_names_an_empty_or_missing_board_line_and_a_bare_none(tmp_path: Path, capsys) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    cases = {
+        "**Board:**\n\n## What changed\n": ccm.BOARD_EMPTY,
+        "**Board:**   \n": ccm.BOARD_EMPTY,
+        "## What changed\nA fix.\n": ccm.NO_BOARD_LINE,
+        "**Board:** none\n": ccm.NONE_WITHOUT_REASON,
+    }
+    for body, reason in cases.items():
+        code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+        assert code == 1 and reason in err and "the description: rejected" in out, (body, err)
+
+
+def test_a_board_of_ticket_files_keeps_the_ticket_rule_for_the_same_line(tmp_path: Path, capsys) -> None:
+    """The control: where a ticket file exists under the board directory, the hand-kept line still names no ticket."""
+    repo, base = _ticket_repo(tmp_path)
+    _commit_files(repo, {"a.txt": "work\n"})
+    for body in (HAND_KEPT, "**Board:** row 4, Take the release\n"):
+        code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+        assert code == 1 and ccm.NAMES_NO_TICKET in err, (body, err)
+
+
+def test_the_boards_form_is_read_from_the_head_of_the_range_not_the_working_tree(tmp_path: Path, capsys) -> None:
+    """A branch that adds the board's first ticket file is held to the ticket rule, though its base had none."""
+    repo, base = _hand_kept_repo(tmp_path)
+    _commit_files(repo, {TICKET: _ticket_text("Draft: an idea")})
+    head = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", base)  # the working tree has no ticket file now; the range's end has one
+    body = str(_with_body(repo, HAND_KEPT))
+    code, _, err = _range(repo, base, capsys, "--pr-body", body, revision_range=f"{base}..{head}")
+    assert code == 1 and ccm.NAMES_NO_TICKET in err, err
+
+
+def test_a_branch_that_deletes_the_last_ticket_file_is_still_held_to_the_ticket_rule(tmp_path: Path, capsys) -> None:
+    """Read at the head alone, deleting the board's only ticket would make it hand-kept, and any Board line would pass.
+    The board is ticket files when the merge-base or the head has one (review finding 3)."""
+    repo, base = _ticket_repo(tmp_path)
+    _git(repo, "rm", "-q", "--", TICKET)
+    _git(repo, "commit", "-q", "-m", f"Drop the ticket\n\n{SIGNOFF}")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, HAND_KEPT)))
+    assert code == 1 and ccm.NAMES_NO_TICKET in err, err
+    assert "the description: rejected" in out
+
+
+def test_the_accepted_line_and_the_log_name_the_boards_form(tmp_path: Path, capsys, caplog) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    head = _git(repo, "rev-parse", "HEAD")
+    with caplog.at_level("INFO", logger="tools.check_commit_msg"):
+        code, out, _ = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, HAND_KEPT)))
+    assert code == 0 and "the description: accepted (the board is kept by hand)" in out, out
+    said = [r.getMessage() for r in caplog.records if "board" in r.getMessage()]
+    assert any(head[:12] in line and "kept by hand" in line for line in said), said
+    ticketed, tbase = _ticket_repo(tmp_path / "t")
+    _commit_files(ticketed, {TICKET: _ticket_text("In review: moved")})
+    code, out, _ = _range(ticketed, tbase, capsys, "--pr-body", str(_with_body(ticketed, _board(URL))))
+    assert code == 0 and "the description: accepted (the board is ticket files)" in out, out
+
+
+def test_a_list_of_empty_items_under_a_hand_kept_board_is_empty(tmp_path: Path, capsys) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    for body in ("**Board:**\n- \n- \n", "**Board:**\n- [ ]\n\n## What changed\n", "**Board:**\n1. \n"):
+        code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+        assert code == 1 and ccm.BOARD_EMPTY in err, (body, err)
+
+
+def test_a_ticked_task_with_words_under_a_hand_kept_board_is_an_answer(tmp_path: Path, capsys) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "**Board:**\n- [x] moved it\n")))
+    assert code == 0 and "the description: accepted (the board is kept by hand)" in out, err
+
+
+def _link_in_board(repo: Path, target: str) -> None:
+    """Commit a symbolic link with a ticket file's name in the board folder, leading to ``target``, by its object, so
+    any target (absolute, a drive, empty) can be made on any system."""
+    holder = repo.parent / "target.txt"
+    holder.write_bytes(target.encode("utf-8"))
+    sha = _git(repo, "hash-object", "-w", "--", str(holder))
+    _git(repo, "update-index", "--add", "--cacheinfo", f"120000,{sha},Docs/plan/board/2026-12-02-l.md")
+    _git(repo, "commit", "-q", "-m", f"A link\n\n{SIGNOFF}")
+
+
+@pytest.mark.parametrize(
+    "target", ["/etc/hosts", "/", "..", "../../../../..", "C:/x.md", "", "a\nb", "2026-12-02-l.md"]
+)
+def test_a_link_in_the_board_counts_by_its_name_and_its_target_is_never_read(
+    tmp_path: Path, capsys, target: str
+) -> None:
+    """A link entry under the board folder with a ticket file's name counts by that name, whatever it leads to; its
+    target is not resolved, so no target can stop the check (review round 2, finding 2)."""
+    repo, base = _hand_kept_repo(tmp_path)
+    _link_in_board(repo, target)
+    assert ccm.board_in_directory_form(repo, f"{base}..HEAD", "Docs/plan/board") is True
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, HAND_KEPT)))
+    assert code == 1 and ccm.NAMES_NO_TICKET in err, err
+
+
+def test_a_range_with_no_merge_base_cannot_run(tmp_path: Path, capsys) -> None:
+    """Unrelated histories (an orphan branch) have no merge-base, so the check cannot read where the branch left the
+    base: it cannot run and names the missing merge-base (the owner's decision, round 3)."""
+    repo, base = _hand_kept_repo(tmp_path)
+    _git(repo, "checkout", "-q", "--orphan", "lone")
+    _git(repo, "rm", "-q", "-r", "--cached", "--", ".")
+    _commit_files(repo, {TICKET: _ticket_text("In review: moved")}, "Unrelated")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, _board(URL))))
+    assert code == 2 and "commit-msg: cannot run" in err and "no merge-base" in err, err
+    assert "the description" not in out, out
+
+
+def test_a_shallow_clone_without_the_shared_history_cannot_run(tmp_path: Path, capsys) -> None:
+    """A clone one commit deep, with the base fetched one commit deep, holds no common commit: the same cannot-run."""
+    repo, base = _hand_kept_repo(tmp_path)
+    shallow = tmp_path / "shallow"
+    _git(tmp_path, "clone", "-q", "--depth", "1", repo.as_uri(), str(shallow))
+    _git(repo, "branch", "the-base", base)
+    _git(shallow, "fetch", "-q", "--depth", "1", "origin", "the-base:refs/heads/the-base")
+    assert _git(shallow, "rev-parse", "the-base") == base
+    for name in ("project.json", "framework.toml"):  # the configuration the check reads, which a clone may not carry
+        if (repo / name).is_file() and not (shallow / name).exists():
+            (shallow / name).write_bytes((repo / name).read_bytes())
+    code, _, err = _range(shallow, base, capsys, "--pr-body", str(_with_body(shallow, HAND_KEPT)))
+    assert code == 2 and "commit-msg: cannot run" in err and "no merge-base" in err, err
+
+
+def test_git_failing_to_list_the_board_cannot_run(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    _git_fails_at(monkeypatch, "ls-tree", _returns(128, err="fatal: not a tree object\n"))
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, HAND_KEPT)))
+    assert code == 2 and "commit-msg: cannot run" in err and "git ls-tree failed" in err, err
+
+
+def test_a_folder_with_a_ticket_files_name_is_no_ticket(tmp_path: Path, capsys) -> None:
+    repo, base = _hand_kept_repo(tmp_path)
+    _commit_files(repo, {"Docs/plan/board/2026-12-02-l.md/inside.txt": "a folder\n"})
+    assert ccm.board_in_directory_form(repo, f"{base}..HEAD", "Docs/plan/board") is False
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, HAND_KEPT)))
+    assert code == 0 and "(the board is kept by hand)" in out, err
+
+
+# ---- open questions: each answered before the merge
+ADA, BOB = frozenset({"ada"}), frozenset({"ada", "bo-b"})
+
+
+def test_an_answered_question_passes_and_an_unanswered_one_is_named() -> None:
+    body = "## Open questions\n\nQ1 (@ada): which layout?\nA1 (@ada): the second.\n\nQ2 (@Bo-B): a name?\n"
+    (found,) = ccm.question_reasons(body, BOB)
+    assert "Q2 (@Bo-B) has no answer" in found and "A2 (@login): " in found
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "## Open questions\n\nNone.\n",
+        "<!-- Each question names who answers: `Q1 (@login): ...`; its answer `A1 (@login): ...`. -->\n",
+        "```\nQ1 (@ada): an example, in a fence\n```\n",
+        "- **Q1 (@ada):** which layout?\n  - **A1 (@ada):** the second\n",
+        "Q1 (@ada, @Bo-B): which layout?\n> A1 (@Bo-B): the second\n",
+        "",
+    ],
+    ids=["none", "the template's comment", "in a fence", "a list in bold", "two asked, one answers", "empty"],
+)
+def test_a_description_with_no_open_question_left_passes(body: str) -> None:
+    assert ccm.question_reasons(body, BOB) == []
+
+
+@pytest.mark.parametrize(
+    "body, why",
+    [
+        ("Q1 (@ada): which?\n```\nA1 (@ada): an answer in a fence is an example\n```\n", "Q1 (@ada) has no answer"),
+        ("## Open questions\n\nQ1 (@ada): which?\nA1: the second\n", "A1 names no one"),
+        ("Q1 (@ada): which?\nA1 (@ada):\n", "A1 says nothing"),
+        ("Q1 (@ada):\nA1 (@ada): yes\n", "Q1 asks nothing"),
+        ("Q1 (@cy): which?\nA1 (@ada): this\n", "Q1 names @cy, who is not on the roster"),
+        ("Q1 (@ada): which?\nA1 (@cy): this\n", "A1 names @cy, who is not on the roster"),
+        ("Q1 (@ada): which?\nQ1 (@ada): again?\nA1 (@ada): yes\n", "Q1 is asked twice"),
+        ("## Open questions\n\nQ1 (nobody): which?\n", "Q1 names no one"),
+    ],
+    ids=[
+        "answer fenced",
+        "answer unnamed",
+        "answer empty",
+        "question empty",
+        "asks off the roster",
+        "answered off the roster",
+        "asked twice",
+        "names no one",
+    ],
+)
+def test_each_way_a_question_or_its_answer_breaks_the_rule_is_named(body: str, why: str) -> None:
+    found = ccm.question_reasons(body, ADA)
+    assert any(why in reason for reason in found), found
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "## What changed\n\nQ3 (2026): revenue was flat, so the tooling was cut.\n",
+        "Q1 (nobody): which?\nA1: the second\n",
+        "## Open questions\n\nQ1 (@ada): which?\nA1 (@ada): this.\n\n## Wrong along the way\n\nQ3 (2026): flat.\n",
+        "# Open questions\n\nQ1 (@ada): which?\nA1 (@ada): this.\n\n# Notes\n\nA1: is a mark, not an answer.\n",
+    ],
+    ids=["prose outside the section", "no login outside it", "after the section ends", "a level-one section"],
+)
+def test_outside_open_questions_only_a_line_that_names_a_login_is_a_question_or_an_answer(body: str) -> None:
+    """``Q3 (2026): revenue was flat`` is prose, not open question 3 (review D23)."""
+    assert ccm.question_reasons(body, ADA) == []
+
+
+def test_under_open_questions_every_q_line_is_held_to_the_form_and_a_subsection_stays_inside() -> None:
+    body = "## Open questions\n\n### The layout\n\nQ3 (2026): which layout?\n\n## Wrong along the way\n\nNone.\n"
+    found = ccm.question_reasons(body, ADA)
+    assert any("Q3 names no one" in reason for reason in found), found
+    elsewhere = "## What changed\n\nQ2 (@ada): which name?\n"  # a login outside the section is still a question
+    assert any("Q2 (@ada) has no answer" in reason for reason in ccm.question_reasons(elsewhere, ADA))
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Open questions (2)",
+        "## open questions: two",
+        "### **Open questions**",
+        "**Open questions**",
+        "__Open questions:__",
+        "**Open questions**:",
+        "  ## Open questions ##",
+    ],
+    ids=["a count after it", "lower case", "bold in a heading", "a bold title", "underscores", "colon", "closed"],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_the_section_rule_turns_on_for_any_title_that_starts_with_open_questions(heading: str, end: str) -> None:
+    """The section is found by its title's start, in any case, as an ATX heading or a bold title (round 2)."""
+    found = ccm.question_reasons(f"{heading}\n\nQ1 (ada): which?\n".replace("\n", end), ADA)
+    assert any("Q1 names no one" in reason for reason in found), found
+
+
+@pytest.mark.parametrize("underline", ["---", "===", "--------------"])
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_an_underlined_open_questions_is_no_title(underline: str, end: str) -> None:
+    """Setext titles are not read (review 3): the section rule is ATX headings and bold titles only."""
+    body = f"Intro.\n\nOpen questions\n{underline}\n\nQ1 (ada): which?\n".replace("\n", end)
+    assert ccm.question_reasons(body, ADA) == []
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "## Other\n\nQ1 (@ada): ship it?\n---\n",
+        "Q1 (@ada): ship it?\n---\n",
+        "## Open questions\n\nQ1 (@ada): ship it?\n---\n",
+        "## Open questions\n\nQ1 (@ada): ship it?\n===\n",
+        "**Notes**\n\nQ1 (@ada): ship it?\n---\n",
+    ],
+    ids=["under another heading", "at the top", "in the section", "=", "under a bold title"],
+)
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_a_line_of_dashes_under_a_question_leaves_it_a_question(body: str, end: str) -> None:
+    """``Q1 (@ada): ship it?`` over ``---`` was read as a title and its missing answer passed silently (review 3)."""
+    found = ccm.question_reasons(body.replace("\n", end), ADA)
+    assert any("Q1 (@ada) has no answer" in reason for reason in found), found
+
+
+def test_a_bold_titled_section_ends_at_the_next_heading_or_title() -> None:
+    for after in ("## Notes", "**Notes**", "# Notes"):
+        body = f"**Open questions**\n\nQ1 (@ada): which?\nA1 (@ada): this.\n\n{after}\n\nQ3 (2026): flat.\n"
+        assert ccm.question_reasons(body, ADA) == [], after
+
+
+def test_a_bold_title_under_an_open_questions_heading_stays_inside_it() -> None:
+    found = ccm.question_reasons("## Open questions\n\n**Blocking**\n\nQ3 (2026): which?\n", ADA)
+    assert any("Q3 names no one" in reason for reason in found), found
+
+
+MISSHAPEN = ["Q1: ship it?", "Q1 @ada: ship it?", "Q1 - ship it? (@ada)", "1. Q1: ship it? @ada", "A1 (@ada) yes"]
+
+
+@pytest.mark.parametrize("line", MISSHAPEN)
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+def test_under_open_questions_a_q_or_a_line_in_neither_form_is_named(line: str, end: str) -> None:
+    """A line there that opens ``Q<n>`` or ``A<n>`` and is neither form was dropped silently (review 4)."""
+    found = ccm.question_reasons(f"## Open questions\n\n{line}\n".replace("\n", end), ADA)
+    assert len(found) == 1 and "neither a question nor an answer" in found[0], found
+    assert "`Q1 (@login): ...`" in found[0] and "`A1 (@login): ...`" in found[0], found
+
+
+@pytest.mark.parametrize("line", MISSHAPEN)
+def test_outside_open_questions_a_q_or_a_line_in_neither_form_is_prose(line: str) -> None:
+    assert ccm.question_reasons(f"## What changed\n\n{line}\n", ADA) == []
+
+
+def test_a_thematic_break_after_a_blank_line_is_no_title() -> None:
+    assert ccm.question_reasons("Open questions\n\n---\n\nQ3 (2026): flat.\n", ADA) == []
+
+
+def test_a_question_written_in_bold_whole_is_a_question_not_a_title() -> None:
+    found = ccm.question_reasons("## Open questions\n\n**Q1 (@ada): which layout?**\n", ADA)
+    assert any("Q1 (@ada) has no answer" in reason for reason in found), found
+
+
+def test_a_repository_with_no_roster_takes_any_login(tmp_path: Path, capsys) -> None:
+    assert ccm.question_reasons("Q1 (@cy): which?\nA1 (@dee): this\n", frozenset()) == []
+    repo, base = _repo(tmp_path)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, "Q1 (@cy): which?\n")))
+    assert code == 1 and "[commit-msg] the pull request's description: Q1 (@cy) has no answer" in err, err
+    assert "the description: rejected" in out
+
+
+def test_the_range_mode_holds_the_questions_to_the_roster(tmp_path: Path, capsys) -> None:
+    root = _roster_root(tmp_path, OWNER_ROW, MOON)
+    _git(root, "init", "-q", "-b", "main")
+    base = _commit(root, f"Base\n\n{SIGNOFF}\n")
+    _commit(root, f"One\n\n{SIGNOFF}\n")
+    body = "Q1 (@PlanarKnight): which?\nA1 (@stranger): this\n"
+    code, _, err = _range(root, base, capsys, "--pr-body", str(_with_body(root, body)))
+    assert code == 1 and "A1 names @stranger, who is not on the roster" in err, err
+    good = f"{NONE}Q1 (@PlanarKnight): which?\nA1 (@ada): this\n"
+    code, _, err = _range(root, base, capsys, "--pr-body", str(_with_body(root, good)))
+    assert code == 0 and err == "", err
+
+
+def test_the_check_runs_with_no_other_tool_beside_it_but_its_own_two(tmp_path: Path) -> None:
+    """A repository's update runs the commit-message check from a tools folder that may hold only it, the
+    configuration reader and the log setup: it imports nothing else of the framework's."""
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    for name in ("check_commit_msg.py", "framework_config.py", "log_setup.py"):
+        shutil.copy2(ROOT / "tools" / name, tools / name)
+    root = _root(tmp_path)
+    message = _message(tmp_path, f"Add\n\n{SIGNOFF}\n")
+    done = subprocess.run(
+        [sys.executable, "-E", str(tools / "check_commit_msg.py"), "--root", str(root), str(message)],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+    )  # -E: no PYTHONPATH reaches the framework's own tools folder; the script's folder is the only one
+    assert done.returncode == 0, done.stderr

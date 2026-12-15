@@ -24,7 +24,9 @@ jobs:
   check:
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    # The template's limit: its own tests take about 15 minutes on Windows. HogNoise's job takes about 7, so this
+    # is headroom, kept at the template's value so the next update has nothing to merge here.
+    timeout-minutes: 25
     # A run by hand asks for every test; elsewhere a test the release proved is skipped where framework.lock says
     # nothing it tests has changed (Docs/standards/testing.md).
     env:
@@ -42,6 +44,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # the docs check's ticket-kept compares the tree with the pull request's base
+          persist-credentials: false  # the job's code needs no token in git config (#542)
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -106,6 +109,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # the range needs both ends
+          persist-credentials: false  # no token in git config for the step that runs the pull request's code (#523)
 
       - name: Install uv
         uses: astral-sh/setup-uv@v7
@@ -116,18 +120,18 @@ jobs:
         run: uv python install
 
       - name: Read the description
-        # The description, for the attribution rule (#302), read from the forge when the job runs: the event's copy is
-        # the description as it was when the event fired, and a re-run replays the event, so a corrected description
-        # would never be seen (#489). The event's copy is used only where the forge cannot be read, with a warning.
-        # A step of its own, so the token is not in the environment of the step that runs the pull request's code.
-        # Each value comes through the environment, so its text is never script.
+        # The description, for the attribution rule (#302), the Board line and the open questions, read from the forge
+        # when the job runs: the event's copy is the description as it was when the event fired, and a re-run replays
+        # the event, so a corrected description would never be seen (#489). The event's copy is used only where the
+        # forge cannot be read, with a warning. A step of its own, so the token is not in the environment of the step
+        # that runs the pull request's code. Each value comes through the environment, so its text is never script.
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           GH_TOKEN: ${{ github.token }}
         run: |
           url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER"
-          if curl -fsS --max-time 20 --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/pr.json" "$url" && jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/pr-body.md"; then
+          if curl -fsS --max-time 20 --retry 3 --retry-all-errors -H "Authorization: Bearer $GH_TOKEN" -o "$RUNNER_TEMP/pr.json" "$url" && jq -er 'if type == "object" and has("body") then (.body // "") else error("no body field") end' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/pr-body.md"; then
             echo "The description as the forge holds it now."
           else
             echo "::warning::The description could not be read from the forge; checking the copy the event carried."

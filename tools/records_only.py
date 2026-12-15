@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import framework_config as fc
+import process_tree as pt
 
 # -------------------------------------------------------------------------
 # module global scope
@@ -174,34 +175,6 @@ def decide(entries: list[Entry], records_dirs: tuple[str, ...]) -> Verdict:
     return Verdict(True, len(entries), "")
 
 
-def _end_tree(process: subprocess.Popen) -> None:
-    """End ``process`` and every process under it, then reap it. A tree already gone is not an error.
-
-    On Windows ``git`` is a wrapper that starts the real one: ending the wrapper alone leaves git running and holding
-    the pipes, and the caller then waits for it however short the limit was."""
-    try:
-        if os.name == "nt":
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(process.pid)],
-                capture_output=True,
-                stdin=subprocess.DEVNULL,
-                timeout=30,
-                check=False,
-            )
-        else:
-            os.killpg(process.pid, 9)  # SIGKILL, by number: signal.SIGKILL does not exist on Windows
-    except (OSError, subprocess.TimeoutExpired) as e:
-        _LOGGER.warning(f"could not end the process tree of {process.args[0]} ({process.pid}): {e}")
-    try:
-        process.kill()
-    except OSError:
-        pass
-    try:
-        process.communicate(timeout=10)
-    except subprocess.TimeoutExpired:
-        _LOGGER.warning(f"{process.args[0]} ({process.pid}) still holds its output after being ended")
-
-
 def run_git(argv: list[str]) -> tuple[int, bytes, bytes]:
     """Run ``argv`` with no stdin, in a process group of its own, and give its exit code, its standard output and
     its standard error, as bytes.
@@ -209,14 +182,11 @@ def run_git(argv: list[str]) -> tuple[int, bytes, bytes]:
     :raises subprocess.TimeoutExpired: it did not finish in ``GIT_TIMEOUT`` seconds; its whole process tree was ended
         first.
     :raises OSError: the program could not start (``FileNotFoundError`` when it is not installed)."""
-    group: dict = (
-        {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
-    )
-    process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **group)
+    process = pt.start(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
         out, said = process.communicate(timeout=GIT_TIMEOUT)
     except subprocess.TimeoutExpired:
-        _end_tree(process)
+        pt.end(process)
         raise
     return process.returncode, out, said
 

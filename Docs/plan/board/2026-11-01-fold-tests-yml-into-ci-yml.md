@@ -2,7 +2,7 @@
 
 **Section:** icebox
 **Owner:** none
-**State:** Iceboxed
+**State:** Draft: Iceboxed
 **Cost:** 0.5 d
 **Verdict:** Good
 **Raised:** [journal](../../journal/2026-10-31-session-01.md)
