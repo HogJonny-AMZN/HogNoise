@@ -208,14 +208,14 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 5: the C driver and the hog set (S7, S8)
 
-- [ ] `tests/common/mod.rs`:
+- [x] `tests/common/mod.rs`:
   - `hog_cases()`: the manifest reader, rewritten from `hog-noise`'s, not imported. It checks each file's sha256 and
     keeps the 456 `hog` cases.
   - It fails naming any hog grid whose `order` is not `"C"`.
   - `write_batch`: S8's grammar, floats as the `f64`'s 16 lowercase hex digits, and the points as raw little-endian
     `f32` files (P5). It asserts no path it writes holds whitespace.
   - A unit test reads one batch line of each kind back.
-- [ ] `tests/drivers.rs`, test first:
+- [x] `tests/drivers.rs`, test first:
   - **The compilers:** `compilers()` as S7.1 says, from `env!("HOG_NOISE_C_TARGET")` and `env!("HOG_NOISE_C_HOST")`.
   - **The probe:** `probe()` as S7.2 says, with P4's unit test, seen to fail with the naming message.
   - **The static library:** `static_library()` as S7.3 says, its command
@@ -226,13 +226,17 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
   - **Reading the result:** the outputs are compared bit for bit with each case's expected values, and the failure
     message names each differing case by build. A driver that exits nonzero fails the test, with its stderr.
   - It fails first against a `driver.c` that writes zeros.
-- [ ] `tests/drivers/driver.c`:
+- [x] `tests/drivers/driver.c`:
   - Before the cases, it calls `hog_noise_version()`, `hog_noise_sample()` at one point, `hog_noise_last_error()` and
     both `_free(NULL)`s, so every name in S1 is used.
   - It reads the batch. For each case it builds the record with the setters, calls the kind's function, writes the
     output, and frees what it made.
   - On any status but OK it writes the case id, the status and the message to stderr and exits 2.
-- [ ] `cargo test -p hog-noise-c --test drivers`, then with `--release`: all 456 pass through `driver_c`.
+- [x] `cargo test -p hog-noise-c --test drivers`, then with `--release`: all 456 pass through `driver_c`.
+  *Against a `driver.c` writing zeros: 0 of 456. The probe's test failed on a probe stubbed to
+  succeed, then passed. Then 456 of 456 in debug and in release, at `/W4 /WX` on MSVC. A case's points are one file,
+  `cases/<n>.f32`, its axes in turn, as S8.2's single `points` line needs, not P5's file per axis; in the pull
+  request's Decisions.*
 
 ### Task 6: the C++ wrapper and its driver (S3, S4)
 
