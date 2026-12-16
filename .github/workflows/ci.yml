@@ -41,6 +41,11 @@ jobs:
           # Linux is case-sensitive on paths: a link or an import with the wrong case works on Windows and fails here.
           - ubuntu-latest
     steps:
+      # The leg's start, in seconds, for the last step's time against the limit (tools/leg_time.py).
+      - name: Start the clock
+        shell: bash
+        run: echo "LEG_STARTED=$(date +%s)" >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0  # the docs check's ticket-kept compares the tree with the pull request's base
@@ -93,6 +98,12 @@ jobs:
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"
         run: uv run pytest -q
+
+      # How much of timeout-minutes the leg used, as a warning from 80% of it; it never fails the leg. The limit
+      # it names is the job's: change the two together.
+      - name: Time against the limit
+        if: ${{ !cancelled() }}
+        run: uv run --no-sync python tools/leg_time.py --limit-minutes 25
 
   commits:
     # The one CI check that is not a stage of tools/check.py: it reads what exists only on the forge, a pull request's
