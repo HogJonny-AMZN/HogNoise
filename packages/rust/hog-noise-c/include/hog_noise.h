@@ -6,6 +6,50 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/**
+ * What a call did: `HOG_NOISE_OK`, or why it refused and wrote nothing.
+ */
+typedef enum {
+  /**
+   * The call did what it says.
+   */
+  HOG_NOISE_OK = 0,
+  /**
+   * A value that never makes sense: an unknown field, a value out of range, text that is not UTF-8.
+   */
+  HOG_NOISE_INVALID = 1,
+  /**
+   * A combination HogNoise has not built.
+   */
+  HOG_NOISE_UNSUPPORTED = 2,
+  /**
+   * A gradient asked of a configuration that has none.
+   */
+  HOG_NOISE_NO_GRADIENT = 3,
+  /**
+   * A null pointer where one is needed.
+   */
+  HOG_NOISE_NULL_ARGUMENT = 4,
+  /**
+   * Lengths that disagree, overflow, or pass what a buffer can hold.
+   */
+  HOG_NOISE_BAD_LENGTH = 5,
+  /**
+   * A panic inside the call, caught; an output buffer's contents are unspecified.
+   */
+  HOG_NOISE_PANIC = 6,
+} hog_noise_status;
+
+/**
+ * A record of named field values, in first-set order, that `hog_noise_sampler_new` checks. Opaque to C.
+ */
+typedef struct hog_noise_params hog_noise_params;
+
+/**
+ * A checked record's sampler: read-only, safe to share between threads. Opaque to C.
+ */
+typedef struct hog_noise_sampler hog_noise_sampler;
+
 #ifdef __cplusplus
 extern "C" {
 #endif // __cplusplus
@@ -29,6 +73,93 @@ const char *hog_noise_last_error(void);
  * None to keep: it reads no argument. The pointer is static and not to be freed.
  */
 const char *hog_noise_version(void);
+
+/**
+ * Make an empty record and write its handle to `*out`; free it with `hog_noise_params_free`.
+ *
+ * Refused, writing nothing: `HOG_NOISE_NULL_ARGUMENT` when `out` is null.
+ *
+ * # Safety
+ *
+ * `out` is null or points at a writable `hog_noise_params *`.
+ */
+hog_noise_status hog_noise_params_new(hog_noise_params **out);
+
+/**
+ * Free a record made by `hog_noise_params_new`. `NULL` does nothing.
+ *
+ * # Safety
+ *
+ * `params` is null or a handle from `hog_noise_params_new` not yet freed, and no other call is using it.
+ */
+void hog_noise_params_free(hog_noise_params *params);
+
+/**
+ * Set an integer field (or a float field from an integer, as a JSON integer sets it). A name set again replaces
+ * its value. Nothing is checked against the field's type until `hog_noise_sampler_new`.
+ *
+ * Refused, recording nothing: `HOG_NOISE_NULL_ARGUMENT` when `params` or `name` is null; `HOG_NOISE_INVALID` when
+ * `name` is not UTF-8 or not a field (`"<name>: unknown field"`).
+ *
+ * # Safety
+ *
+ * `params` is null or a live record no other thread is using; `name` is null or NUL-terminated.
+ */
+hog_noise_status hog_noise_params_set_int(hog_noise_params *params,
+                                          const char *name,
+                                          int64_t value);
+
+/**
+ * Set a float field, a non-finite value included. A name set again replaces its value.
+ *
+ * Refused, recording nothing: as `hog_noise_params_set_int`.
+ *
+ * # Safety
+ *
+ * As `hog_noise_params_set_int`.
+ */
+hog_noise_status hog_noise_params_set_float(hog_noise_params *params,
+                                            const char *name,
+                                            double value);
+
+/**
+ * Set a field by name: an enum's member name, upper case (`"PERLIN"`). A name set again replaces its value.
+ *
+ * Refused, recording nothing: as `hog_noise_params_set_int`, and also `HOG_NOISE_NULL_ARGUMENT` when `value` is
+ * null and `HOG_NOISE_INVALID` when it is not UTF-8 (`"<name>: not UTF-8"`).
+ *
+ * # Safety
+ *
+ * As `hog_noise_params_set_int`; `value` is null or NUL-terminated.
+ */
+hog_noise_status hog_noise_params_set_str(hog_noise_params *params,
+                                          const char *name,
+                                          const char *value);
+
+/**
+ * Check the record and make its sampler, writing the handle to `*out`; free it with `hog_noise_sampler_free`. The
+ * sampler owns a copy, so the record may change or be freed after.
+ *
+ * Refused, writing nothing: `HOG_NOISE_NULL_ARGUMENT` when `params` or `out` is null; `HOG_NOISE_INVALID` for a
+ * value that never makes sense, and `HOG_NOISE_UNSUPPORTED` for a combination not built, each with the field and
+ * why in the message (`"octaves: ..."`).
+ *
+ * # Safety
+ *
+ * `params` is null or a live record no other thread is writing; `out` is null or points at a writable
+ * `hog_noise_sampler *`.
+ */
+hog_noise_status hog_noise_sampler_new(const hog_noise_params *params,
+                                       hog_noise_sampler **out);
+
+/**
+ * Free a sampler made by `hog_noise_sampler_new`. `NULL` does nothing.
+ *
+ * # Safety
+ *
+ * `sampler` is null or a handle from `hog_noise_sampler_new` not yet freed, and no other call is using it.
+ */
+void hog_noise_sampler_free(hog_noise_sampler *sampler);
 
 #ifdef __cplusplus
 }  // extern "C"

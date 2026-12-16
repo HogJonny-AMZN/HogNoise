@@ -6,5 +6,12 @@
 //! writes nothing when it refuses.
 
 mod error;
+mod params;
+mod sampler;
 
 pub use error::{HogNoiseStatus, hog_noise_last_error, hog_noise_version};
+pub use params::{
+    HogNoiseParams, hog_noise_params_free, hog_noise_params_new, hog_noise_params_set_float,
+    hog_noise_params_set_int, hog_noise_params_set_str,
+};
+pub use sampler::{HogNoiseSampler, hog_noise_sampler_free, hog_noise_sampler_new};

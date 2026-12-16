@@ -23,8 +23,8 @@ Nothing in LargeWorlds calls a C interface: it calls `hog_noise` from Python onl
 ## Where it stopped
 
 - **Line:** `feat/c-interface`, not pushed
-- **Half-built:** Tasks 1 and 2 are done (the `_into` calls; the crate, its guards and the header); Tasks 3 to 9 follow
-- **Next:** Task 3, the record exports and `tests/records.rs`
+- **Half-built:** Tasks 1 to 3 are done (the `_into` calls; the crate, its guards and the header; the record exports); Tasks 4 to 9 follow
+- **Next:** Task 4, the sampling exports and `tests/edges.rs`
 
 ## Activity log
 

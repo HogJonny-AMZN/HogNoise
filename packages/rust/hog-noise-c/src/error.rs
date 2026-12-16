@@ -33,10 +33,6 @@ thread_local! {
 }
 
 /// Set this thread's message. An interior NUL becomes U+FFFD, so the C string always builds.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 pub(crate) fn set_message(text: &str) {
     let text = CString::new(text.replace('\0', "\u{FFFD}")).unwrap_or_default();
     MESSAGE.with(|m| *m.borrow_mut() = text);
@@ -49,19 +45,11 @@ fn message() -> *const c_char {
 
 /// A call refused: its status and its message.
 #[derive(Debug, PartialEq, Eq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 pub(crate) struct Refusal {
     pub(crate) status: HogNoiseStatus,
     pub(crate) message: String,
 }
 
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 impl Refusal {
     /// S1's rule 1: `"<C function>: <argument> is null"`.
     pub(crate) fn null(c_name: &str, argument: &str) -> Refusal {
@@ -73,6 +61,7 @@ impl Refusal {
 
     /// S1's rule 2: `"<C function>: <argument> <what is wrong>"`, as `"hog_noise_sample_grid: out_len is 16384, the
     /// shape needs 16385"`.
+    #[cfg_attr(not(test), expect(dead_code, reason = "Task 4's grid export uses it"))]
     pub(crate) fn length(c_name: &str, argument: &str, what: &str) -> Refusal {
         Refusal {
             status: HogNoiseStatus::HogNoiseBadLength,
@@ -125,10 +114,6 @@ impl From<LengthError> for Refusal {
 }
 
 /// A panic's payload as text: a `&str` or `String` as it is, anything else named so.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
     payload
         .downcast_ref::<&str>()
@@ -138,20 +123,12 @@ fn payload_text(payload: &(dyn std::any::Any + Send)) -> &str {
 }
 
 /// `"<C function>: panicked: <payload>"`.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 fn panicked(c_name: &str, payload: &(dyn std::any::Any + Send)) -> String {
     format!("{c_name}: panicked: {}", payload_text(payload))
 }
 
 /// Run a status-returning export's body: `HOG_NOISE_OK` with the message `""`, or the refusal's status and
 /// message, or `HOG_NOISE_PANIC` with the message naming the function. A panic never crosses into C.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 pub(crate) fn guard(
     c_name: &'static str,
     body: impl FnOnce() -> Result<(), Refusal>,
@@ -173,10 +150,6 @@ pub(crate) fn guard(
 }
 
 /// Run a `_free`'s body: a panic is swallowed, with the message set; a success leaves the message alone.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the exports of Tasks 3 and 4 use it")
-)]
 pub(crate) fn guard_void(c_name: &'static str, body: impl FnOnce()) {
     if let Err(payload) = catch_unwind(AssertUnwindSafe(body)) {
         set_message(&panicked(c_name, payload.as_ref()));

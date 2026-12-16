@@ -148,23 +148,25 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 3: the record exports and `tests/records.rs` (S1's setters, S9, S10)
 
-- [ ] `tests/records.rs` first, as S9 says: every case of `spec/params.cases.json` through `hog_noise_params_new`, the
+- [x] `tests/records.rs` first, as S9 says: every case of `spec/params.cases.json` through `hog_noise_params_new`, the
   setters and `hog_noise_sampler_new`, called from Rust through the `rlib`.
   - The mapping: a JSON integer goes to `set_int`, a non-integer number to `set_float`, a `nonfinite` field to
     `set_float` with its decoded value, and any other string to `set_str`.
   - `unknown_field` expects `HOG_NOISE_INVALID` from the setter, with `"<name>: unknown field"`.
   - The inexpressible list is `["bool_for_int"]`. The test prints the case it skips. It fails if the list names a case
     not in the file, or if the file has a boolean case the list does not name.
-  - The test fails on stub exports that return `HogNoiseOk` throughout: every refused case then shows `OK`.
-- [ ] `src/params.rs`: `hog_noise_params_new`, `_free` and the three setters.
+  - The test fails on stub exports that return `HogNoiseOk` throughout: every refused case then shows `OK`. *Seen:
+    the 14 refused cases each "refused as ..., but OK", with `bool_for_int` skipped and named.*
+- [x] `src/params.rs`: `hog_noise_params_new`, `_free` and the three setters.
   - Rule 1 comes first. The name is checked to be UTF-8 and in `hog_noise::params::FIELD_ORDER`, and `set_str`'s value
     to be UTF-8.
   - A failure is `HOG_NOISE_INVALID`, records nothing, and its message is `"<name>: unknown field"` or
     `"<name>: not UTF-8"`, with the name lossily decoded.
   - A name set again replaces its value in place.
-- [ ] `hog_noise_sampler_new` and `_free` in `src/sampler.rs`: the pairs go to `NoiseParams::from_fields`, then
+- [x] `hog_noise_sampler_new` and `_free` in `src/sampler.rs`: the pairs go to `NoiseParams::from_fields`, then
   `Sampler::new`, and a `ParamsError` maps by its `kind` to `_INVALID` or `_UNSUPPORTED`. The header is rewritten (P2).
-- [ ] The test passes with 55 cases run and `bool_for_int` named, in both profiles.
+  *Rewritten; its declarations match S1's so far.*
+- [x] The test passes with 55 cases run and `bool_for_int` named, in both profiles. *Both profiles; clippy and fmt clean.*
 
 ### Task 4: the sampling exports and `tests/edges.rs` (S1, S9)
 
