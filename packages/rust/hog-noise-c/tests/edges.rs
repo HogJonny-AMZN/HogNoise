@@ -350,6 +350,17 @@ fn the_grid_refuses_a_wrong_out_len_an_overflowing_shape_and_a_start_past_i64_ma
         grid([i64::MAX, 0, 0], [2, 1, 1], &mut out, 2),
         HogNoiseBadLength
     );
+    // A shape past INT64_MAX is refused whatever its start, with its message, and an empty grid with it
+    let past = 1usize << 63;
+    assert_eq!(grid([0; 3], [past, 0, 1], &mut out, 0), HogNoiseBadLength);
+    assert_eq!(
+        message(),
+        format!("hog_noise_sample_grid: shape [0] is {past}, past INT64_MAX")
+    );
+    assert_eq!(
+        grid([-5, 0, 0], [1, past, 1], &mut out, past),
+        HogNoiseBadLength
+    );
     assert!(untouched(&out), "nothing written on a refusal");
     assert_eq!(grid([i64::MAX, 0, 0], [1, 1, 1], &mut out, 1), HogNoiseOk);
     assert!(!untouched(&out[..1]), "the one cell written");

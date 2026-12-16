@@ -375,6 +375,14 @@ pub unsafe extern "C" fn hog_noise_sample_grid(
                         &format!("is {shape:?}, whose product overflows size_t"),
                     )
                 })?;
+            // S1 rule 2: an axis longer than INT64_MAX is refused whatever its start
+            if let Some(a) = (0..3).find(|&a| i64::try_from(shape[a]).is_err()) {
+                return Err(Refusal::length(
+                    C,
+                    "shape",
+                    &format!("[{a}] is {}, past INT64_MAX", shape[a]),
+                ));
+            }
             for a in 0..3 {
                 let past = || {
                     Refusal::length(

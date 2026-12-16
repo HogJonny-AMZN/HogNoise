@@ -393,6 +393,10 @@ impl Sampler {
 
     /// The grid's values into `out`, whose length is the shape's product.
     fn fill_grid(&self, start: [i64; 3], shape: [usize; 3], scales: [f64; 3], out: &mut [f32]) {
+        // A shape with no cells writes nothing; its outer axes are not walked for nothing
+        if out.is_empty() {
+            return;
+        }
         let axis = |a: usize, i: usize| ((start[a] + i as i64) as f64 * scales[a]) as f32;
         let mut cells = out.iter_mut();
         for ix in 0..shape[0] {

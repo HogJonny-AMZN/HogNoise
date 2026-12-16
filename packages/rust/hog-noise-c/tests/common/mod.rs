@@ -18,7 +18,7 @@ pub fn vectors_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../vectors")
 }
 
-/// The one function a case calls, by the batch file's name for it.
+/// The one function a case calls, by the case list's name for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Kind {
     Points3,
@@ -96,6 +96,11 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
         ));
     }
     Ok(root.join(rel))
+}
+
+/// A file's sha256 as the manifest writes it: 64 lowercase hex digits.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    hex(&Sha256::digest(bytes))
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -225,6 +230,9 @@ fn point_set(
 fn field(name: &str, value: &Value) -> Result<Field, String> {
     match value {
         Value::String(s) => Ok(Field::Str(s.clone())),
+        Value::Number(n) if n.is_u64() && !n.is_i64() => Err(format!(
+            "params.{name} is {value}, past INT64_MAX, which set_int cannot take"
+        )),
         Value::Number(n) if n.is_i64() => n
             .as_i64()
             .map(Field::Int)
@@ -239,9 +247,10 @@ fn field(name: &str, value: &Value) -> Result<Field, String> {
     }
 }
 
-/// Every `hog` case of `vectors/manifest.json`, each file's sha256 checked before it is read.
-pub fn hog_cases() -> Result<Vec<HogCase>, String> {
-    let root = vectors_dir();
+/// Every `hog` case of `<root>/manifest.json` (the repository's is `vectors_dir()`), each file's sha256 checked
+/// before it is read.
+pub fn hog_cases(root: &Path) -> Result<Vec<HogCase>, String> {
+    let root = root.to_path_buf();
     let path = root.join("manifest.json");
     let text = fs::read_to_string(&path)
         .map_err(|e| format!("{}: cannot be read ({e})", path.display()))?;
@@ -320,14 +329,14 @@ pub fn hog_cases() -> Result<Vec<HogCase>, String> {
     Ok(cases)
 }
 
-/// The text of a path a driver reads, refused if it holds whitespace (the batch's words are space-separated).
+/// The text of a path a driver reads, refused if it holds whitespace (the case list's words are space-separated).
 fn word(path: &Path) -> Result<String, String> {
     let text = path
         .to_str()
         .ok_or_else(|| format!("{}: not UTF-8", path.display()))?;
     if text.chars().any(char::is_whitespace) {
         return Err(format!(
-            "{text}: holds whitespace, and the batch file's words are separated by spaces"
+            "{text}: holds whitespace, and the case list's words are separated by spaces"
         ));
     }
     Ok(text.to_owned())
@@ -368,13 +377,30 @@ pub fn write_points(dir: &Path, cases: &[HogCase]) -> Result<(), String> {
     Ok(())
 }
 
-/// One case's block of the batch file, as S8.2's grammar says.
-pub fn batch_block(dir: &Path, build: &str, n: usize, case: &HogCase) -> Result<String, String> {
+/// One case's block of the case list, as S8.2's grammar says.
+pub fn case_block(dir: &Path, build: &str, n: usize, case: &HogCase) -> Result<String, String> {
     if case.id.is_empty() || case.id.contains(char::is_whitespace) {
         return Err(format!(
-            "{:?}: a case id is one word in the batch file",
+            "{:?}: a case id is one word in the case list",
             case.id
         ));
+    }
+    for (name, value) in &case.fields {
+        let text = match value {
+            Field::Str(v) => v.as_str(),
+            Field::Int(_) | Field::Float(_) => "",
+        };
+        let empty_text = matches!(value, Field::Str(v) if v.is_empty());
+        if name.is_empty()
+            || name.contains(char::is_whitespace)
+            || text.contains(char::is_whitespace)
+            || empty_text
+        {
+            return Err(format!(
+                "{}: field {name:?} = {text:?}: a name and a text value are one word in the case list",
+                case.id
+            ));
+        }
     }
     let mut s = String::new();
     let out = word(&output_path(dir, build, n))?;
@@ -417,8 +443,8 @@ pub fn batch_block(dir: &Path, build: &str, n: usize, case: &HogCase) -> Result<
     Ok(s)
 }
 
-/// Write build `build`'s batch file, `<dir>/<build>.batch`, and make its output folder.
-pub fn write_batch(dir: &Path, build: &str, cases: &[HogCase]) -> Result<PathBuf, String> {
+/// Write build `build`'s case list, `<dir>/<build>.cases`, and make its output folder.
+pub fn write_case_list(dir: &Path, build: &str, cases: &[HogCase]) -> Result<PathBuf, String> {
     let out = dir.join("out").join(build);
     // A stale output from an earlier run must not pass for this one's
     if out.exists() {
@@ -427,9 +453,9 @@ pub fn write_batch(dir: &Path, build: &str, cases: &[HogCase]) -> Result<PathBuf
     fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     let mut text = String::new();
     for (n, case) in cases.iter().enumerate() {
-        text.push_str(&batch_block(dir, build, n, case)?);
+        text.push_str(&case_block(dir, build, n, case)?);
     }
-    let path = dir.join(format!("{build}.batch"));
+    let path = dir.join(format!("{build}.cases"));
     word(&path)?;
     fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
     Ok(path)
