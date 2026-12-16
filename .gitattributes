@@ -15,6 +15,13 @@
 *.comp    text eol=lf
 *.spv     binary
 
+# The C interface's header, wrapper and drivers: LF on every checkout, so the header's drift test compares the same
+# bytes everywhere (the C interface's spec, S5).
+*.h       text eol=lf
+*.hpp     text eol=lf
+*.c       text eol=lf
+*.cpp     text eol=lf
+
 # The port spec's JSON: LF on every checkout, so a port hashing it gets the manifest's sha256 (the port spec's S9).
 spec/**/*.json  text eol=lf
 

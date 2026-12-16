@@ -115,7 +115,7 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 2: the crate, its errors, its guards and the drift test (S1's guards and message, S5, S6)
 
-- [ ] The root `Cargo.toml` gains the member. `.gitattributes` gains `*.h *.hpp *.c *.cpp text eol=lf`.
+- [x] The root `Cargo.toml` gains the member. `.gitattributes` gains `*.h *.hpp *.c *.cpp text eol=lf`.
   `packages/rust/hog-noise-c/` gets:
   - `Cargo.toml`, as the spec's *The files* says, with the lint table S6 gives;
   - `build.rs` (S7.1);
@@ -123,22 +123,27 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
   - `LICENSE` and `NOTICE` copied byte for byte;
   - a first `README.md`;
   - `src/lib.rs` with a crate doc.
-  `Cargo.lock` gains `cbindgen` 0.29.4 and `cc` 1.14.0.
-- [ ] `src/error.rs`, test first: unit tests run `guard`, `guard_void` and `guard_str` over closures that panic, and get:
+  `Cargo.lock` gains `cbindgen` 0.29.4 and `cc` 1.14.0. *Both, with their dependencies; `cmp` holds the copies to the
+  root's.*
+- [x] `src/error.rs`, test first: unit tests run `guard`, `guard_void` and `guard_str` over closures that panic, and get:
   - `HogNoisePanic` with the message `"<c_name>: panicked: <payload>"`;
   - a swallowed panic with the message set;
   - a static `""`.
   Further unit tests check that `set_message` turns an interior NUL into U+FFFD, and that `guard` sets `""` on success.
-  Each fails on a stub guard that returns `HogNoiseOk` without catching.
-- [ ] `hog_noise_last_error` and `hog_noise_version`, the first exports, each under `guard_str`. `tests/header.rs`, as
+  Each fails on a stub guard that returns `HogNoiseOk` without catching. *All five failed on stubs that ran the body
+  uncaught (a first stub that never ran the body let `guard_str`'s test pass, so it was redone), then passed. A sixth
+  holds `Refusal::length`'s text to S1's example. Items the later exports use carry `#[cfg_attr(not(test),
+  expect(dead_code, ...))]`, which fails as unfulfilled once they are used.*
+- [x] `hog_noise_last_error` and `hog_noise_version`, the first exports, each under `guard_str`. `tests/header.rs`, as
   S5 says:
   - It builds the header with `cbindgen::Builder` from `cbindgen.toml` and compares it with `include/hog_noise.h` byte
     for byte.
   - On a difference it prints the first differing line of each and the rewrite command.
   - Under `HOG_NOISE_WRITE_HEADER=1` it writes the file and then fails.
   - Seen to fail with no header, then on a header with one character changed, then under the variable; pass after
-    the rewrite.
-- [ ] Both profiles green from the root, `clippy -D warnings` included: every `unsafe` block has its `// SAFETY:`
+    the rewrite. *Seen: no header ("cannot find the path"), the variable ("wrote ...: run the test again without"),
+    `hog_noise_versio` ("first at line 31"), then a pass.*
+- [x] Both profiles green from the root, `clippy -D warnings` included: every `unsafe` block has its `// SAFETY:`
   comment and every export its `# Safety` doc.
 
 ### Task 3: the record exports and `tests/records.rs` (S1's setters, S9, S10)
