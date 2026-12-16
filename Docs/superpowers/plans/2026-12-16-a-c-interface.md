@@ -3,7 +3,7 @@
 **Status:** Proposed 2026-12-16. Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
 the owner's merge of [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117), S1 to S12) and
 [the design](../../design/2026-12-16-a-c-interface.md) (Accepted 2026-12-16, [PR #116](https://github.com/HogJonny-AMZN/HogNoise/pull/116),
-CI1 to CI12). P1 to P7 below are recommendations; a merge of this plan's pull request accepts them as written. The
+CI1 to CI12). P1 to P7 below are recommendations; a merge of this plan's pull request, [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118), accepts them as written. The
 build ticks each step as it lands.
 **Board:** [`2026-12-11-a-c-interface`](../../plan/board/2026-12-11-a-c-interface.md)
 

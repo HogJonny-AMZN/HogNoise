@@ -22,7 +22,7 @@ Nothing in LargeWorlds calls a C interface: it calls `hog_noise` from Python onl
 
 ## Where it stopped
 
-- **Line:** `docs/c-interface-plan`, pushed
+- **Line:** `docs/c-interface-plan`, pushed; [#118](https://github.com/HogJonny-AMZN/HogNoise/pull/118)
 - **Half-built:** nothing: the plan is written and its trial run, with no question left for the owner
 - **Next:** on the plan's merge, brief the HogNoise Builder to build it on `feat/c-interface`
 
