@@ -361,4 +361,4 @@ Run on 2026-12-16 against `9dbb7a0`, with probes:
 
 ## Terms introduced
 
-None beyond the design's **C interface** and **C++ wrapper**.
+**Case list**, added by the build: the drivers' input, `<build>.cases`, with S8.2's grammar (the glossary). No other beyond the design's **C interface** and **C++ wrapper**.

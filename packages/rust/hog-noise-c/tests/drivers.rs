@@ -113,14 +113,7 @@ fn static_library(msvc: bool) -> Result<(PathBuf, Vec<String>), String> {
     let out = cmd
         .output()
         .map_err(|e| format!("cargo rustc cannot run ({e})"))?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if !out.status.success() {
-        return Err(format!(
-            "cargo rustc --crate-type staticlib failed ({}):\n{stderr}",
-            out.status
-        ));
-    }
-    let native = native_libs(&stderr)?;
+    let failed = (!out.status.success()).then(|| out.status.to_string());
     let profile = if cfg!(debug_assertions) {
         "debug"
     } else {
@@ -132,6 +125,26 @@ fn static_library(msvc: bool) -> Result<(PathBuf, Vec<String>), String> {
         "libhog_noise_c.a"
     };
     let lib = dir.join(profile).join(name);
+    library(
+        failed.as_deref(),
+        &String::from_utf8_lossy(&out.stderr),
+        lib,
+    )
+}
+
+/// What `cargo rustc` gave: refused when it failed (`failed` names its exit), printed no native libraries, or built no
+/// library at `lib`.
+fn library(
+    failed: Option<&str>,
+    stderr: &str,
+    lib: PathBuf,
+) -> Result<(PathBuf, Vec<String>), String> {
+    if let Some(status) = failed {
+        return Err(format!(
+            "cargo rustc --crate-type staticlib failed ({status}):\n{stderr}"
+        ));
+    }
+    let native = native_libs(stderr)?;
     if !lib.is_file() {
         return Err(format!("{}: not built", lib.display()));
     }
@@ -601,7 +614,36 @@ fn the_manifest_reader_refuses_each_broken_folder_naming_why() {
             "which no setter takes",
             fixture("bool", |_, m| m["cases"][0]["params"]["seed"] = true.into()),
         ),
+        (
+            "'files' is not an object",
+            fixture("files", |_, m| m["files"] = serde_json::json!([])),
+        ),
+        (
+            "'cases' is not a list",
+            fixture("cases", |_, m| m["cases"] = serde_json::json!({})),
+        ),
+        (
+            "unknown point set \"q\"",
+            fixture("point-set", |_, m| m["cases"][0]["point_set"] = "q".into()),
+        ),
+        (
+            "dims is 4, not 2 or 3",
+            fixture("dims", |_, m| m["point_sets"]["p"]["dims"] = 4.into()),
+        ),
     ];
+    // A path that is not relative with '/', each with a digest, so the path itself is what is refused
+    let outside = ["C:/x.f32", "/x.f32", "a\\x.f32"].map(|path| {
+        fixture(&format!("path-{}", path.len()), |_, m| {
+            m["point_sets"]["p"]["axes"][0] = path.into();
+            m["files"][path] = m["files"]["x.f32"].clone();
+        })
+    });
+    let not_json = fixture("not-json", |_, _| {});
+    fs::write(not_json.join("manifest.json"), "{").unwrap();
+    let refused = refused
+        .into_iter()
+        .chain(outside.map(|root| ("stays inside the folder", root)))
+        .chain([("not JSON", not_json)]);
     for (want, root) in refused {
         let err = hog_cases(&root).unwrap_err();
         assert!(
@@ -743,4 +785,52 @@ fn each_driver_refuses_a_broken_case_list_naming_it() {
             "{err}"
         );
     }
+}
+
+#[test]
+fn library_refuses_a_failed_build_and_a_missing_library() {
+    let dir = drivers_dir().join("library-test");
+    fs::create_dir_all(&dir).unwrap();
+    let lib = dir.join("lib.a");
+    fs::write(&lib, b"!<arch>\n").unwrap();
+    let line = "note: native-static-libs: m.lib\n";
+    let err = library(Some("exit code: 101"), "error[E0425]", lib.clone()).unwrap_err();
+    assert!(
+        err.contains("failed (exit code: 101)") && err.contains("E0425"),
+        "{err}"
+    );
+    let err = library(None, line, dir.join("no-such.a")).unwrap_err();
+    assert!(err.contains("no-such.a: not built"), "{err}");
+    assert_eq!(
+        library(None, line, lib.clone()).unwrap(),
+        (lib, vec!["m.lib".to_owned()])
+    );
+}
+
+#[test]
+fn build_driver_and_run_driver_name_a_driver_that_does_not_build_or_cannot_start() {
+    let (c, _) = compilers(&drivers_dir().join("cc")).unwrap();
+    let broken = Driver {
+        name: "driver_broken",
+        source: "no-such-driver.c",
+        cpp: false,
+        gnu: &[],
+        msvc: &[],
+    };
+    let err = build_driver(&broken, &c, Path::new("no-such.lib"), &[]).unwrap_err();
+    assert!(err.contains("driver_broken does not build"), "{err}");
+    let missing = drivers_dir().join("bin").join("no-such-driver.exe");
+    let err = run_driver("driver_missing", &missing, Path::new("x.cases")).unwrap_err();
+    assert!(err.contains("driver_missing: cannot run"), "{err}");
+}
+
+#[test]
+fn write_case_list_removes_an_earlier_runs_outputs() {
+    let dir = drivers_dir();
+    let stale = output_path(&dir, "stale-test", 0);
+    fs::create_dir_all(stale.parent().unwrap()).unwrap();
+    fs::write(&stale, [0u8; 4]).unwrap();
+    let list = write_case_list(&dir, "stale-test", &[]).unwrap();
+    assert!(!stale.exists(), "a stale output would pass for this run's");
+    assert_eq!(fs::read_to_string(list).unwrap(), "");
 }

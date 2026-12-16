@@ -299,6 +299,9 @@ interior-mutable `static`, the thread-local message, with a link to the design's
 
 ### S8. The hog set through the drivers
 
+*The build calls the batch file below the **case list** (`<build>.cases`), since **Batch** is the glossary's word for
+several tickets on one branch; the grammar is unchanged (*What the build found*).*
+
 1. **The cases.** The test checks every hog grid is C order, and fails naming any that is not (no F-order hog grid
    exists, so no reorder is written). It writes one batch file of every hog case and a raw `f32` file of each point
    set, under `<target>/c-drivers/cases/`, and asserts no path it writes has whitespace.
@@ -442,4 +445,4 @@ As the design: 1 to 2 days, and about half a day for the C++ wrapper. One pull r
 
 ## Terms introduced
 
-None beyond the design's **C interface** and **C++ wrapper**.
+**Case list**, added by the build: the drivers' input, `<build>.cases`, with S8.2's grammar (the glossary). No other beyond the design's **C interface** and **C++ wrapper**.
