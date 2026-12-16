@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In progress: [the design](../../design/2026-12-16-a-c-interface.md) is Accepted (2026-12-16); [the spec](../../superpowers/specs/2026-12-16-a-c-interface.md) is Proposed, then the plan
+**State:** In progress: [the design](../../design/2026-12-16-a-c-interface.md) is Accepted (2026-12-16); [the spec](../../superpowers/specs/2026-12-16-a-c-interface.md) is Accepted (2026-12-16); [the plan](../../superpowers/plans/2026-12-16-a-c-interface.md) is Proposed, then the build
 **Cost:** 1 to 2 d, and about 0.5 d more for the C++ wrapper
 **Verdict:** Good: engines and tools of every kind get HogNoise's noise, bit for bit, for little work
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
@@ -22,12 +22,13 @@ Nothing in LargeWorlds calls a C interface: it calls `hog_noise` from Python onl
 
 ## Where it stopped
 
-- **Line:** `docs/c-interface-spec`, pushed; [#117](https://github.com/HogJonny-AMZN/HogNoise/pull/117)
-- **Half-built:** nothing: the spec is written and its builder check settled, with no question left for the owner
-- **Next:** on the spec's merge, write the plan (`write-a-plan`), then brief the HogNoise Builder
+- **Line:** `docs/c-interface-plan`, pushed; [#118](https://github.com/HogJonny-AMZN/HogNoise/pull/118)
+- **Half-built:** nothing: the plan is written and its trial run, with no question left for the owner
+- **Next:** on the plan's merge, brief the HogNoise Builder to build it on `feat/c-interface`
 
 ## Activity log
 
 - 2026-12-16 05:50 | @HogJonny-AMZN | In progress | The owner chose option A, typed setters by name, and the C++ wrapper, Unreal-style; the design is written.
 - 2026-12-16 06:13 | @HogJonny-AMZN | In progress | The owner locked the design, with CI11's compiler requirement: *"yes, lock it"*.
 - 2026-12-16 15:45 | @HogJonny-AMZN | In progress | The design merged in [PR #116](https://github.com/HogJonny-AMZN/HogNoise/pull/116); the spec, S1 to S12, is Proposed after its builder check.
+- 2026-12-16 16:25 | @HogJonny-AMZN | In progress | The spec merged in [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117); the plan, P1 to P7 and nine tasks, is Proposed.
