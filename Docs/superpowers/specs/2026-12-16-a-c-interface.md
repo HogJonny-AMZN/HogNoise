@@ -1,9 +1,9 @@
 # Spec: the C interface and the C++ wrapper, over the Rust crate
 
-**Status:** Proposed 2026-12-16. Written from [the C interface's design](../../design/2026-12-16-a-c-interface.md),
+**Status:** Accepted 2026-12-16 by the owner's merge of [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117)
+(`9dbb7a0`, 16:10 UTC), S1 to S12 as recommended. Written from [the C interface's design](../../design/2026-12-16-a-c-interface.md),
 Accepted 2026-12-16 by the owner with CI1 to CI12, and [the Rust port's spec](2026-12-12-rust-port.md), whose crate
-this wraps. S1 to S12 below are recommendations; a merge of this spec's pull request,
-[PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117), accepts them as written.
+this wraps. Its plan: [2026-12-16-a-c-interface](../plans/2026-12-16-a-c-interface.md).
 **Board:** [`2026-12-11-a-c-interface`](../../plan/board/2026-12-11-a-c-interface.md)
 
 What gets built, exactly enough that the plan is a list of tasks and a reviewer can check the result against this page.
