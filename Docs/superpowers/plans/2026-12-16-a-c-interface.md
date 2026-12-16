@@ -1,6 +1,6 @@
 # The C interface and the C++ wrapper: the plan
 
-**Status:** Accepted 2026-12-16 by the owner's merge of [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118) (`129f6b4`), P1 to P7 as written; being built on `feat/c-interface`. Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
+**Status:** Accepted 2026-12-16 by the owner's merge of [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118) (`129f6b4`), P1 to P7 as written; built and landed in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119). Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
 the owner's merge of [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117), S1 to S12) and
 [the design](../../design/2026-12-16-a-c-interface.md) (Accepted 2026-12-16, [PR #116](https://github.com/HogJonny-AMZN/HogNoise/pull/116),
 CI1 to CI12). P1 to P7 below are recommendations; a merge of this plan's pull request, [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118), accepts them as written. The
@@ -309,17 +309,26 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 9: close-out
 
-- [ ] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
+- [x] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
   than skips. Record the tests stage's time.
-- [ ] Check CI on both `check` legs: both are green, and each log shows `drivers` ran, and `header` passed on CI's
+  *No hold open. `All 9 stages passed at 7107730 (clean)`, `5090 passed, 2542 skipped`, the tests stage 134.29 s; no
+  skip names the Rust test. Run again after the review's fixes, in the pull request.*
+- [x] Check CI on both `check` legs: both are green, and each log shows `drivers` ran, and `header` passed on CI's
   fresh Windows checkout and on Linux (acceptance 4). Quote CI's
   `Time against the limit` step from each leg in the pull request. If it warns (80% of 25 minutes), say so and board a
   ticket to split the leg (acceptance 8).
-- [ ] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*, naming any gcc or
+  *At `7107730` every check passed. Both legs installed `cargo 1.98.1` with `HOG_NOISE_REQUIRE_CARGO: 1` and named no
+  skip of the Rust test, so `drivers` and `header` ran on a fresh Windows checkout and on Linux: "this leg took 3.3 of
+  its 25 minutes (13%)" on `ubuntu-latest`, "3.7 of its 25 minutes (15%)" on `windows-latest`. No warning, no ticket.
+  The gcc and g++ flags passed at their first run.*
+- [x] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*, naming any gcc or
   g++ flag that failed on Linux and what changed. Update the ticket's `State`, the handoff and the journal.
-- [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
+  *None failed. The section also records the deliberate review's grid finding, rule 2's colon, and the case list.*
+- [x] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
   `tools/review_policy.py tier`. Message the coordinator with its link and anything the spec got wrong. Never merge.
   After the merge, clean up: the worktree, the local and remote branch, and a prune.
+  *Opened as [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119), tier `significant`; the deliberate review's
+  round 1 failed and its fixes are in the pull request. The clean-up waits on the owner's merge.*
 
 ## The trial
 
