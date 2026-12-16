@@ -240,28 +240,33 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 6: the C++ wrapper and its driver (S3, S4)
 
-- [ ] `tests/drivers/driver.cpp`, the wrapper's test, written first against a `hog_noise.hpp` that declares S3's API
+- [x] `tests/drivers/driver.cpp`, the wrapper's test, written first against a `hog_noise.hpp` that declares S3's API
   and whose methods return `Status::Ok` without calling C. It fails against that stub (its outputs are the sentinel).
   - It uses only `hog_noise.hpp`.
   - Under `HOG_NOISE_DRIVER_SPANS` it begins with `#ifndef __cpp_lib_span` / `#error`, and uses the span overloads for
     every call it makes.
   - It covers the same cases and before-case calls as the C driver.
-- [ ] `include/hog_noise.hpp`, as S3 says:
+- [x] `include/hog_noise.hpp`, as S3 says:
   - It is C++17, with `<version>` under `__has_include` and `<span>` under `__cpp_lib_span`.
   - It throws and catches nothing, and uses no `dynamic_cast` or `typeid`.
   - A method on an empty object passes the null handle to C.
   - A span overload whose sizes disagree calls nothing, and returns `Status::BadLength` with
     `"<method>: sizes differ: xs 4, ys 4, zs 3, out 4"`.
   - The integer and float setters are named apart.
-- [ ] `tests/drivers.rs` builds `driver_cpp17` and `driver_cpp20` with S7.4's flags:
+- [x] `tests/drivers.rs` builds `driver_cpp17` and `driver_cpp20` with S7.4's flags:
   - on g++: `-std=c++17` and `-std=c++20`, with `-fno-exceptions -fno-rtti -Wall -Wextra -Werror`;
   - on MSVC: `/std:c++17` and `/std:c++20`, with `/Zc:__cplusplus /EHs-c- /GR- /D_HAS_EXCEPTIONS=0 /W4 /WX`;
   - the C++20 build adds `-DHOG_NOISE_DRIVER_SPANS`.
   The test then runs both builds over the hog set.
-- [ ] A check of the span overload's mismatch, in the C++20 build: before the cases, `driver.cpp` gives sizes 4, 4, 3
+- [x] A check of the span overload's mismatch, in the C++20 build: before the cases, `driver.cpp` gives sizes 4, 4, 3
   and 4 and expects `BadLength` with that exact message and nothing written. The driver exits 3 if not, and the test
   fails naming that exit.
-- [ ] All 456 pass through all three builds, in both profiles.
+- [x] All 456 pass through all three builds, in both profiles.
+  *Against the stub both C++ builds exited 4 at the before-case checks (a success left a message); with those checks
+  skipped for one run, `driver_cpp17` gave 0 of 456, every value the sentinel. With the wrapper, 456 of 456 through
+  all three, debug and release, at `/W4 /WX` with exceptions and RTTI off. The span message mutated (`sizes disagree`)
+  made `driver_cpp20` exit 3, named by the test; reverted. The before-case checks also hold an empty `Params` and an
+  empty `Sampler` to `NullArgument` from C.*
 
 ### Task 7: the gate's checks of both crates (S9)
 

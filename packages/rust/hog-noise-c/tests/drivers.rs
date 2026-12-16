@@ -148,19 +148,67 @@ struct Driver {
     msvc: &'static [&'static str],
 }
 
-const DRIVERS: &[Driver] = &[Driver {
-    name: "driver_c",
-    source: "driver.c",
-    cpp: false,
-    gnu: &[
-        "-std=c99",
-        "-pedantic-errors",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-    ],
-    msvc: &["/std:c11", "/W4", "/WX"],
-}];
+const DRIVERS: &[Driver] = &[
+    Driver {
+        name: "driver_c",
+        source: "driver.c",
+        cpp: false,
+        gnu: &[
+            "-std=c99",
+            "-pedantic-errors",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+        ],
+        msvc: &["/std:c11", "/W4", "/WX"],
+    },
+    Driver {
+        name: "driver_cpp17",
+        source: "driver.cpp",
+        cpp: true,
+        gnu: &[
+            "-std=c++17",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+        ],
+        msvc: &[
+            "/std:c++17",
+            "/Zc:__cplusplus",
+            "/EHs-c-",
+            "/GR-",
+            "/D_HAS_EXCEPTIONS=0",
+            "/W4",
+            "/WX",
+        ],
+    },
+    Driver {
+        name: "driver_cpp20",
+        source: "driver.cpp",
+        cpp: true,
+        gnu: &[
+            "-std=c++20",
+            "-fno-exceptions",
+            "-fno-rtti",
+            "-Wall",
+            "-Wextra",
+            "-Werror",
+            "-DHOG_NOISE_DRIVER_SPANS",
+        ],
+        msvc: &[
+            "/std:c++20",
+            "/Zc:__cplusplus",
+            "/EHs-c-",
+            "/GR-",
+            "/D_HAS_EXCEPTIONS=0",
+            "/W4",
+            "/WX",
+            "/DHOG_NOISE_DRIVER_SPANS",
+        ],
+    },
+];
 
 /// Compile and link one driver into `<target>/c-drivers/bin/`.
 fn build_driver(
@@ -287,8 +335,13 @@ fn the_hog_set_runs_bit_for_bit_through_each_driver() {
             .output()
             .unwrap_or_else(|e| panic!("{}: cannot run ({e})", exe.display()));
         if !run.status.success() {
+            let check = if run.status.code() == Some(3) {
+                " (the span overload's size check, S4)"
+            } else {
+                ""
+            };
             failures.push(format!(
-                "{}: exited {}:\n{}",
+                "{}: exited {}{check}:\n{}",
                 driver.name,
                 run.status,
                 String::from_utf8_lossy(&run.stderr)
