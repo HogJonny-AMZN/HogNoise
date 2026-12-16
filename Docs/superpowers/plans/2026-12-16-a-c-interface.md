@@ -1,6 +1,6 @@
 # The C interface and the C++ wrapper: the plan
 
-**Status:** Proposed 2026-12-16. Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
+**Status:** Accepted 2026-12-16 by the owner's merge of [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118) (`129f6b4`), P1 to P7 as written; being built on `feat/c-interface`. Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
 the owner's merge of [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117), S1 to S12) and
 [the design](../../design/2026-12-16-a-c-interface.md) (Accepted 2026-12-16, [PR #116](https://github.com/HogJonny-AMZN/HogNoise/pull/116),
 CI1 to CI12). P1 to P7 below are recommendations; a merge of this plan's pull request, [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118), accepts them as written. The
@@ -99,16 +99,19 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 1: `hog-noise` gains the three `_into` calls (S2)
 
-- [ ] Test first, in `packages/rust/hog-noise/tests/sampler.rs`:
+- [x] Test first, in `packages/rust/hog-noise/tests/sampler.rs`:
   - `sample_grid_into`, `warp_points_into` and `warp_points_2d_into` give the same bits as `sample_grid`,
     `warp_points` and `warp_points_2d` on one hog case of each.
   - Each refuses a wrong `out` length, leaves `out` untouched, and returns the `LengthError` the spec names:
     `("cells", product), ("out", out.len())` for the grid; the inputs and then `("out", out.len())` for the warps.
   - The tests fail on stubs that return `Ok(())` and write nothing, then pass.
-- [ ] One private function per call that fills a slice and cannot fail, shared by the `Vec` version and the `_into`
+  *Both failed on the stubs (the grid's output was all sentinel; the refusal test got `Ok`), then passed.*
+- [x] One private function per call that fills a slice and cannot fail, shared by the `Vec` version and the `_into`
   call. The `Vec` versions keep their length checks first, and `tests/sampler.rs` 143-144 still passes unchanged.
-- [ ] `cargo test --locked` and `--release` in `hog-noise`: every existing test passes. The hog set still reads
-  `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`. `forbid(unsafe_code)` stands.
+  *`fill_grid`, `fill_warp3` and `fill_warp2`. The grid's product saturates, so a shape that overflows is refused.*
+- [x] `cargo test --locked` and `--release` in `hog-noise`: every existing test passes. The hog set still reads
+  `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`. `forbid(unsafe_code)` stands. *As stated, in
+  both profiles; clippy `-D warnings` and fmt clean.*
 
 ### Task 2: the crate, its errors, its guards and the drift test (S1's guards and message, S5, S6)
 

@@ -38,6 +38,105 @@ fn the_values_a_gradient_call_writes_are_sample_points_bit_for_bit_for_every_gra
     assert_eq!(checked, 64, "the gradient cases");
 }
 
+/// The first hog case whose output and point set match, with its point set.
+fn first_hog(
+    vectors: &common::Vectors,
+    pick: impl Fn(&common::Case, &common::PointSet) -> bool,
+) -> (common::Case, common::PointSet) {
+    vectors
+        .cases
+        .iter()
+        .filter(|c| c.set == "hog")
+        .map(|c| (c, &vectors.point_sets[&c.point_set]))
+        .find(|(c, ps)| pick(c, ps))
+        .map(|(c, ps)| (c.clone(), ps.clone()))
+        .unwrap_or_else(|| panic!("no hog case of that kind"))
+}
+
+/// The first index where two outputs differ in their bits, or their lengths if those differ.
+fn first_off(a: &[f32], b: &[f32]) -> Option<usize> {
+    if a.len() != b.len() {
+        return Some(a.len().min(b.len()));
+    }
+    (0..a.len()).find(|&i| a[i].to_bits() != b[i].to_bits())
+}
+
+/// A value no call writes: a NaN with a payload.
+const SENTINEL: f32 = f32::from_bits(0x7fc0_dead);
+
+#[test]
+fn the_into_calls_write_their_vec_versions_bits_on_a_hog_case_of_each() {
+    let vectors = common::load(&common::vectors_dir()).unwrap_or_else(|e| panic!("vectors/: {e}"));
+
+    let (case, ps) = first_hog(&vectors, |c, ps| c.output == "noise" && ps.from.is_some());
+    let sampler = Sampler::new(&case.params).unwrap();
+    let g = ps.from.clone().unwrap();
+    let mut out = vec![SENTINEL; ps.count];
+    sampler
+        .sample_grid_into(g.start, g.shape, g.scales, &mut out)
+        .unwrap();
+    assert_eq!(
+        first_off(&out, &sampler.sample_grid(g.start, g.shape, g.scales)),
+        None,
+        "{}: sample_grid_into",
+        case.id
+    );
+
+    let (case, ps) = first_hog(&vectors, |c, ps| c.output == "warp" && ps.dims == 3);
+    let sampler = Sampler::new(&case.params).unwrap();
+    let a = &ps.axes;
+    let mut out = vec![SENTINEL; 3 * ps.count];
+    sampler
+        .warp_points_into(&a[0], &a[1], &a[2], &mut out)
+        .unwrap();
+    let want = sampler.warp_points(&a[0], &a[1], &a[2]).unwrap();
+    assert_eq!(
+        first_off(&out, &want),
+        None,
+        "{}: warp_points_into",
+        case.id
+    );
+
+    let (case, ps) = first_hog(&vectors, |c, ps| c.output == "warp" && ps.dims == 2);
+    let sampler = Sampler::new(&case.params).unwrap();
+    let a = &ps.axes;
+    let mut out = vec![SENTINEL; 2 * ps.count];
+    sampler.warp_points_2d_into(&a[0], &a[1], &mut out).unwrap();
+    let want = sampler.warp_points_2d(&a[0], &a[1]).unwrap();
+    assert_eq!(
+        first_off(&out, &want),
+        None,
+        "{}: warp_points_2d_into",
+        case.id
+    );
+}
+
+#[test]
+fn the_into_calls_refuse_a_wrong_out_length_and_leave_out_untouched() {
+    let sampler = Sampler::new(&NoiseParams::default()).unwrap();
+    let untouched = |out: &[f32]| out.iter().all(|v| v.to_bits() == SENTINEL.to_bits());
+
+    let mut out = vec![SENTINEL; 5];
+    let e = sampler
+        .sample_grid_into([0, 0, 0], [2, 3, 1], [1.0; 3], &mut out)
+        .unwrap_err();
+    assert_eq!(e.lengths, [("cells", 6), ("out", 5)]);
+    assert!(untouched(&out), "sample_grid_into wrote on a refusal");
+
+    let (xs, ys, zs) = ([1.0f32, 2.0], [3.0f32, 4.0], [5.0f32, 6.0]);
+    let mut out = vec![SENTINEL; 5];
+    let e = sampler
+        .warp_points_into(&xs, &ys, &zs, &mut out)
+        .unwrap_err();
+    assert_eq!(e.lengths, [("xs", 2), ("ys", 2), ("zs", 2), ("out", 5)]);
+    assert!(untouched(&out), "warp_points_into wrote on a refusal");
+
+    let mut out = vec![SENTINEL; 3];
+    let e = sampler.warp_points_2d_into(&xs, &ys, &mut out).unwrap_err();
+    assert_eq!(e.lengths, [("xs", 2), ("ys", 2), ("out", 3)]);
+    assert!(untouched(&out), "warp_points_2d_into wrote on a refusal");
+}
+
 #[test]
 fn sample_is_sample_points_unrounded() {
     let params = NoiseParams {
