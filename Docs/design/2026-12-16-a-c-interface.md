@@ -1,8 +1,8 @@
 # A C interface and a C++ wrapper over the Rust crate
 
-**Status:** Proposed 2026-12-16. The owner chose its shape in the session (2026-12-16): option A, *"typed setters by
+**Status:** Accepted 2026-12-16 by the owner in the session, *"yes, lock it"*, with CI11's compiler requirement put to them first. Proposed the same day. The owner chose its shape in the session (2026-12-16): option A, *"typed setters by
 name"*, and *"add the C++ wrapper (Unreal-style is a good choice for guidance)"*. The decisions below (CI1 to CI12) are
-the recommendations for the rest. When the owner locks the design, this line says Accepted, in its pull request.
+the recommendations for the rest, accepted as written by the lock.
 **Board:** [`2026-12-11-a-c-interface`](../plan/board/2026-12-11-a-c-interface.md)
 
 ## Why
