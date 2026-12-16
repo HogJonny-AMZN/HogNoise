@@ -16,9 +16,25 @@ runs*), and one step per stage of `tools/check.py`, in its order, so
 that a failure names its stage in the log:
 
 ```text
-checkout, install uv, set up Python, Records only (on a pull request), sync dependencies (uv sync --group dev)
+start the clock, checkout, install uv, set up Python, Records only (on a pull request), sync dependencies (uv sync --group dev)
 then one step per stage, in the order `uv run python tools/check.py --list` prints them (the stage table in tooling.md)
+then Time against the limit
 ```
+
+**The job says how much of its time limit it used.** A leg that passes says nothing of how close it came to its
+`timeout-minutes`, and a leg that reaches it is cancelled mid-run, which pytest reports as a `KeyboardInterrupt`
+and not as "too slow". The first step, *Start the clock*, writes the time to `LEG_STARTED`; the last, *Time against
+the limit*, runs `tools/leg_time.py --limit-minutes <the job's timeout-minutes>`, which prints `this leg took 12.3 of
+its 25 minutes (49%)` and adds it to the job's summary. The time is from the first step: the forge's own set-up of
+the job, which the limit also counts, comes before it and is not in the number, usually under a minute.
+
+- **From 80% of the limit the line is a warning** the forge shows on the run: raise the limit, or make the job
+  faster, before a run is cancelled. It never fails the leg; the leg's own steps decide that.
+- **A start it cannot read is said, as a warning of its own,** and never read as a time.
+- **The step names the job's own limit:** change the two numbers together, or the step warns at the old one. No
+  managed test reads a repository's workflow for it, since each repository shapes its own; the template holds its
+  own two workflows to it.
+- **The step runs after a failed step too** (`if: ${{ !cancelled() }}`), and not in a run that was cancelled.
 
 **One step decides and judges nothing: *Records only*.** A pull request that only adds or modifies records, an
 ordinary `.md` file under the folders `[docs] records_dirs` names in `framework.toml` (the journal, the plan and the

@@ -27,6 +27,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import init as ini  # noqa: E402
 import journal_rollup as jr  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_journal_rollup.py", "framework-manifest.toml")
 
 GIT = shutil.which("git")
 needs_git = pytest.mark.skipif(GIT is None, reason="git is not installed")

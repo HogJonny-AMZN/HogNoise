@@ -228,6 +228,11 @@ pattern = "tests/git_upstream.py"
 module = "core"
 kind = "managed"
 
+[[rule]]
+pattern = "tests/process_watch.py"
+module = "core"
+kind = "managed"
+
 # A forge's real answer to a read of a ruleset, for tests/test_required_checks.py: unedited but for the
 # repository it names, which is made up.
 [[rule]]

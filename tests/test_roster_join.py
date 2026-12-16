@@ -24,6 +24,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import framework_config as fc  # noqa: E402
 import roster_join as rj  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_roster_join.py")
 
 OWNER = fc.Person("olive", "Olive Owner", "owner", ("olive@example.org",))
 MOON = fc.Person("PlanarKnight", "Moon Mulligan", "contributor", ("moon@example.org",))

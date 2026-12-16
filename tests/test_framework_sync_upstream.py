@@ -169,14 +169,29 @@ def _v2(version: str = "0.2.0", **kwargs) -> gu.Release:
 Serve = Callable[[list[gu.Release]], gu.Upstream]
 
 
+@pytest.fixture(scope="module")
+def shapes(tmp_path_factory: pytest.TempPathFactory) -> gu.Shapes:
+    """Each upstream this module serves, built once in pytest's own folder and copied per test."""
+    return gu.Shapes(tmp_path_factory.mktemp("shapes"))
+
+
 @pytest.fixture
-def serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Serve:
-    """Serve releases from a local upstream: ``release_url`` points at it, and git sees no user configuration."""
+def serve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shapes: gu.Shapes) -> Serve:
+    """Serve releases from a local upstream: ``release_url`` points at it, and git sees no user configuration.
+
+    The upstream is a copy of its bare repository, built once a module for the same releases (``gu.Shapes``); its
+    work folder stays with the built one, so the ``work`` given here does not exist."""
     gu.isolate(monkeypatch)
     made: list[gu.Upstream] = []
 
     def make(releases: list[gu.Release]) -> gu.Upstream:
-        upstream = gu.make_upstream(tmp_path / f"upstream-{len(made)}", releases)
+        def build(folder: Path) -> None:
+            gu.make_upstream(folder, releases)
+
+        base = tmp_path / f"upstream-{len(made)}"
+        shapes.copy(repr(releases), build, base, parts=("upstream.git",))
+        bare = base / "upstream.git"
+        upstream = gu.Upstream(bare, bare.resolve().as_uri(), base / "upstream-work")
         made.append(upstream)
         monkeypatch.setattr(fs, "release_url", lambda name: upstream.url)
         return upstream

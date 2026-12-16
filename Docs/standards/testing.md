@@ -172,8 +172,11 @@ hold, and run when any does not:
   documents, its workflow, its configuration), and their answer changes when the repository does. Before the marker
   goes on a file, record what the file opens (an audit hook, with a control that is reported) and show nothing is
   outside `tools/` and `tests/`.
-- **Two files say so today,** `test_framework_sync_update.py` and `test_framework_sync_upstream.py`: they build
-  synthetic payloads in a temp folder and run the update tool on them, and were most of a repository's suite time.
+- **Which files say so is a list, and a test holds the files to it:** `SAY_PROVEN` in `tests/test_pins.py`. A
+  file is on it when its run under the audit hook opened nothing outside `tools/` and `tests/` and ran no git in the
+  checkout, except a managed document it names among its files, which the lock then checks as well (the review
+  rubric, the manifest, the hooks it checks are there). A file that reads the repository's records, its
+  configuration or its workflows, or runs git in the checkout, stays off the list however long it takes.
 
 ## Gates
 

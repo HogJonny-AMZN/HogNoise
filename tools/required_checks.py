@@ -85,11 +85,15 @@ _OWNER = r"[A-Za-z0-9][A-Za-z0-9-]{0,38}"
 #: A repository's name is at most this long; a remote may add ``.git`` to it.
 NAME_MAX = 100
 _NAME = rf"[A-Za-z0-9_.][A-Za-z0-9_.-]{{0,{NAME_MAX + len('.git') - 1}}}"
-#: The three forms of a github.com remote. No port, no query, and exactly two parts in the path.
+#: A host name: dot-separated labels of letters, digits and inner hyphens. No port, and never a leading ``-``,
+#: which ``gh --hostname`` would read as an option.
+_LABEL = r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOST = rf"{_LABEL}(?:\.{_LABEL})*"
+#: The three forms of a remote on a forge. No port, no query, and exactly two parts in the path.
 _REMOTE_RES = (
-    re.compile(rf"https://(?:[^@/\s]+@)?(?P<host>[^/:@\s]+)/(?P<owner>{_OWNER})/(?P<name>{_NAME})/?"),
-    re.compile(rf"git@(?P<host>[^/:@\s]+):(?P<owner>{_OWNER})/(?P<name>{_NAME})"),
-    re.compile(rf"ssh://git@(?P<host>[^/:@\s]+)/(?P<owner>{_OWNER})/(?P<name>{_NAME})/?"),
+    re.compile(rf"https://(?:[^@/\s]+@)?(?P<host>{_HOST})/(?P<owner>{_OWNER})/(?P<name>{_NAME})/?"),
+    re.compile(rf"git@(?P<host>{_HOST}):(?P<owner>{_OWNER})/(?P<name>{_NAME})"),
+    re.compile(rf"ssh://git@(?P<host>{_HOST})/(?P<owner>{_OWNER})/(?P<name>{_NAME})/?"),
 )
 _SHA_RE = re.compile(r"[0-9a-f]{40}")
 #: ``gh`` prints the forge's refusal as ``gh: <message> (HTTP <status>)``; without it, these mark a network fault.
@@ -329,33 +333,62 @@ def required_contexts(data: dict[str, Any]) -> list[str]:
 
 # -------------------------------------------------------------------------
 # the repository
-def parse_remote(answer: str) -> tuple[str, str]:
-    """The ``(owner, name)`` of a github.com remote in one of its three forms.
+def parse_forge_remote(answer: str) -> tuple[str, str, str]:
+    """The ``(host, owner, name)`` of a remote in one of its three forms, on any host; the host in lower case.
 
-    :raises Stop: exit 2 for anything else: another host, a port, more or fewer than two parts, a part that starts
-        with ``-``, more than one line. The address is not repeated: it may hold a sign-in.
+    :raises Stop: exit 2 for anything else: a port, a host that is not a host name, more or fewer than two parts, a
+        part that starts with ``-``, more than one line. The address is not repeated: it may hold a sign-in.
     """
     url = answer.rstrip("\r\n")
     for pattern in _REMOTE_RES:
         match = pattern.fullmatch(url)
-        if match is None or match["host"].lower() != HOST:
+        if match is None:
             continue
         name = match["name"].removesuffix(".git")
         if name and len(name) <= NAME_MAX and name not in (".", "..") and not name.endswith(".git"):
-            return match["owner"], name
-    raise Stop(2, f"origin is not a {HOST} remote: nothing can be checked here")
+            return match["host"].lower(), match["owner"], name
+    raise Stop(2, "origin is not a remote in a form this reads (https, git@ or ssh://git@, then host/owner/name)")
+
+
+def parse_remote(answer: str) -> tuple[str, str]:
+    """The ``(owner, name)`` of a github.com remote in one of its three forms: this tool writes rulesets, and speaks
+    to github.com alone (#473).
+
+    :raises Stop: exit 2 for anything else: another host, and whatever ``parse_forge_remote`` refuses.
+    """
+    try:
+        host, owner, name = parse_forge_remote(answer)
+    except Stop:
+        host = owner = name = ""
+    if host != HOST:
+        raise Stop(2, f"origin is not a {HOST} remote: nothing can be checked here")
+    return owner, name
+
+
+def _at_the_top(run: Runner, root: Path) -> None:
+    """``Stop`` (exit 2) when ``root`` is not the top of its repository: a folder inside another checkout would read
+    the ruleset file here and the other's ``origin``, so ``--apply`` would change the other's ruleset (#464)."""
+    top = _git(run, root, "the top of this repository", "rev-parse", "--show-toplevel").rstrip("\r\n")
+    if os.path.normcase(Path(top).resolve()) != os.path.normcase(root.resolve()):
+        raise Stop(2, f"{_text(str(root))} is not the top of a repository: git's top is {_text(top)}; pass that")
 
 
 def repository(run: Runner, root: Path) -> tuple[str, str]:
     """The ``(owner, name)`` ``origin`` names; ``Stop`` (exit 2) when git cannot say, it is not on github.com, or
-    ``root`` is not the top of its repository: a folder inside another checkout would read the ruleset file here and
-    the other's ``origin``, so ``--apply`` would change the other's ruleset (#464)."""
+    ``root`` is not the top of its repository."""
     owner, name = parse_remote(_git(run, root, "this repository's origin", "remote", "get-url", "origin"))
-    top = _git(run, root, "the top of this repository", "rev-parse", "--show-toplevel").rstrip("\r\n")
-    if os.path.normcase(Path(top).resolve()) != os.path.normcase(root.resolve()):
-        raise Stop(2, f"{_text(str(root))} is not the top of a repository: git's top is {_text(top)}; pass that")
+    _at_the_top(run, root)
     _LOGGER.info(f"origin is {owner}/{name} on {HOST}")
     return owner, name
+
+
+def forge_repository(run: Runner, root: Path) -> tuple[str, str, str]:
+    """The ``(host, owner, name)`` ``origin`` names, on whichever host it is: for a tool that only reads the forge
+    through ``gh`` with that host. ``Stop`` (exit 2) as ``repository`` stops, except for another host."""
+    host, owner, name = parse_forge_remote(_git(run, root, "this repository's origin", "remote", "get-url", "origin"))
+    _at_the_top(run, root)
+    _LOGGER.info(f"origin is {owner}/{name} on {host}")
+    return host, owner, name
 
 
 # -------------------------------------------------------------------------

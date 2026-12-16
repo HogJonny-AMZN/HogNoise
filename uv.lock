@@ -17,7 +17,7 @@ dev = [
     { name = "hog-noise", extras = ["fast", "reference", "sheets"], editable = "packages/python/hog-noise" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-xdist", specifier = ">=3.8" },
-    { name = "ruff", specifier = ">=0.17.6" },
+    { name = "ruff", specifier = ">=0.17.7" },
 ]
 gpu = [{ name = "hog-noise", extras = ["gpu"], editable = "packages/python/hog-noise" }]
 hosts = [{ name = "moderngl", specifier = ">=5.13,<6" }]
@@ -157,7 +157,7 @@ requires-dist = [
     { name = "pyfastnoiselite", marker = "extra == 'reference'", specifier = ">=0.0.7" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=7.4.0" },
     { name = "pytest-xdist", marker = "extra == 'test'", specifier = ">=3.8" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.6" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.17.7" },
     { name = "wgpu", marker = "extra == 'gpu'", specifier = ">=0.33,<0.34" },
 ]
 provides-extras = ["fast", "reference", "sheets", "test", "gpu", "dev"]

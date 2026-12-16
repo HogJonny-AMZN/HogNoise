@@ -30,8 +30,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 import check_docs as cd  # noqa: E402
 import framework_config as fc  # noqa: E402
 import git_upstream  # noqa: E402
+import process_watch as pw  # noqa: E402
 import render_streams as rs  # noqa: E402
 import ticket_schema as ts  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_render_streams.py", "tests/git_upstream.py", "tests/process_watch.py")
 
 BOARD = "Docs/plan/board"
 SCHEMA = ts.TicketSchema()
@@ -1115,13 +1121,14 @@ def test_a_timeout_ends_the_child_and_its_grandchild(tmp_path: Path, monkeypatch
     began = clock.monotonic()
     with pytest.raises(TimeoutError, match="did not answer in 10 s"):
         rs.run([sys.executable, "-c", child], None)
+    ended = clock.time()
     assert clock.monotonic() - began < 60
     pid = int(note.read_text())
     for _ in range(100):
         if not _alive(pid):
             break
         clock.sleep(0.1)
-    assert not _alive(pid)
+    assert not _alive(pid), pw.describe(pid, ended)
 
 
 def test_the_child_is_told_never_to_prompt() -> None:

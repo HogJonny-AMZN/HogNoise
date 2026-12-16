@@ -5,6 +5,10 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 
 ## Read first
 
+**A machine not set up for this repository.** In a session a person opened, if a `uv` command is not found or the
+repository's root has no `.venv`, follow the [set-up-this-machine](.agents/skills/set-up-this-machine/SKILL.md)
+skill before other work.
+
 1. [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your own
    `Docs/handoffs/people/<login>.md` if you have one (session truth: your branch, what you were mid-way through).
    Then follow the [pick-up-where-it-stopped](.agents/skills/pick-up-where-it-stopped/SKILL.md) skill: it says whether

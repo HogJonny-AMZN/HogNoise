@@ -25,7 +25,13 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
+import process_watch as pw  # noqa: E402
 import required_checks as rc  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_required_checks.py", "tests/process_watch.py")
 
 LIVE_TEXT = (Path(__file__).parent / "required_checks_ruleset.json").read_text(encoding="utf-8")
 LIVE = json.loads(LIVE_TEXT)
@@ -342,6 +348,11 @@ def test_the_three_forms_of_a_github_remote_are_parsed(url: str) -> None:
         "file:///srv/git/acme/widget.git",
         "/srv/git/acme/widget.git",
         "git@github.com:acme/widget.git extra",
+        # An enterprise server stays refused here: this tool writes rulesets on github.com alone (#473), while
+        # review_policy.py reads such an origin's forge (#565)
+        "https://ghe.example.com/acme/widget.git",
+        "git@ghe.example.com:acme/widget.git",
+        "ssh://git@ghe.example.com/acme/widget.git",
     ],
 )
 def test_an_address_in_no_such_form_is_refused_and_nothing_is_asked(
@@ -1114,19 +1125,20 @@ def test_a_timeout_ends_the_child_of_the_child(tmp_path: Path) -> None:
     began = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         rc.run_ended([sys.executable, "-c", child], input=None, timeout=5, env=dict(os.environ))
+    ended = time.time()
     assert time.monotonic() - began < 60
     pid = int(note.read_text())
     for _ in range(100):
         if not _alive(pid):
             break
         time.sleep(0.1)
-    assert not _alive(pid), _seen(pid)
+    assert not _alive(pid), _seen(pid, ended)
 
 
-def _seen(pid: int) -> str:
+def _seen(pid: int, ended: float) -> str:
     """What the system says of ``pid``, for a failure's message: this test failed once on a CI runner, unexplained."""
     if os.name == "nt":
-        return f"{pid} is still listed"
+        return pw.describe(pid, ended)
     try:
         status = Path(f"/proc/{pid}/status").read_text(encoding="utf-8")
         said = Path(f"/proc/{pid}/cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")

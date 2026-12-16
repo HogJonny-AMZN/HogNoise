@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -60,17 +61,35 @@ def _release(version: str, files: dict[str, str], day: datetime.date) -> gu.Rele
     return gu.Release(f"v{version}", gu.payload_files(version, files), day=day)
 
 
+@pytest.fixture(scope="module")
+def shapes(tmp_path_factory: pytest.TempPathFactory) -> gu.Shapes:
+    """Each upstream and repository this module asks for, built once in pytest's own folder and copied per test."""
+    return gu.Shapes(tmp_path_factory.mktemp("shapes"))
+
+
+def _build(releases: list[gu.Release], tag: str) -> Callable[[Path], None]:
+    def build(folder: Path) -> None:
+        gu.make_repository(gu.make_upstream(folder / "up", releases), tag, folder)
+
+    return build
+
+
 @pytest.fixture
-def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[..., Path]:
+def made(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, shapes: gu.Shapes) -> Callable[..., Path]:
     """``made(releases, from_tag)``: an upstream holding ``releases`` (default 0.1.0 and 0.2.0) and a repository made
-    from ``from_tag`` (default the first), committed on ``main``. ``release_url`` points at the upstream."""
+    from ``from_tag`` (default the first), committed on ``main``. ``release_url`` points at the upstream.
+
+    Both are copies, in ``tmp_path/up/upstream.git`` and ``tmp_path/made``, of a pair built once a module for the same
+    releases and tag (``gu.Shapes``); the upstream's work folder and the tag's checkout stay with the built pair."""
     gu.isolate(monkeypatch)
 
     def make(releases: list[gu.Release] | None = None, from_tag: str | None = None) -> Path:
         releases = releases or [_release("0.1.0", V1, DAY_A), _release("0.2.0", V2, DAY_B)]
-        upstream = gu.make_upstream(tmp_path / "up", releases)
-        monkeypatch.setattr(fs, "release_url", lambda name: upstream.url)
-        return gu.make_repository(upstream, from_tag or releases[0].tag, tmp_path)
+        tag = from_tag or releases[0].tag
+        shapes.copy(repr((releases, tag)), _build(releases, tag), tmp_path, parts=("up/upstream.git", "made"))
+        url = (tmp_path / "up" / "upstream.git").resolve().as_uri()
+        monkeypatch.setattr(fs, "release_url", lambda name: url)
+        return tmp_path / "made"
 
     return make
 
@@ -94,14 +113,15 @@ def _state(repo: Path) -> dict[str, object]:
         for p in sorted(repo.rglob("*"))
         if p.is_dir() and ".git" not in p.relative_to(repo).parts
     ]
+    head, on = gu.git(repo, "rev-parse", "HEAD", "--abbrev-ref", "HEAD").splitlines()  # on is "HEAD" when detached
     return {
         "files": files,
         "folders": folders,
         "status": gu.git(repo, "status", "--porcelain=v1", "--untracked-files=all"),
         "index": gu.git(repo, "ls-files", "-s"),
         "branches": gu.git(repo, "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"),
-        "head": gu.git(repo, "rev-parse", "HEAD"),
-        "on": gu.git(repo, "rev-parse", "--abbrev-ref", "HEAD"),  # "HEAD" when detached
+        "head": head,
+        "on": on,
     }
 
 
@@ -644,6 +664,119 @@ def test_a_rollback_removes_a_folder_the_run_made_and_left_a_temporary_file_in(
     assert code == 2, out
     assert "rolled back: " in out, out
     assert _state(repo) == before
+
+
+@pytest.mark.parametrize("new", ["seeds/new.md", "tools/three.py"])  # a seed, written create-only, and a managed file
+def test_a_rollback_removes_a_new_file_whose_write_says_it_was_in_place(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, new: str
+) -> None:
+    # #588: a write that put the file in place, then failed, left it; the rollback said "nothing left behind"
+    repo = made(_releases())
+    before = _state(repo)
+    real = fs.ini.write_atomic
+
+    def publish_then_fail(dest: Path, data: bytes, **kwargs) -> None:
+        real(dest, data, **kwargs)
+        if dest == repo / new:
+            raise fs.ini.PublishedError(13, f"{dest} is written, but its temporary file was not removed")
+
+    monkeypatch.setattr(fs.ini, "write_atomic", publish_then_fail)
+    code, out = _update(repo)
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert not (repo / new).exists(), out
+    assert _state(repo) == before
+
+
+def test_a_rollback_removes_a_seed_whose_temporary_file_was_held_once(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#588 by the real path: the seed is linked in place, its temporary file (the link) is held when write_atomic
+    removes it, and released by the time the rollback sweeps it."""
+    repo = made(_releases())
+    before = _state(repo)
+    real = fs.ini.Path.unlink
+    refused: list[str] = []
+
+    def held_once(self, missing_ok=False):
+        if self.name.startswith("new.md.") and self.name.endswith(".init-tmp") and self.exists() and not refused:
+            refused.append(self.name)
+            raise PermissionError(32, "the temporary file is held", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(fs.ini.Path, "unlink", held_once)
+    code, out = _update(repo)
+    assert refused, "the seed's temporary file was never removed through Path.unlink"
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert _state(repo) == before
+
+
+PERSON = "made by a person meanwhile\n"
+
+
+def _appears_before_the_link(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = fs.ini.write_atomic
+
+    def appear_first(dest: Path, data: bytes, **kwargs) -> None:
+        if dest == repo / "seeds" / "new.md":
+            dest.write_text(PERSON, encoding="utf-8")
+        real(dest, data, **kwargs)
+
+    monkeypatch.setattr(fs.ini, "write_atomic", appear_first)
+
+
+def _appears_and_is_held_where_there_are_no_links(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the round 1 review's probe: without hard links create_only checks the name, then renames; a file made in
+    # between and held refuses the rename with PermissionError, not FileExistsError
+    seed = repo / "seeds" / "new.md"
+    real = os.replace
+
+    def no_link(src, dst, *args, **kwargs):
+        raise OSError(1, "links are not available here")
+
+    def appear_and_refuse(src, dst, *args, **kwargs):
+        if Path(dst) == seed:
+            seed.write_text(PERSON, encoding="utf-8")
+            raise PermissionError(13, "the file is held by another process", str(dst))
+        return real(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(fs.ini.os, "link", no_link)
+    monkeypatch.setattr(fs.ini.os, "replace", appear_and_refuse)
+
+
+def _appears_while_the_write_fails_before_it_is_in_place(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # the round 1 review's second probe: the disk fills writing the temporary file, and a person's file appeared
+    real = fs.ini.write_atomic
+
+    def full_disk(dest: Path, data: bytes, **kwargs) -> None:
+        if dest == repo / "seeds" / "new.md":
+            dest.write_text(PERSON, encoding="utf-8")
+            raise OSError(28, "No space left on device")
+        real(dest, data, **kwargs)
+
+    monkeypatch.setattr(fs.ini, "write_atomic", full_disk)
+
+
+@pytest.mark.parametrize(
+    "appear",
+    [
+        _appears_before_the_link,
+        _appears_and_is_held_where_there_are_no_links,
+        _appears_while_the_write_fails_before_it_is_in_place,
+    ],
+)
+def test_a_rollback_keeps_a_file_that_appeared_where_a_seed_was_to_be_written(
+    made: Callable[..., Path], monkeypatch: pytest.MonkeyPatch, appear: Callable[[Path, pytest.MonkeyPatch], None]
+) -> None:
+    # #588's fix names a new file the write says it left; a file someone made there meanwhile is not the run's
+    repo = made(_releases())
+    appear(repo, monkeypatch)
+    code, out = _update(repo)
+    monkeypatch.undo()
+    assert code == 2, out
+    assert "rolled back: " in out, out
+    assert (repo / "seeds" / "new.md").read_text(encoding="utf-8") == PERSON, out
 
 
 @pytest.mark.parametrize("empty", ["tools/fresh", "tools/fresh/deep"])
@@ -1728,17 +1861,19 @@ def _checker(root: Path, body: str) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("body", "words"),
+    ("body", "words", "timeout"),
     [
-        (None, "has no tools/check_commit_msg.py"),
-        ("import sys\nprint('it broke')\nsys.exit(2)\n", "exited 2: it broke"),
-        ("import time\ntime.sleep(60)\n", "could not run"),
+        (None, "has no tools/check_commit_msg.py", None),
+        ("import sys\nprint('it broke')\nsys.exit(2)\n", "exited 2: it broke", None),
+        ("import time\ntime.sleep(60)\n", "could not run", 2),
     ],
 )
 def test_a_message_check_that_cannot_answer_is_cannot_finish_not_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str | None, words: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str | None, words: str, timeout: int | None
 ) -> None:
-    monkeypatch.setattr(fs, "CHILD_TIMEOUT", 2)
+    # Only the case that waits on the timeout shortens it: a loaded machine can take over 2 s to start a Python.
+    if timeout is not None:
+        monkeypatch.setattr(fs, "CHILD_TIMEOUT", timeout)
     root = tmp_path / "repo"
     root.mkdir()
     if body is not None:

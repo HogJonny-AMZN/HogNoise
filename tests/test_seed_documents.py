@@ -208,6 +208,13 @@ def test_the_seeds_agree_on_the_journal_cadence_and_the_icebox_columns(made: Pat
     assert "a link to where it was said" in " ".join(idea.split())
 
 
+def test_a_made_repository_s_tickets_open_with_a_ticket_status(made: Path) -> None:
+    """#584: the seed ticket's State was free text, so every new repository began with a ticket-status warning."""
+    ctx = cd.load_context(made)
+    assert cd.ticket_status_warnings(ctx) == []
+    assert [str(f) for f in cd.run(ctx) if "ticket-status" in str(f)] == []
+
+
 def test_the_entry_file_points_at_both_ledgers_and_only_the_frameworks_is_locked(made: Path) -> None:
     agents = (made / "AGENTS.md").read_text(encoding="utf-8")
     assert "Docs/standards/failure-modes.md" in agents and "Docs/standards/failure-modes-project.md" in agents
@@ -493,3 +500,10 @@ def test_the_journals_readme_names_the_five_lines_and_says_when_the_older_form_e
     for name in INTENT_LINES:
         assert f"**{name}:**" in readme, name
     assert "journal_rules_from" in readme and "on or after" in readme
+
+
+def test_a_made_repositorys_readme_links_set_up_this_machine(made: Path) -> None:
+    readme = (made / "README.md").read_text(encoding="utf-8")
+    assert "](Docs/standards/tooling.md#set-up-this-machine)" in readme, "the README's quick start links no setup page"
+    tooling = (made / "Docs/standards/tooling.md").read_text(encoding="utf-8").splitlines()
+    assert "## Set up this machine" in tooling

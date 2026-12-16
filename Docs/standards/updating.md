@@ -1932,7 +1932,11 @@ And it **warns**, without failing:
    until its example ticket is ported.
 5. **Run `make hooks` once in each clone and worktree**, after the update merges: it makes the new pre-push guard
    executable and, where Git LFS is used, writes git-lfs's other three hooks and names them in the clone's
-   `info/exclude`. Do not commit those stubs. `make hooks-check` then names `lfs-pre-push-missing`,
+   `info/exclude`. Do not commit those stubs. In the clone that builds the update, run it on the update's branch as
+   soon as the update is checked out: what it writes is the clone's own, not the branch's, and until it has run
+   there `make doctor` names `lfs-hooks-missing` and the commit hook prints it as a note
+   ([#567](https://github.com/HogJonny-AMZN/ai-first-template/issues/567)). Every other clone and worktree runs it
+   after the update merges. `make hooks-check` then names `lfs-pre-push-missing`,
    `lfs-hooks-missing` or `pre-push-replaced` with its reason. A `pre-push` you merged by hand that runs
    `git lfs pre-push "$1" "$2"` is read as missing: restore the template's, which runs it for you.
 6. **If an agent of yours merges**, declare it as a `[[merge_policy]]` table (the glossary's **Merge policy**); until
@@ -1960,3 +1964,98 @@ And it **warns**, without failing:
   outside the journal folder, or one git's rename detection does not pair, as new; and since it dates a commit by its
   committer date, an amend, rebase or cherry-pick after midnight UTC warns of the sections it re-dates.
 - `make streams` reads `origin`'s default branch: in a clone with no `origin` it cannot run (exit 2) and says so.
+
+## 0.16.1: the findings from taking 0.16.0, and a faster managed suite
+
+0.16.1 is a patch on the owner's word: it fixes what repositories found taking 0.16.0, makes the managed tests start
+fewer processes and skip more of what the release already proved, has CI say how much of a leg's time limit it
+used, and says how to set up a machine for a clone, with a skill an agent follows. No check is stricter, so the gate names nothing it passed before; it adds no stage and no finding name, and one
+framework ledger entry, 62. It asks nothing by hand, and has six seeds to port. A repository on 0.15.5 or older
+takes 0.16.0's hand steps too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update.
+
+- **The managed tests start fewer processes** ([PR #557](https://github.com/HogJonny-AMZN/ai-first-template/pull/557)): each git repository a test needs is built once and copied,
+  about a third fewer processes, which costs most on Windows.
+- **Nineteen more test files say the release proved them** ([PR #563](https://github.com/HogJonny-AMZN/ai-first-template/pull/563), [PR #564](https://github.com/HogJonny-AMZN/ai-first-template/pull/564)), so they are skipped where their
+  tools and files are the locked release's. `testing.md` says which files may: a list, `SAY_PROVEN` in
+  `tests/test_pins.py`, held by a test. A made repository's own Windows leg runs them all (`FRAMEWORK_TESTS=all`);
+  the marks shorten local gates.
+- **`tools/leg_time.py`, a new tool** ([PR #562](https://github.com/HogJonny-AMZN/ai-first-template/pull/562)): it says how much of a CI leg's `timeout-minutes` the leg
+  used, as a warning from 80% of it, and never fails the leg. `ci.md` says how; the workflow steps that run it are
+  a seed (below).
+- **`remedied` and `request` work on a GitHub Enterprise origin** ([#565](https://github.com/HogJonny-AMZN/ai-first-template/issues/565), [PR #569](https://github.com/HogJonny-AMZN/ai-first-template/pull/569)): `review_policy.py`
+  passes the origin's own host to `gh`, and a host with no automated reviewer is could-not-tell (exit 2), never a
+  pass. `required_checks.py` gains `parse_forge_remote`; its `--apply` still refuses any host but github.com.
+- **`tier` sets aside what `make adapters` writes** ([#531](https://github.com/HogJonny-AMZN/ai-first-template/issues/531), [PR #569](https://github.com/HogJonny-AMZN/ai-first-template/pull/569)): a skills mirror equal to its source, and
+  the entries it generates in a harness's settings; a generated entry removed still counts. A version line is set
+  aside only when it is its file's only change ([#553](https://github.com/HogJonny-AMZN/ai-first-template/issues/553)). The definition of done's `none` row says both.
+- **The checkout tests see a forge's mirror of the checkout action** ([#566](https://github.com/HogJonny-AMZN/ai-first-template/issues/566), [PR #569](https://github.com/HogJonny-AMZN/ai-first-template/pull/569)), such as
+  `<owner>/checkout@`, where they knew only `actions/checkout@`.
+- **A Windows wait that gives up says what the process still listed is** ([#475](https://github.com/HogJonny-AMZN/ai-first-template/issues/475), [PR #572](https://github.com/HogJonny-AMZN/ai-first-template/pull/572)): running, exited
+  after the wait, or a reused id, by a new managed helper, `tests/process_watch.py`. It diagnoses; it does not
+  retry, and #475 stays open until a failure is read.
+- **On Windows, a write `init` makes is tried again while the file is held** ([#475](https://github.com/HogJonny-AMZN/ai-first-template/issues/475)'s part 1,
+  [PR #582](https://github.com/HogJonny-AMZN/ai-first-template/pull/582)): `write_atomic`, which `--update` and `init adopt` use too, tries a rename refused
+  with `PermissionError` up to five times in under a second, whether the new file or the one it replaces is held;
+  a likely cause is an indexer or an antivirus scan holding it for a moment. A lasting refusal, such as a read-only
+  file, now takes that second before the same error. Off Windows, for any other error, and for a file written only if
+  it is new, the first refusal is raised as before. The other tools' own writes are not tried again.
+- **A write that fails says why** ([#585](https://github.com/HogJonny-AMZN/ai-first-template/issues/585)): when `write_atomic`'s
+  rename failed over a read-only file, removing its temporary file failed too on Windows, and that second error
+  hid the first and left an `.init-tmp` behind. After a failed write the temporary file is removed whatever its
+  mode, and a removal that still fails (the file held) is a warning, never the error raised. After a write that
+  succeeded, a temporary file that cannot be removed still fails the write, as before, and `--update`'s rollback
+  removes it.
+- **`--update`'s rollback removes a new file whose write failed after it was in place**
+  ([#588](https://github.com/HogJonny-AMZN/ai-first-template/issues/588)): such a file, a seed most likely, was left
+  behind while the rollback said `nothing left behind`. `write_atomic` now raises `PublishedError`, an `OSError`,
+  for that one failure, and the rollback removes such a file only then: a file someone made at that path meanwhile
+  is left as it is.
+- **A board kept as one page no longer fails a managed test**
+  ([#591](https://github.com/HogJonny-AMZN/ai-first-template/issues/591)):
+  `tests/test_check_docs.py::test_the_board_readme_s_example_ticket_passes_where_it_stopped` read the board folder's
+  README with no guard, so it failed where there is no `Docs/plan/board/` folder, though 0.16.0's notes said it bit
+  only where the board is ticket files. It is now skipped there, with its reason shown. If you marked it to be
+  skipped or expected to fail meanwhile, remove the mark with this update: a strict `xfail` will not fail to remind
+  you, because pytest reports the test as skipped once it skips.
+- **A machine is set up from one page** ([PR #593](https://github.com/HogJonny-AMZN/ai-first-template/pull/593)): `tooling.md` gains *Set up this machine*, from
+  installing `uv` to a doctor that exits 0 and the venv seen active, and a new skill, `set-up-this-machine`,
+  is that page as an agent's procedure. `AGENTS.md` gains a paragraph: in a session a person opened, where a
+  `uv` command is not found or the root has no `.venv`, the agent follows the skill before other work. The
+  glossary's row and the README's quick start are seeds (below).
+- **Framework ledger entry 62, *A mutation that a narrower output rounds away*** ([#555](https://github.com/HogJonny-AMZN/ai-first-template/issues/555), [PR #572](https://github.com/HogJonny-AMZN/ai-first-template/pull/572)), with its
+  trigger row.
+- **Wording** ([#567](https://github.com/HogJonny-AMZN/ai-first-template/issues/567), [PR #569](https://github.com/HogJonny-AMZN/ai-first-template/pull/569)): 0.16.0's step 5 says `make hooks` may run on the update's own
+  branch as soon as it is checked out, and that `make doctor` names `lfs-hooks-missing` until it has.
+
+**If the gate names something it passed before.** It should not: no check is stricter. If one does, it is a fault
+of the release; open an issue with the finding.
+
+**Seeds it fixed.** An update never rewrites a seed, so these reach you only if you port them:
+
+- `.github/workflows/ci.yml`: in the `check` job, a first step, *Start the clock* (`shell: bash`, writing
+  `LEG_STARTED=$(date +%s)` to `$GITHUB_ENV`), and a last, *Time against the limit*
+  (`if: ${{ !cancelled() }}`, running `uv run --no-sync python tools/leg_time.py --limit-minutes 25`). The number
+  is the job's `timeout-minutes`: if yours is not 25, write yours, and change the two together from then on. Take
+  the steps from the release's copy under `payload/` at the tag `v0.16.1`.
+- `apps/your-project-name/pyproject.toml` and `packages/python/your-project-name-core/pyproject.toml`, under
+  your own names: the build backend's pin is `uv_build>=0.13.14,<0.14`.
+- `pyproject.toml` and `uv.lock`: `ruff>=0.17.7`; run `uv lock` after changing the first.
+- `Docs/plan/board/<the day the repository was made>-first-idea.md` ([#584](https://github.com/HogJonny-AMZN/ai-first-template/issues/584)), the example Icebox
+  ticket, if you still have it: its `State` now reads `Draft: an example, proposed and not approved` (or write
+  `Dropped`, as its text says, once the board has a real ticket). It opened with `Iceboxed`, which is not a ticket status, from before 0.16.0, so
+  every repository that kept it has had the `ticket-status` warning for it since 0.16.0; `uv run python tools/check_docs.py
+  --ticket-status-list` lists every ticket still in free text.
+- `Docs/glossary.md` ([PR #593](https://github.com/HogJonny-AMZN/ai-first-template/pull/593)): a row, **Machine setup**, beside **Doctor**. Take it from the
+  release's copy under `payload/` at the tag `v0.16.1`.
+- `README.md` ([PR #593](https://github.com/HogJonny-AMZN/ai-first-template/pull/593)): a *Quick start* in place of the paragraph that pointed at `tooling.md`'s
+  *What a machine needs*, linking *Set up this machine*. Port it if your README still has that paragraph.
+
+1. **Take 0.16.1.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*).
+2. **Port the seeds** above if you keep them as the template does, then sync as your CI syncs, extras included:
+   the `ruff` seed changes the lock.
+3. **Check it.** Commit the branch's journal entry with the seeds you ported, as `--update`'s closing lines say
+   ("commit the entry with your repairs"); until then the `docs` stage names `journal-branch`. Then `make check` passes, and `--upstream` says `lock is current: 0.16.1 locked` (once
+   the `v0.16.1` tag exists; before it, `lock is ahead`).

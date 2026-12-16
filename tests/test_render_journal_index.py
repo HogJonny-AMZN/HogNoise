@@ -23,6 +23,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check_docs as cd  # noqa: E402
 import render_journal_index as rji  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_render_journal_index.py", "tests/test_log_setup.py", "framework-manifest.toml")
 
 TOOL = ROOT / "tools" / "render_journal_index.py"
 GIT = shutil.which("git")

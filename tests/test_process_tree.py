@@ -26,9 +26,15 @@ sys.path.insert(0, str(ROOT / "tools"))
 import check_docs as cd  # noqa: E402
 import framework_sync as fs  # noqa: E402
 import process_tree as pt  # noqa: E402
+import process_watch as pw  # noqa: E402
 import records_only as ro  # noqa: E402
 import render_streams as rs  # noqa: E402
 import required_checks as rc  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_process_tree.py", "tests/process_watch.py")
 
 #: Seconds before each runner's limit ends the child: room for its set-up under a loaded run (two Python starts in
 #: a row, under 3 s seen with every core busy), with the grandchild's own time to live far beyond it.
@@ -59,19 +65,21 @@ def _alive_posix(pid: int) -> bool:
         return True
 
 
-def _left(pids: list[int]) -> list[int]:
-    """``pids`` still running after up to 10 s; each is then ended, so a failed run leaves nothing behind."""
+def _left(pids: list[int], ended: float) -> list[str]:
+    """What each of ``pids`` still running after up to 10 s is (``process_watch.describe``, on Windows; ``ended``
+    is when its tree was ended); each is then ended, so a failed run leaves nothing behind."""
     for _ in range(100):
         left = _running(pids)
         if not left:
             return []
         time.sleep(0.1)
+    said = [pw.describe(pid, ended) if os.name == "nt" else str(pid) for pid in left]
     for pid in left:
         if os.name == "nt":
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True, check=False)
         else:
             os.kill(pid, 9)
-    return left
+    return said
 
 
 def _required_checks(argv: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,9 +131,10 @@ def test_a_timeout_ends_a_grandchild_whose_parent_already_exited(
     )
     began = time.monotonic()
     RUNNERS[runner]([sys.executable, "-c", child], monkeypatch)
+    ended = time.time()
     assert time.monotonic() - began < 60
     assert note.exists(), f"the helper had not started the grandchild in {LIMIT} s: the run was too slow"
-    assert _left([int(note.read_text())]) == []
+    assert _left([int(note.read_text())], ended) == []
 
 
 @pytest.mark.skipif(os.name != "nt", reason="the job, and the start that waits for it, are Windows'")
@@ -271,6 +280,7 @@ def test_a_timeout_ends_grandchildren_started_while_the_tree_is_ended(tmp_path: 
     )
     with pytest.raises(subprocess.TimeoutExpired):
         rc.run_ended([sys.executable, "-c", child], input=None, timeout=2, env=dict(os.environ))
+    ended = time.time()
     pids = [int(x) for x in note.read_text().split()]
     assert pids, "the child started no grandchild in 2 s: the run was too slow"
-    assert _left(pids) == []
+    assert _left(pids, ended) == []

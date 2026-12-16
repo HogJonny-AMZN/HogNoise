@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import check  # noqa: E402
+from pins import pins  # noqa: E402
 
 MAKEFILE = ROOT / "Makefile"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
@@ -767,6 +768,87 @@ def test_the_stage_table_in_the_tooling_standard_is_the_check_runners_stage_list
     assert rows == runner
 
 
+# ---- the page a fresh machine is set up from (the machine-setup spec, *The page*)
+TOOLING = ROOT / "Docs" / "standards" / "tooling.md"
+SETUP_HEADING = "## Set up this machine"
+#: What the section holds word for word: the install lines, the venv's proof, the activation scripts, the execution
+#: policy's line and the doctor's command.
+SETUP_FIXED_PARTS = (
+    'powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"',
+    "curl -LsSf https://astral.sh/uv/install.sh | sh",
+    "uv run python -m site",
+    r".venv\Scripts\activate.ps1",
+    r".venv\Scripts\activate.bat",
+    "Set-ExecutionPolicy -Scope Process Bypass",
+    "uv run python tools/doctor.py",
+)
+
+
+def _section(lines: list[str], heading: str) -> list[str]:
+    """The lines after the line ``heading``, up to the next ``## `` heading."""
+    start = lines.index(heading) + 1
+    end = next((i for i in range(start, len(lines)) if lines[i].startswith("## ")), len(lines))
+    return lines[start:end]
+
+
+def _flat(lines: list[str]) -> str:
+    """The lines as one text, each run of white space one space: a wrapped line reads as the sentence it is."""
+    return re.sub(r"\s+", " ", " ".join(lines))
+
+
+@pins("Docs/standards/tooling.md")
+def test_set_up_this_machine_has_six_steps_and_its_fixed_parts() -> None:
+    lines = TOOLING.read_text(encoding="utf-8").splitlines()
+    headings = [line for line in lines if line.startswith("## ")]
+    assert SETUP_HEADING in headings, "tooling.md has no section to set up a machine from"
+    at = headings.index(SETUP_HEADING)
+    assert headings.index("## What a machine needs") < at < headings.index("## The check runner and its stages")
+    section = _section(lines, SETUP_HEADING)
+    steps = [found[1] for line in section if (found := re.match(r"(\d+)\. ", line))]
+    assert steps == ["1", "2", "3", "4", "5", "6"]
+    body = _flat(section).replace("\\|", "|")  # a table cell writes the pipe escaped
+    for part in SETUP_FIXED_PARTS:
+        assert part in body, part
+
+
+@pins("Docs/standards/tooling.md")
+def test_what_a_machine_needs_points_to_set_up_this_machine() -> None:
+    needs = _flat(_section(TOOLING.read_text(encoding="utf-8").splitlines(), "## What a machine needs"))
+    assert "[Set up this machine](#set-up-this-machine)" in needs
+    assert "Then, once per clone: `uv sync`" not in needs
+
+
+@pins("Docs/standards/tooling.md")
+def test_step_4_says_what_site_prints() -> None:
+    """``-m site`` prints reprs, so a Windows path shows its backslashes doubled (the deliberate review's probe)."""
+    setup = _flat(_section(TOOLING.read_text(encoding="utf-8").splitlines(), SETUP_HEADING))
+    assert "backslashes doubled" in setup, "step 4 shows a path -m site does not print"
+    assert "python3.13" not in setup, "step 4 names a Python version that moves with .python-version"
+
+
+@pins("Docs/standards/tooling.md")
+def test_the_venvs_prompt_is_named_for_the_folder_not_the_project() -> None:
+    """``uv`` names the venv after its folder: the trial's clone showed ``(clone-ps)`` (the machine-setup build)."""
+    setup = _flat(_section(TOOLING.read_text(encoding="utf-8").splitlines(), SETUP_HEADING))
+    assert "the name of the repository's folder" in setup, "step 6 does not say what the prompt is named for"
+    assert "the project's name in brackets" not in setup
+
+
+@pins("Docs/standards/tooling.md")
+def test_the_editor_section_gives_the_setting_that_holds_before_the_stop() -> None:
+    """Stopping the editor's Ruff server does not hold: the extension starts another (the machine-setup build)."""
+    editor = _flat(
+        _section(TOOLING.read_text(encoding="utf-8").splitlines(), "## An editor holding a tool open (Windows)")
+    )
+    setting_line = '`"ruff.importStrategy": "useBundled"`'
+    assert setting_line in editor, "the editor section does not give the setting that keeps the lock off"
+    setting = editor.index(setting_line)
+    assert "user settings" in editor
+    assert "*Ruff: Restart Server*" in editor
+    assert setting < editor.index("*Ruff: Stop Server*")
+    assert "Either stop the server" not in editor
+
+
 # ---- the workflow follows the project's own default branch
 @pytest.mark.skipif(
     (ROOT / "project.json").exists(),
@@ -803,7 +885,12 @@ def test_the_workflow_runs_on_pushes_to_the_projects_own_default_branch(tmp_path
 # ---- the commits job: a CI check that is not a stage; the other step that is none, Records only, decides and
 # judges nothing (Docs/standards/ci.md)
 def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
-    job = _job(WORKFLOW.read_text(encoding="utf-8"), "commits")
+    _holds_the_commits_job(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def _holds_the_commits_job(workflow: str) -> None:
+    """The commits job of ``workflow``'s text, held to what the test above asserts of it."""
+    job = _job(workflow, "commits")
     assert "if: github.event_name == 'pull_request'" in job
     assert "fetch-depth: 0" in job  # both ends of the range
     assert "BASE: ${{ github.event.pull_request.base.sha }}" in job
@@ -827,7 +914,7 @@ def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     assert """jq -er 'if type == "object" and has("body") then (.body // "") else error("no body field") end'""" in read
     # The step that runs the pull request's code finds no token in the checkout's git config either (#523).
     checkout = job.split("- name:")[0]  # the checkout, the job's first step, has no name
-    assert "uses: actions/checkout@" in checkout and "persist-credentials: false" in checkout
+    assert CHECKOUT_USES.search(checkout) and "persist-credentials: false" in checkout
     want = (
         'uv run --no-sync python tools/check_commit_msg.py --range "$BASE..$HEAD" --opened-by "$OPENED_BY" '
         '--pr-body "$RUNNER_TEMP/pr-body.md"'
@@ -836,9 +923,15 @@ def test_the_workflow_checks_every_commit_of_a_pull_request() -> None:
     assert not [c for c in commands if "${{" in c], "an expression in a run line runs text an author controls"
 
 
+#: A checkout step's ``uses``: the action ``checkout`` under any owner, ``actions/checkout`` on github.com or
+#: a forge's mirror of it under its own owner (#566).
+CHECKOUT_USES = re.compile(r"uses: [\w.-]+/checkout@")
+
+
 def _checkouts(text: str) -> list[str]:
-    """Each ``actions/checkout`` step of a workflow, from its ``- `` line to the next step or the end of the job,
-    whichever key the step is written with first (``- uses:`` or ``- name:``); a commented-out line is not a step."""
+    """Each checkout step (``CHECKOUT_USES``) of a workflow, from its ``- `` line to the next step or the end of the
+    job, whichever key the step is written with first (``- uses:`` or ``- name:``); a commented-out line is not a
+    step."""
     lines = text.splitlines()
     found: list[str] = []
     for i, line in enumerate(lines):
@@ -852,7 +945,7 @@ def _checkouts(text: str) -> list[str]:
             body.append(after)
         # the step's own uses key: on its dash line, or on a line at its keys' indent (indent + 2), never deeper
         keys = [line[indent + 2 :]] + [b[indent + 2 :] for b in body[1:] if len(b) - len(b.lstrip()) == indent + 2]
-        if any(key.startswith("uses: actions/checkout@") for key in keys):
+        if any(CHECKOUT_USES.match(key) for key in keys):
             found.append("\n".join(body))
     return found
 
@@ -925,6 +1018,29 @@ def test_the_checkout_reader_sees_each_step_and_a_missing_setting() -> None:
     assert "persist-credentials" not in steps[0]  # the next step's text is not the checkout's
     assert "persist-credentials: false" in steps[1]
     assert steps[2].startswith("      - name: Check out") and "persist-credentials" not in steps[2]
+
+
+def test_the_checkout_reader_sees_a_forge_s_mirror_of_the_checkout_action() -> None:
+    """A forge that mirrors github.com's actions under its own owner names the checkout ``<owner>/checkout``: it is
+    the same action, writes the same token, and is held the same way. A step of another name is not a checkout."""
+    text = (
+        "jobs:\n  a:\n    steps:\n      - uses: mirror/checkout@v7\n        with:\n          fetch-depth: 0\n"
+        "  b:\n    steps:\n      - uses: mirror/checkout@v7\n        with:\n          persist-credentials: false\n"
+        "      - uses: mirror/checkout-cache@v1\n"
+    )
+    assert len(_checkouts(text)) == 2
+    assert [s.splitlines()[0].strip() for s in checkouts_keeping_the_token(text, made=False)] == [
+        "- uses: mirror/checkout@v7"
+    ]
+    assert CHECKOUT_USES.search("      - uses: mirror/checkout@v7\n")
+    assert not CHECKOUT_USES.search("      - uses: mirror/checkout-cache@v1\n")
+
+
+def test_the_commits_job_s_checkout_is_found_under_a_forge_s_mirror() -> None:
+    """#566: the commits job's checkout, written as a forge's mirror of the action, is still the checkout."""
+    mirrored, count = CHECKOUT_USES.subn("uses: mirror/checkout@", WORKFLOW.read_text(encoding="utf-8"))
+    assert count, "no checkout found: the reader no longer matches the workflow"
+    _holds_the_commits_job(mirrored)
 
 
 def _posix_bash() -> str | None:

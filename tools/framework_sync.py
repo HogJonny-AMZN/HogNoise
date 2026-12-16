@@ -1664,7 +1664,14 @@ def _write(plan: UpdatePlan, root: Path, written: _Written) -> list[str]:
                 written.created.append(parent.as_posix() + "/")
             elif parent != Path(".") and (root / parent).is_dir() and not any((root / parent).iterdir()):
                 written.empty.append(root / parent)
-        ini.write_atomic(dest, source.read_bytes(), create_only=rel in plan.seeds, executable=rel in plan.executable)
+        try:
+            ini.write_atomic(
+                dest, source.read_bytes(), create_only=rel in plan.seeds, executable=rel in plan.executable
+            )
+        except ini.PublishedError:  # the file is the run's, then the write failed (#588); after any other, it is not
+            if not existed:
+                written.created.append(rel)
+            raise
         if not existed:
             written.created.append(rel)
         _LOGGER.debug(f"wrote {rel}" + (" (a seed)" if rel in plan.seeds else ""))

@@ -20,10 +20,20 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
+import git_upstream as gu  # noqa: E402
 import init as ini  # noqa: E402
 import review_policy as rp  # noqa: E402
-from pins import pins  # noqa: E402
+from pins import pins, proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven(
+    "tests/test_review_policy.py",
+    "tests/git_upstream.py",
+    ".agents/skills/deliberate-review/references/rubric.md",
+)
 
 
 # --------------------------------------------------------------------------- real git, in tmp_path
@@ -31,8 +41,11 @@ def git(repo: Path, *args: str) -> str:
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
     identity = ["-c", "user.name=Test Person", "-c", "user.email=test@example.org", "-c", "commit.gpgsign=false"]
+    # automatic maintenance off: a commit can leave a detached ``git maintenance run --auto`` holding a lock in
+    # ``.git`` after it returns, and ``gu.Shapes`` copies the folder (issue 545)
+    quiet = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
     done = subprocess.run(
-        ["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.hooksPath=", *identity, *args],
+        ["git", "-C", str(repo), "-c", "core.autocrlf=false", "-c", "core.hooksPath=", *quiet, *identity, *args],
         capture_output=True,
         text=True,
         env=env,
@@ -56,15 +69,43 @@ def lines(n: int, word: str = "x") -> str:
     return "".join(f"{word}{i} = {i}\n" for i in range(n))
 
 
-def commit(repo: Path, message: str = "change") -> str:
+def commit(repo: Path, message: str = "change") -> None:
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "--allow-empty", "-m", message)
+
+
+def commit_sha(repo: Path, message: str = "change") -> str:
+    """``commit``, and the new commit's sha: one more git process, so only where a test reads it."""
+    commit(repo, message)
     return git(repo, "rev-parse", "HEAD")
 
 
+@pytest.fixture(scope="module")
+def shapes(tmp_path_factory: pytest.TempPathFactory) -> gu.Shapes:
+    """The repositories the fixtures below start from, built once a module in pytest's own folder and copied per
+    test: each is several git processes, and on Windows a process costs tens of milliseconds."""
+    return gu.Shapes(tmp_path_factory.mktemp("shapes"))
+
+
+def _shaped(tmp_path: Path, shapes: gu.Shapes, key: str, *steps) -> Path:
+    """A copy, in ``tmp_path/repo``, of the repository ``_first`` makes with ``steps`` then run on it in order."""
+
+    def build(folder: Path) -> None:
+        made = _first(folder / "repo")
+        for step in steps:
+            step(made)
+
+    shapes.copy(key, build, tmp_path)
+    return tmp_path / "repo"
+
+
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
-    made = tmp_path / "repo"
+def repo(tmp_path: Path, shapes: gu.Shapes) -> Path:
+    return _shaped(tmp_path, shapes, "repo")
+
+
+def _first(made: Path) -> Path:
+    """A repository with ``project.json`` and ``src/keep.py`` committed on ``main``, on a branch ``work`` from it."""
     made.mkdir()
     git(made, "init", "-q", "-b", "main")
     project = {
@@ -102,7 +143,7 @@ def test_the_base_is_resolved_and_an_empty_change_is_none(repo: Path) -> None:
 def test_base_and_head_from_the_environment(repo: Path) -> None:
     base = git(repo, "rev-parse", "main")
     write(repo, "src/a.py", lines(5))
-    head = commit(repo)
+    head = commit_sha(repo)
     write(repo, "src/later.py", lines(500))  # after HEAD: not read
     commit(repo)
     assert tier_env(repo, {"BASE": base, "HEAD": head}) == (0, "ordinary: 5 changed lines of code")
@@ -187,7 +228,7 @@ def test_a_clean_tree_says_nothing_on_stderr_and_ignored_files_are_not_work(repo
 def test_commits_named_in_the_environment_are_not_warned_of_a_dirty_tree(repo: Path, capsys) -> None:
     base = git(repo, "rev-parse", "main")
     write(repo, "src/a.py", lines(5))
-    head = commit(repo)
+    head = commit_sha(repo)
     write(repo, "src/keep.py", "keep = 2\n")  # the answer is about BASE..HEAD, not this checkout
     assert rp.main(["tier", "--root", str(repo)], environ={"BASE": base, "HEAD": head}) == 0
     assert capsys.readouterr() == ("ordinary: 5 changed lines of code\n", "")
@@ -314,7 +355,7 @@ def test_a_submodule_or_a_symbolic_link_changed_counts_one_and_one(repo: Path, m
     if mode == "120000":
         first, second = blob(repo, "target-a"), blob(repo, "target-b")
     else:
-        second = commit(repo, "another commit to point at")
+        second = commit_sha(repo, "another commit to point at")
     git(repo, "switch", "-q", "main")
     git(repo, "update-index", "--add", "--cacheinfo", f"{mode},{first},vendor/x")
     git(repo, "commit", "-q", "-m", "add")
@@ -452,8 +493,12 @@ def lock_of(files: dict[str, str], version: str) -> str:
 
 
 @pytest.fixture
-def made(repo: Path) -> Path:
+def made(tmp_path: Path, shapes: gu.Shapes) -> Path:
     """A repository made from the template at 1.0.0, with a managed tool in its lock."""
+    return _shaped(tmp_path, shapes, "made", _made)
+
+
+def _made(repo: Path) -> Path:
     git(repo, "switch", "-q", "main")
     files = {"tools/m.py": lines(10), "tools/gone.py": lines(4)}
     for path, text in files.items():
@@ -529,8 +574,12 @@ def test_an_update_with_no_lock_sets_nothing_aside_by_rule_5(made: Path) -> None
 
 
 @pytest.fixture
-def template(repo: Path) -> Path:
+def template(tmp_path: Path, shapes: gu.Shapes) -> Path:
     """The template itself: a payload and its rendered copy at the root."""
+    return _shaped(tmp_path, shapes, "template", _template)
+
+
+def _template(repo: Path) -> Path:
     git(repo, "switch", "-q", "main")
     write(repo, "payload/framework-manifest.toml", MANIFEST)
     write(repo, "payload/framework.toml", '[framework]\ntemplate_version = "1.0.0"\n')
@@ -564,6 +613,180 @@ def test_a_release_s_version_lines_are_none(template: Path) -> None:
     assert tier(template) == (0, "none: no code changed by hand")
 
 
+def test_a_release_s_version_beside_another_key_counts_the_whole_file(template: Path) -> None:
+    """#553, taken the issue's second way: a version line is set aside only when it is the file's only change.
+    Beside another key the file counts as git counts it, the version's two lines with the key's one."""
+    write(template, "framework.toml", '[framework]\ntemplate_version = "1.0.1"\nupstream = "acme/t"\n')
+    commit(template)
+    assert tier(template) == (0, "ordinary: 3 changed lines of code")
+
+
+def test_another_key_with_no_version_moved_counts_as_git_counts_it(template: Path) -> None:
+    write(template, "framework.toml", '[framework]\ntemplate_version = "1.0.0"\nupstream = "acme/t"\n')
+    commit(template)
+    assert tier(template) == (0, "ordinary: 1 changed lines of code")
+
+
+def test_outside_the_template_a_framework_toml_counts_its_version_lines(repo: Path) -> None:
+    """The release's version lines are set aside in the template only; a made repository's bump is rule 5's."""
+    write(repo, "framework.toml", '[framework]\ntemplate_version = "1.0.0"\n')
+    commit(repo, "base")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "work")
+    git(repo, "switch", "-q", "work")
+    write(repo, "framework.toml", '[framework]\ntemplate_version = "1.0.1"\nupstream = "acme/t"\n')
+    commit(repo)
+    assert tier(repo) == (0, "ordinary: 3 changed lines of code")
+
+
+# --------------------------------------------------------------------------- what make adapters writes (issue 531)
+DENIES = [
+    f"{tool}({command})"
+    for tool in ("Bash", "PowerShell")
+    for command in ("gh pr merge *", "git push *--force*", "git push -f*", "git push * -f*", "git push * +*")
+]
+
+
+def settings(**more: object) -> str:
+    return json.dumps(more, indent=2) + "\n"
+
+
+@pytest.mark.parametrize(("shape", "folder"), [("repo", ""), ("template", ""), ("template", "payload/")])
+def test_the_adapters_denies_in_a_new_settings_file_are_none(
+    request: pytest.FixtureRequest, shape: str, folder: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    repo = request.getfixturevalue(shape)  # the payload's own settings are generated only in the template
+    caplog.set_level("INFO", logger="tools.review_policy")
+    write(repo, f"{folder}.claude/settings.json", settings(permissions={"deny": DENIES}))
+    commit(repo)
+    assert tier(repo, "-v") == (0, "none: no code changed by hand")
+    assert f"{folder}.claude/settings.json: what make adapters writes" in caplog.text
+
+
+def test_the_adapters_denies_added_to_a_project_s_own_settings_are_none(repo: Path) -> None:
+    own = {"permissions": {"allow": ["Bash(make check)"], "deny": ["Bash(rm -rf *)"]}, "hooks": {}}
+    write(repo, ".claude/settings.json", settings(**own))
+    commit(repo, "base")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "work")
+    git(repo, "switch", "-q", "work")
+    own["permissions"]["deny"] = ["Bash(rm -rf *)", *DENIES]
+    write(repo, ".claude/settings.json", settings(**own))
+    commit(repo)
+    assert tier(repo) == (0, "none: no code changed by hand")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        {"permissions": {"deny": [*DENIES, "Bash(curl *)"]}},  # a deny of the project's own
+        {"permissions": {"deny": DENIES, "allow": ["Bash(*)"]}},  # an allow written by hand
+        {"permissions": {"deny": DENIES}, "hooks": {"PreToolUse": []}},
+    ],
+)
+def test_a_settings_file_changed_beyond_the_adapters_denies_is_counted(repo: Path, data: dict) -> None:
+    """The file is the project's as well: only the denies ``make adapters`` writes are set aside (P-72: an allow
+    the author writes is not excused by sitting beside them)."""
+    write(repo, ".claude/settings.json", settings(**data))
+    commit(repo)
+    code, said = tier(repo)
+    assert code == 0 and said.startswith("ordinary: "), said
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "{not json\n",
+        "[]\n",
+        '{"permissions": []}\n',
+        '{"permissions": {"deny": 1}}\n',
+        # round 2 of the 0.16.1 review: a deny that is not a string is not one make adapters writes, and an
+        # unhashable one stopped the tier with a TypeError
+        '{"permissions": {"deny": [{"a": 1}]}}\n',
+        '{"permissions": {"deny": [["x"]]}}\n',
+        '{"context": {"fileName": [{"a": 1}]}}\n',
+    ],
+)
+@pytest.mark.parametrize("path", [".claude/settings.json", ".gemini/settings.json"])
+def test_a_settings_file_that_is_not_the_shape_it_takes_is_counted(repo: Path, text: str, path: str) -> None:
+    write(repo, path, text)
+    commit(repo)
+    code, said = tier(repo)
+    assert code == 0 and said.startswith("ordinary: "), said
+
+
+@pytest.mark.parametrize("path", [".claude/settings.json", ".gemini/settings.json"])
+def test_a_settings_file_nested_past_the_recursion_limit_is_counted(repo: Path, path: str) -> None:
+    """Round 2 of the 0.16.1 review: 600 levels parse, but copying or comparing them overflowed, uncaught."""
+    deep = '{"permissions": {"deny": []}, "x": ' + "[" * 600 + "]" * 600 + "}\n"
+    write(repo, path, deep)
+    commit(repo)
+    code, said = tier(repo)
+    assert code == 0 and said.startswith("ordinary: "), said
+
+
+@pytest.mark.parametrize(
+    ("path", "before", "after"),
+    [
+        (".claude/settings.json", {"permissions": {"deny": DENIES}}, {"permissions": {"deny": DENIES[1:]}}),
+        (
+            ".gemini/settings.json",
+            {"context": {"fileName": ["AGENTS.md", "GEMINI.md"]}},
+            {"context": {"fileName": ["GEMINI.md"]}},
+        ),
+    ],
+)
+def test_a_generated_entry_removed_by_hand_is_counted(repo: Path, path: str, before: dict, after: dict) -> None:
+    """Round 2 of the 0.16.1 review: make adapters adds what it generates; one taken away is a hand's work."""
+    write(repo, path, settings(**before))
+    commit(repo, "base")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "work")
+    git(repo, "switch", "-q", "work")
+    write(repo, path, settings(**after))
+    commit(repo)
+    code, said = tier(repo)
+    assert code == 0 and said.startswith("ordinary: "), said
+
+
+def test_the_gemini_settings_naming_agents_md_is_none_and_another_setting_is_counted(repo: Path) -> None:
+    write(repo, ".gemini/settings.json", settings(context={"fileName": ["AGENTS.md"]}))
+    commit(repo)
+    assert tier(repo) == (0, "none: no code changed by hand")
+    write(repo, ".gemini/settings.json", settings(context={"fileName": ["AGENTS.md"]}, theme="dark"))
+    commit(repo)
+    code, said = tier(repo)
+    assert code == 0 and said.startswith("ordinary: "), said
+
+
+def test_a_skills_mirror_equal_to_its_source_is_counted_once(repo: Path, caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level("INFO", logger="tools.review_policy")
+    write(repo, ".agents/skills/x/run.py", lines(3))
+    write(repo, ".claude/skills/x/run.py", lines(3))
+    commit(repo)
+    assert tier(repo, "-v") == (0, "ordinary: 3 changed lines of code")
+    assert ".claude/skills/x/run.py: what make adapters writes" in caplog.text
+
+
+def test_a_skills_mirror_that_differs_from_its_source_is_counted(repo: Path) -> None:
+    write(repo, ".agents/skills/x/run.py", lines(3))
+    write(repo, ".claude/skills/x/run.py", lines(4))
+    commit(repo)
+    assert tier(repo) == (0, "ordinary: 7 changed lines of code")
+
+
+def test_a_mirror_removed_with_its_source_is_counted_once(repo: Path) -> None:
+    write(repo, ".agents/skills/x/run.py", lines(3))
+    write(repo, ".claude/skills/x/run.py", lines(3))
+    commit(repo, "base")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "work")
+    git(repo, "switch", "-q", "work")
+    git(repo, "rm", "-q", "-r", ".agents/skills/x", ".claude/skills/x")
+    commit(repo)
+    assert tier(repo) == (0, "ordinary: 3 changed lines of code")
+
+
 # --------------------------------------------------------------------------- a fork takes a release (issue 505)
 def _versions(repo: Path, version: str) -> None:
     for path in ("payload/framework.toml", "framework.toml"):
@@ -572,9 +795,13 @@ def _versions(repo: Path, version: str) -> None:
 
 
 @pytest.fixture
-def fork(template: Path) -> Path:
+def fork(tmp_path: Path, shapes: gu.Shapes) -> Path:
     """A fork of the template at v1.0.0, with a file of its own; upstream, v1.1.0 adds a tool, changes one and
     removes one. The fork's branch has not taken v1.1.0 yet."""
+    return _shaped(tmp_path, shapes, "fork", _template, _fork)
+
+
+def _fork(template: Path) -> Path:
     git(template, "switch", "-q", "main")
     write(template, "payload/tools/kept.py", lines(5))
     write(template, "payload/tools/old.py", lines(5))
@@ -877,7 +1104,9 @@ def test_request_retries_a_read_once(tmp_path: Path) -> None:
         {"runs": [(1, "", "gh: Bad Gateway (HTTP 502)"), (1, "", "gh: Bad Gateway (HTTP 502)")]},
         {"runs": "{not json"},
         {"pr": json.dumps({"head": {"sha": "not-a-sha"}})},
-        {"origin": "https://gitlab.com/acme/widget.git\n"},
+        # A host gh does not know is asked, and gh's refusal is could-not-tell (#565: the host is the origin's)
+        {"origin": "https://gitlab.com/acme/widget.git\n", "pr": (1, "", "gh: Not Found (HTTP 404)")},
+        {"origin": "file:///srv/git/acme/widget.git\n"},
     ],
 )
 def test_request_could_not_tell_when_a_read_fails_or_is_malformed(tmp_path: Path, answers: dict) -> None:
@@ -890,6 +1119,130 @@ def test_request_could_not_tell_without_gh(tmp_path: Path) -> None:
     forge = Forge(pr=FileNotFoundError("gh"))
     code, out = go(tmp_path, forge, "request", "5")
     assert code == 2 and out[0].startswith("could not tell: ")
+
+
+# --------------------------------------------------------------------------- the origin's own host (issue 565)
+ENTERPRISE_ORIGINS = [
+    "https://ghe.example.com/acme/widget.git\n",
+    "https://someone@GHE.Example.com/acme/widget\n",
+    "git@ghe.example.com:acme/widget.git\n",
+    "ssh://git@ghe.example.com/acme/widget.git\n",
+]
+
+
+def _hosts(forge: Forge) -> set[str]:
+    """The ``--hostname`` of every gh call; a gh call without one is a test failure, since ``GH_HOST`` would pick."""
+    found = set()
+    for argv in forge.calls:
+        if argv[0] == "gh":
+            assert "--hostname" in argv, argv
+            found.add(argv[argv.index("--hostname") + 1])
+    return found
+
+
+@pytest.mark.parametrize("origin", ENTERPRISE_ORIGINS)
+def test_request_asks_the_forge_of_an_enterprise_origin_on_its_own_host(tmp_path: Path, origin: str) -> None:
+    forge = Forge(origin=origin, post=http(201, {"state": "PENDING"}))
+    assert go(tmp_path, forge, "request", "5") == (0, ["requested"])
+    assert _hosts(forge) == {"ghe.example.com"} and len(forge.sent("post")) == 1
+
+
+@pytest.mark.parametrize("origin", ENTERPRISE_ORIGINS)
+def test_remedied_reads_the_forge_of_an_enterprise_origin_on_its_own_host(tmp_path: Path, origin: str) -> None:
+    forge = Forge(origin=origin, pr=json.dumps({"body": body("Tier: none"), "head": {"sha": SHA}}), threads=page([]))
+    assert go(tmp_path, forge, "remedied", "5") == (0, ["remedied"])
+    assert _hosts(forge) == {"ghe.example.com"}
+
+
+def test_a_github_com_origin_is_still_read_on_github_com(tmp_path: Path) -> None:
+    forge = Forge(post=http(201))
+    assert go(tmp_path, forge, "request", "5") == (0, ["requested"])
+    assert _hosts(forge) == {"github.com"}
+
+
+def test_a_forge_with_no_automated_review_to_ask_is_could_not_tell_never_a_pass(tmp_path: Path) -> None:
+    """A host whose forge has no automated reviewer answers the request endpoint with 404: the request is not
+    a pass and not a refusal for quota; it says so, names the host, and is not sent again."""
+    forge = Forge(origin=ENTERPRISE_ORIGINS[0], post=http(404, {"message": "Not Found"}))
+    code, out = go(tmp_path, forge, "request", "5")
+    assert code == 2 and out[0].startswith("could not tell: ")
+    # a 404 is also a private repository answering a caller with no right to ask (round 2 of the 0.16.1 review)
+    assert "ghe.example.com" in out[0]
+    assert "no automated review to ask for here, or no right to ask for it (HTTP 404)" in out[0]
+    assert len(forge.sent("post")) == 1
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "",
+        "https://ghe.example.com:8443/acme/widget.git",  # a port
+        "ssh://git@ghe.example.com:2222/acme/widget.git",
+        "git@ghe.example.com:22:acme/widget.git",
+        "https://ghe.example.com/scm/acme/widget.git",  # an extra part in the path
+        "https://ghe.example.com/acme/widget/extra",
+        "https://ghe.example.com/acme",
+        "https://ghe.example.com/acme/widget.git.git",
+        "https://-ghe.example.com/acme/widget.git",  # a host gh would read as an option
+        "git@-ghe.example.com:acme/widget.git",
+        "ssh://git@--hostname=evil/acme/widget.git",
+        "git@--jq=.x:acme/widget.git",
+        "https://ghe_example.com/acme/widget.git",
+        "https://ghe..example.com/acme/widget.git",
+        "https://ghe.example.com./acme/widget.git",
+        "https://ghe.example.com/-acme/widget.git",  # a leading - in the owner or the name
+        "git@ghe.example.com:acme/-widget.git",
+        "git@ghe.example.com:acme/--jq=.x",
+        "https://ghe.example.com/acme/widget.git\nhttps://github.com/other/thing.git",
+        "http://ghe.example.com/acme/widget.git",
+        "file:///srv/git/acme/widget.git",
+        "/srv/git/acme/widget.git",
+        "https://ghe.example.com/acme/widget?x=1",
+    ],
+)
+@pytest.mark.parametrize("command", ["request", "remedied"])
+def test_an_origin_in_no_form_it_reads_is_could_not_tell_and_the_forge_is_not_asked(
+    tmp_path: Path, origin: str, command: str
+) -> None:
+    forge = Forge(origin=origin + "\n", post=http(201))
+    code, out = go(tmp_path, forge, command, "5")
+    assert code == 2 and out[0].startswith("could not tell: origin ")
+    assert all(argv[0] == "git" for argv in forge.calls)
+
+
+@pytest.mark.parametrize("command", ["request", "remedied"])
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"origin": (2, "", "error: No such remote 'origin'")},
+        {"origin": (0, "", "")},  # an exit zero with no answer
+        {"origin": subprocess.TimeoutExpired("git", 30)},
+        {"toplevel": (128, "", "fatal: not a git repository")},
+    ],
+)
+def test_an_origin_git_cannot_give_is_could_not_tell_and_the_forge_is_not_asked(
+    tmp_path: Path, answers: dict, command: str
+) -> None:
+    forge = Forge(origin=ENTERPRISE_ORIGINS[0], post=http(201))
+    forge.answers.update(answers)
+    out: list[str] = []
+    if "toplevel" not in answers:
+        forge.answers["toplevel"] = f"{tmp_path}\n"
+    code = rp.main([command, "5", "--root", str(tmp_path)], run=forge, environ={}, say=out.append)
+    assert code == 2 and out[0].startswith("could not tell: ")
+    assert all(argv[0] == "git" for argv in forge.calls)
+
+
+@pytest.mark.parametrize("origin", ENTERPRISE_ORIGINS)
+@pytest.mark.parametrize("read", ["pr", "threads"])
+def test_a_failed_read_from_an_enterprise_forge_is_could_not_tell_never_remedied(
+    tmp_path: Path, origin: str, read: str
+) -> None:
+    failed = (1, "", "gh: Bad Gateway (HTTP 502)")
+    answers = {"pr": json.dumps({"body": body("Tier: none"), "head": {"sha": SHA}}), "threads": page([]), read: failed}
+    forge = Forge(origin=origin, **answers)
+    code, out = go(tmp_path, forge, "remedied", "5")
+    assert code == 2 and out[0].startswith("could not tell: ") and "remedied" not in out
 
 
 # --------------------------------------------------------------------------- task 7: remedied
