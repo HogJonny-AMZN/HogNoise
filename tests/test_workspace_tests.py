@@ -14,6 +14,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pins import proven
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_workspace_tests.py")
+
 ROOT_MANIFEST = """[tool.pytest.ini_options]
 testpaths = ["apps/*/tests", "packages/*/*/tests"]
 addopts = "--import-mode=importlib"

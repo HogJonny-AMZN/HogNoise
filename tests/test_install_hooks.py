@@ -16,6 +16,17 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 
 import install_hooks as ih  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven(
+    "tests/test_install_hooks.py",
+    "tests/test_tooling.py",
+    ".githooks/pre-commit",
+    ".githooks/commit-msg",
+    ".githooks/pre-push",
+)
 
 
 def _git_repo(path: Path, *, hooks: bool = True) -> Path:

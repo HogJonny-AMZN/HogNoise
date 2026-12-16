@@ -53,6 +53,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -949,6 +950,37 @@ def quiet_runner(argv: list[str], cwd: Path) -> RunResult:
     return RunResult(done.returncode, (done.stdout or "") + (done.stderr or ""))
 
 
+# On Windows a rename fails with PermissionError while another process holds the new file or the one it replaces open
+# for a moment (an indexer, an antivirus scan), and succeeds a moment later (#475). A lasting refusal (a read-only
+# file, a directory) is tried again too, and raised after the last try. Elsewhere a PermissionError is a real refusal,
+# raised at once.
+_RETRY_REPLACE = os.name == "nt"
+_REPLACE_ATTEMPTS = 5
+_REPLACE_FIRST_WAIT = 0.05  # seconds, doubled after each refusal: at most 0.75 s of waiting in all
+_sleep = time.sleep
+
+
+def _replace(temp: Path, dest: Path) -> None:
+    """``os.replace``, tried again on Windows while the rename is refused with ``PermissionError``.
+
+    :raises PermissionError: the last refusal, after ``_REPLACE_ATTEMPTS`` tries; any other error at once.
+    """
+    wait = _REPLACE_FIRST_WAIT
+    for attempt in range(1, _REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(temp, dest)
+            return
+        except PermissionError as e:
+            if not _RETRY_REPLACE:
+                raise
+            if attempt == _REPLACE_ATTEMPTS:
+                _LOGGER.warning(f"rename to {dest} still refused after {attempt} tries; giving up: {e}")
+                raise
+            _LOGGER.debug(f"rename to {dest} refused ({e}); try {attempt + 1} of {_REPLACE_ATTEMPTS} in {wait:.2f} s")
+            _sleep(wait)
+            wait *= 2
+
+
 def _publish_new(temp: Path, dest: Path) -> None:
     """Give ``temp`` the name ``dest`` only if nothing has it, in one step: a hard link fails if the name exists (a file
     made since the plan, or a symlink to nowhere), where a check followed by a rename could be too late. Where hard
@@ -964,6 +996,8 @@ def _publish_new(temp: Path, dest: Path) -> None:
     except (OSError, NotImplementedError):
         if os.path.lexists(dest):
             raise FileExistsError(message) from None
+        # Never tried again: a refusal here most likely means a file appeared since the check and is held, and a
+        # retry would replace the file this function exists to keep.
         os.replace(temp, dest)
 
 
@@ -989,10 +1023,42 @@ def write_atomic(dest: Path, data: bytes, *, create_only: bool = False, executab
         else:
             if dest.exists():  # the old file's mode, and the executable bit when the release now asks for it
                 os.chmod(temp, stat.S_IMODE(dest.stat().st_mode) | (0o111 if executable else 0))
-            os.replace(temp, dest)
-    finally:
-        if temp.exists():
-            temp.unlink()
+            _replace(temp, dest)
+    except BaseException:
+        _remove_temporary(temp)
+        raise
+    # Written: the temporary file is gone, or is create_only's hard link to the new file. A removal that fails here
+    # fails the write, as before #585, so --update's rollback removes the run's temporary files, and says that the new
+    # file is in place, so the rollback removes that too (#588).
+    try:
+        temp.unlink(missing_ok=True)
+    except OSError as e:
+        raise PublishedError(f"{dest} is written, but its temporary file was not removed: {e}") from e
+
+
+class PublishedError(OSError):
+    """``write_atomic`` put the new file in place and then failed: its temporary file could not be removed (#588).
+
+    The only failure of ``write_atomic`` after which the file at ``dest`` is the one it wrote; after any other, a file
+    there is not its own, so a caller undoing a run removes it only on this one.
+    """
+
+
+def _remove_temporary(temp: Path) -> None:
+    """Remove ``write_atomic``'s temporary file after its write failed, never raising over that failure (#585).
+
+    It may have taken a read-only destination's mode, which Windows refuses to delete: when the removal is refused
+    its write bit is set and the removal tried once more. A removal that still fails is a warning, and the error
+    that failed the write stays the one raised.
+    """
+    try:
+        try:
+            temp.unlink(missing_ok=True)
+        except PermissionError:
+            os.chmod(temp, stat.S_IMODE(temp.stat().st_mode) | stat.S_IWRITE)
+            temp.unlink(missing_ok=True)
+    except OSError as e:
+        _LOGGER.warning(f"the temporary file {temp} could not be removed: {e}")
 
 
 def _record(target: Path, lines: list[str]) -> Path:

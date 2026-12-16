@@ -21,6 +21,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import framework_config as fc  # noqa: E402
 import records_only as ro  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_records_only.py")
 
 NUL = bytes([0])
 ID_A = "a" * 40

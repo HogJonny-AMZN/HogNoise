@@ -83,6 +83,7 @@ ALWAYS_SHIPPED = (
     "deliberate-review",
     "pick-up-where-it-stopped",
     "review-and-pr",
+    "set-up-this-machine",
     "think-it-through",
     "write-a-plan",
 )
@@ -714,6 +715,54 @@ def test_pick_up_where_it_stopped_names_the_brief_the_previous_holder_and_the_se
         "- <UTC day> <HH:MM> | @<new> | <status> | Picked up from @<old>.",
     ):
         assert phrase in skill, phrase
+
+
+@pins(".agents/skills/set-up-this-machine/SKILL.md")
+def test_set_up_this_machine_follows_the_page_and_holds_no_install_line() -> None:
+    path = SKILLS / "set-up-this-machine" / "SKILL.md"
+    assert path.is_file(), "the skill an agent follows to set up a machine is missing"
+    text = path.read_text(encoding="utf-8")
+    assert _frontmatter(text)["name"] == "set-up-this-machine"
+    body = " ".join(text.split("\n---\n", 1)[1].split())  # after the front matter, its lines joined
+    for phrase in ("tooling.md#set-up-this-machine", "Install only on the person's yes.", "Step 6 is the person's."):
+        assert phrase in body, phrase
+    for install_line in ("install.ps1", "install.sh"):  # the page's lines are the ones run; the skill copies none
+        assert install_line not in body, install_line
+
+
+@pins(".agents/skills/set-up-this-machine/SKILL.md")
+def test_set_up_this_machine_looks_in_the_installers_folder_before_installing() -> None:
+    """A ``uv`` installed before the shell started is not on its path: the trial's agent found one there (the build)."""
+    text = (SKILLS / "set-up-this-machine" / "SKILL.md").read_text(encoding="utf-8")
+    body = " ".join(text.split("\n---\n", 1)[1].split())
+    look = "look in the installer's folder"
+    assert look in body, "step 1 does not look for a uv the shell's path does not reach"
+    for phrase in ("`UV_INSTALL_DIR`", r"`%USERPROFILE%\.local\bin`", "`~/.local/bin`", "with no install"):
+        assert phrase in body, phrase
+    assert body.index(look) < body.index("Install only on the person's yes.")
+
+
+@pins(".agents/skills/set-up-this-machine/SKILL.md")
+def test_set_up_this_machine_gives_git_bash_the_folder_in_posix_form() -> None:
+    """Git Bash splits a ``C:\\...`` path entry at its colon: the deliberate review's probe (machine setup)."""
+    text = (SKILLS / "set-up-this-machine" / "SKILL.md").read_text(encoding="utf-8")
+    body = " ".join(text.split("\n---\n", 1)[1].split())
+    assert "Git Bash" in body, "the skill gives no path form for Git Bash on Windows"
+    for phrase in ('`cygpath -u "<folder>"`', "`$HOME/.local/bin`"):
+        assert phrase in body, phrase
+    step_1 = body.index("look in the installer's folder")
+    git_bash_folder = "in Git Bash, `$HOME/.local/bin`"  # step 1 is read first: it says so there too
+    assert git_bash_folder in body[step_1:], "step 1 does not give Git Bash its folder"
+    assert body.index(git_bash_folder, step_1) < body.index("Install only on the person's yes.")
+
+
+@pins("AGENTS.md")
+def test_agents_md_read_first_opens_with_the_machine_setup_paragraph() -> None:
+    lines = (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines()  # as written: the lead's ** is the point
+    read_first = lines.index("## Read first")
+    first_item = next(i for i in range(read_first, len(lines)) if lines[i].startswith("1. "))
+    leads = [i for i, line in enumerate(lines) if line.startswith("**A machine not set up for this repository.**")]
+    assert leads and read_first < leads[0] < first_item, "Read first does not open with the machine-setup paragraph"
 
 
 @pins("AGENTS.md")

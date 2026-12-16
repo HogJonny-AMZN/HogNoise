@@ -38,13 +38,13 @@ found on Windows and macOS) lacks. A project adds its own targets to the Makefil
 | `make` | Typing only | Run the recipe's one `uv` line (`make check` is `uv run python tools/check.py`) |
 | The forge's command line (`gh` on GitHub), signed in | Opening a pull request, reading its checks and reviews, `framework_sync.py --upstream` | The `review-and-pr` skill says what to do without it |
 
-Then, once per clone: `uv sync`, and `make hooks`. **`make doctor`** (`uv run python tools/doctor.py`) then says
-whether the machine is ready, one line each: git and its version; `uv` at the floor; the forge's command line signed
-in to the host of the `origin` remote; the hooks installed; the command line of each enabled harness; and each
-module's own checks. Each line is `PASS`, `WARN` (work can go on: no forge CLI, a harness run from an editor) or
-`FAIL` (it cannot: no git, `uv` below the floor, the hooks not installed, a module's check failing), and it exits 1
-on a `FAIL`. It changes nothing itself. A module, or an installed layer, declares its own checks as data in
-`framework.toml`:
+Then, once per clone, the steps in [Set up this machine](#set-up-this-machine), which end with `make doctor`.
+**`make doctor`** (`uv run python tools/doctor.py`) then says whether the machine is ready, one line each: git and its
+version; `uv` at the floor; the forge's command line signed in to the host of the `origin` remote; the hooks
+installed; the command line of each enabled harness; and each module's own checks. Each line is `PASS`, `WARN` (work
+can go on: no forge CLI, a harness run from an editor) or `FAIL` (it cannot: no git, `uv` below the floor, the hooks
+not installed, a module's check failing), and it exits 1 on a `FAIL`. It changes nothing itself. A module, or an
+installed layer, declares its own checks as data in `framework.toml`:
 
 ```toml
 [[doctor_check]]
@@ -63,6 +63,58 @@ collection.
 A fault that only the other one has (a file name it refuses, a path separator, a file held open) is found on that leg
 and nowhere else, so read both legs before saying a change works. A test of a case one platform cannot make is skipped
 on that platform with a reason, and every test beside it that makes the same case carries the same skip.
+
+## Set up this machine
+
+For a clone on a machine that has never worked in it, followed by a person or by an agent (the agent's procedure is
+the [set-up-this-machine](../../.agents/skills/set-up-this-machine/SKILL.md) skill). Each step that runs a command
+gives its `uv` line, and its `make` target in brackets where there is one.
+
+1. **Is `uv` here?** `uv --version`. A version at or above the floor in `pyproject.toml`'s
+   `[tool.uv] required-version`: go to step 3. Below it: `uv self update`, then step 3; when that says it cannot
+   update a `uv` a package manager installed, update it with that manager, or install a current `uv` beside it and put
+   it first on the path, as [What a machine needs](#what-a-machine-needs) says. Not found: step 2.
+2. **Install `uv`**, then open a new terminal and run `uv --version` again:
+
+   | System | Command |
+   | --- | --- |
+   | Windows, from PowerShell or cmd | `powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 \| iex"` |
+   | macOS and Linux | `curl -LsSf https://astral.sh/uv/install.sh \| sh` |
+
+   The installer is `uv`'s own, from its publisher. It puts `uv` in the user's `~/.local/bin` (on Windows,
+   `%USERPROFILE%\.local\bin`) and adds that to the path of terminals opened after it, not of the one it ran in. In VS
+   Code, a terminal opened from the editor may still not find it until the editor is restarted. Nothing it does needs
+   an administrator; taking it away is deleting `uv`, `uvx` and `uvw` from that folder (`uv`'s documentation,
+   *Uninstallation*).
+3. **Make the venv:** `uv sync` (`make sync`). It makes `.venv` in the repository's root from `uv.lock`, and downloads
+   the Python `.python-version` names when no installed one matches. On Windows, a sync that fails because a file in
+   `.venv\Scripts` is held open is [an editor holding a tool open](#an-editor-holding-a-tool-open-windows).
+4. **Prove `uv run` uses it:** `uv run python -m site`. Its `sys.path` list holds the root's `.venv` site-packages
+   folder: `.venv\Lib\site-packages` on Windows, printed with its backslashes doubled, as Python writes a string, and
+   `.venv/lib/python3.X/site-packages` elsewhere, for the version `.python-version` names. It is `-m site`, not
+   `python -c`, so an agent can run it past the repository's hook.
+5. **The hooks, then the doctor:** `uv run python tools/install_hooks.py` (`make hooks`), then
+   `uv run python tools/doctor.py` (`make doctor`). The machine is set up when the doctor exits 0: its last line says
+   `0 FAIL`.
+6. **See the venv, by eye** (the person's step). Working here never needs activation, since every command is
+   `uv run ...`; activating is how a person sees the venv, and how a tool that wants a plain `python` finds it.
+
+   | Shell | Activate | Which `python` |
+   | --- | --- | --- |
+   | PowerShell | `.venv\Scripts\activate.ps1` | `Get-Command python` |
+   | cmd | `.venv\Scripts\activate.bat` | `where python` (the first line) |
+   | Git Bash | `source .venv/Scripts/activate` | `which python` |
+   | macOS and Linux | `source .venv/bin/activate` | `which python` |
+
+   The prompt then starts with the name of the repository's folder in brackets (`uv` names the venv after the folder
+   it is in, so a clone into `my-clone` shows `(my-clone)`), and the `python` it names is inside `.venv`. `deactivate`
+   ends it. When PowerShell refuses the script ("running scripts is disabled on this system"),
+   `Set-ExecutionPolicy -Scope Process Bypass` lets it run in that terminal only, and changes nothing on the machine;
+   cmd has no such policy.
+
+   Then in VS Code, with its Python extension: *Python: Select Interpreter* from the command palette, and pick the one
+   in `.venv`. The status bar names it, and a terminal opened in the editor after that starts with the venv active.
+   Without the extension, the terminal's check is the check.
 
 ## The check runner and its stages
 
@@ -324,9 +376,14 @@ on either.
 `uv run` re-syncs the environment first, and on Windows a file another process holds open cannot be replaced. VS Code's
 Ruff extension runs the environment's own `ruff.exe` as its language server, so while the editor is open a re-sync that
 updates ruff fails (`failed to remove ... ruff.exe`, access denied), and every stage after it, the hooks and `make board`
-with it. Either stop the server (*Ruff: Stop Server* in the command palette) and run `uv sync`, or set the extension's
-`ruff.importStrategy` to `useBundled` so it never holds the environment's copy. `UV_NO_SYNC=1` skips the re-sync for one
-shell; it also reaches any repository a tool launches from that shell, so unset it before a proof that makes one.
+with it. The remedy is once per machine: add `"ruff.importStrategy": "useBundled"` to the editor's user settings
+(*Preferences: Open User Settings (JSON)*), then run *Ruff: Restart Server*, since the setting is read when the server
+starts. The extension then runs the Ruff it ships with and never holds an environment's copy, in every repository on
+the machine. Stopping the server (*Ruff: Stop Server*) does not hold: the extension starts another from the same file,
+sometimes before the next sync. The extension's Ruff moves with the extension and the gate's with `uv.lock`, so the
+two can format a line differently when one moves first; the gate's is the one that decides. `UV_NO_SYNC=1` skips the
+re-sync for one shell; it also reaches any repository a tool launches from that shell, so unset it before a proof that
+makes one.
 
 ## What is deliberately not here
 

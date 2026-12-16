@@ -21,6 +21,11 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import check_commit_msg as ccm  # noqa: E402
 import framework_config as fc  # noqa: E402
+from pins import proven  # noqa: E402
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_check_commit_msg.py")
 
 SIGNOFF = "Signed-off-by: Ada Example <ada@example.org>"
 
@@ -234,11 +239,24 @@ OWNER_ROW = fc.Person(login="ada", name="Ada Example", role="owner", emails=("ad
 MOON_SIGNOFF = "Signed-off-by: Moon Mulligan <moon@example.org>"
 
 
+def _framework_with(*people: fc.Person) -> str:
+    """The text of a ``framework.toml`` carrying ``people`` and the defaults for the rest. It is built here, never
+    read from the checkout: a repository's own file (its board folder, its overrides) must not change these tests."""
+    modules = {name: "planned" for name in fc.MODULES}
+    modules.update({"core": "on", "python-uv": "on", "devblog": "off"})
+    data = {
+        "framework": {"template_version": "0.1.0"},
+        "modules": modules,
+        "harnesses": {"enabled": []},
+        "checks": {"handoff_max_lines": 150},
+    }
+    return fc.dump_framework(replace(fc.parse_framework(data), people=people))
+
+
 def _roster_root(tmp_path: Path, *people: fc.Person) -> Path:
-    """A root with ``project.json`` and a ``framework.toml`` carrying ``people`` (the payload's own, re-rostered)."""
+    """A root with ``project.json`` and a ``framework.toml`` carrying ``people``."""
     root = _root(tmp_path)
-    base = fc.load_framework(ROOT / "framework.toml")
-    (root / "framework.toml").write_text(fc.dump_framework(replace(base, people=people)), encoding="utf-8")
+    (root / "framework.toml").write_text(_framework_with(*people), encoding="utf-8")
     return root
 
 
@@ -383,8 +401,7 @@ def test_main_names_roster_join_and_the_checkout_it_checked(tmp_path: Path, caps
 
 def test_the_range_mode_carries_the_roster_join_line_too(tmp_path: Path, capsys) -> None:
     repo, base = _repo(tmp_path)
-    roster = replace(fc.load_framework(ROOT / "framework.toml"), people=(OWNER_ROW, MOON))
-    (repo / "framework.toml").write_text(fc.dump_framework(roster), encoding="utf-8")
+    (repo / "framework.toml").write_text(_framework_with(OWNER_ROW, MOON), encoding="utf-8")
     _commit(repo, f"Add\n\n{STRANGER}\n")
     code, _, err = _range(repo, base, capsys)
     assert code == 1 and f"from the repository's root ({repo}): {JOIN}" in err

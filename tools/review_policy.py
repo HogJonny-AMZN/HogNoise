@@ -7,15 +7,22 @@ Three commands, each printing one line per outcome:
 
 * ``tier [--base REF]``: the pull request's review tier from its diff, ``none``, ``ordinary`` or ``significant``,
   and the reason. What a person did not write by hand is set aside first: documents, tests, the locks, dependency
-  tables, what a template update brings, the template's own mirror and version lines, and, in the template or a fork
-  of it, what a release whose tag the head has taken brings (a file equal to the tag's copy). Of what is left, 200 or
-  more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is ``none``. Commits only:
-  read at a checkout's own head, a tree holding work not committed is said on stderr, the answer and exit unchanged.
+  tables, what ``make adapters`` writes (a skills mirror equal to its source, and the entries it generates in a
+  harness's settings), what a template update brings, the template's own mirror and version lines (a file whose
+  only change is its version: beside any other change the whole file is counted, issue 553), and, in the template
+  or a fork of it, what a release whose tag the head has taken brings (a file equal to the tag's copy). Of what
+  is left, 200 or more changed lines, or a new tool, is ``significant``; anything is ``ordinary``; nothing is
+  ``none``. Commits only: read at a checkout's own head, a tree holding work not committed is said on stderr, the
+  answer and exit unchanged.
 * ``request NUMBER``: asks the forge for its automated review of the pull request, once, after its checks pass.
-  A forge write, as opening a pull request is. Nothing waits for the review.
+  A forge write, as opening a pull request is. Nothing waits for the review. A forge with no automated review
+  to ask (a 404 from the request) is could-not-tell, never a pass.
 * ``remedied NUMBER``: whether the review is posted and remedied, as far as the forge shows it: *Review* in the
   pull request's body names its tier and, for ``ordinary`` and ``significant``, holds a review; every review thread
   has a reply. Whether a finding was answered well is the merge's. It changes nothing.
+
+``request`` and ``remedied`` read the forge through ``gh`` on the host ``origin`` names, github.com or an enterprise
+server, always with ``--hostname``, which outranks ``GH_HOST`` (issue 565).
 
 The spec is ``Docs/superpowers/specs/an-ai-review-is-asked-for-by-tier.md`` in the template. Run standalone (exit
 code 0 an answer, 1 something to do first or something missing, 2 could not tell)::
@@ -47,6 +54,7 @@ import init
 import log_setup
 import process_tree as pt
 import required_checks as rc
+import sync_adapters as sa
 
 # -------------------------------------------------------------------------
 # module global scope
@@ -58,8 +66,6 @@ _LOGGER = _logging.getLogger(_MODULE_NAME)
 ROOT = Path(__file__).resolve().parent.parent
 #: Seconds ``git`` or ``gh`` may take before it counts as not answering.
 TIMEOUT = 30
-#: The only forge the tool speaks to.
-HOST = "github.com"
 #: Changed lines of code, after what is set aside, that make a pull request ``significant``.
 SIGNIFICANT_LINES = 200
 TIERS = ("none", "ordinary", "significant")
@@ -305,6 +311,91 @@ def _differs_only_in(at: Commits, path: str, keys: tuple[tuple[str, ...], ...]) 
     return before is not None and after is not None and _without(before, keys) == _without(after, keys)
 
 
+def _json_at(at: Commits, commit: str, path: str) -> tuple[bool, object]:
+    """``(read, value)``: ``path``'s JSON at ``commit``, ``(True, None)`` when it is absent, ``(False, None)`` when it
+    does not parse."""
+    raw = at.bytes_at(commit, path)
+    if raw is None:
+        return True, None
+    try:
+        return True, json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        return False, None
+
+
+def _without_generated(harness: sa.Harness, settings: dict[str, Any], *, denies: bool) -> dict[str, Any] | None:
+    """``settings`` less what ``make adapters`` writes into them: the denies of ``harness`` (``denies``), or
+    ``AGENTS.md`` among a shared adapter's context files; ``None`` when they are not of the shape it writes."""
+    left = copy.deepcopy(settings)
+    if denies:
+        made = {f"{t}({c})" for t in harness.rule_tools for c in (*sa.MERGE_COMMANDS, *sa.FORCE_PUSH_COMMANDS)}
+        table, key, wanted = left.get("permissions", {}), "deny", "permissions"
+        rules = table.get(key, []) if isinstance(table, dict) else None
+        if not isinstance(rules, list) or not all(isinstance(rule, str) for rule in rules):
+            return None
+        names = [rule for rule in rules if rule not in made]
+    else:
+        table, key, wanted = left.get("context", {}), "fileName", "context"
+        if not isinstance(table, dict):
+            return None
+        names = table.get(key, [])
+        names = [names] if isinstance(names, str) else names
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            return None
+        names = [name for name in names if name != "AGENTS.md"]
+    if names:
+        table[key] = names
+    else:
+        table.pop(key, None)
+    if not table:
+        left.pop(wanted, None)
+    return left
+
+
+def _generated_in(harness: sa.Harness, settings: dict[str, Any], *, denies: bool) -> set[str]:
+    """The entries ``make adapters`` writes that ``settings`` holds (read after ``_without_generated`` took them)."""
+    if denies:
+        made = {f"{t}({c})" for t in harness.rule_tools for c in (*sa.MERGE_COMMANDS, *sa.FORCE_PUSH_COMMANDS)}
+        return made & set(settings.get("permissions", {}).get("deny", []))
+    names = settings.get("context", {}).get("fileName", [])
+    return {"AGENTS.md"} & set([names] if isinstance(names, str) else names)
+
+
+def _adapters_wrote(at: Commits, change: Change, ctx: Context) -> bool:
+    """Whether ``change`` is what ``make adapters`` writes (issue 531): a skills mirror equal to its source, or a
+    harness's settings that differ in nothing but the entries it generates and drop none of them. The project's own
+    entries beside them count, a generated entry removed counts, and a mirror is counted through its source."""
+    path = change.path
+    rel = path.removeprefix("payload/") if ctx.template else path
+    folder = path[: len(path) - len(rel)]
+    for harness in sa.HARNESS_TABLE:
+        if harness.mirror and rel.startswith(f"{harness.mirror}/"):
+            source = f"{folder}{sa.SKILLS_SOURCE}{rel[len(harness.mirror) :]}"
+            if change.status != "D":
+                mine = at.bytes_at(at.head, path)
+                return mine is not None and mine == at.bytes_at(at.head, source)
+            was = at.bytes_at(at.mb, path)
+            return at.bytes_at(at.head, source) is None and was is not None and was == at.bytes_at(at.mb, source)
+        settings = rel == harness.permissions
+        if settings or (harness.shared and rel == harness.adapter):
+            if change.status == "D":
+                return False
+            (read_before, before), (read_after, after) = _json_at(at, at.mb, path), _json_at(at, at.head, path)
+            before = {} if read_before and before is None else before
+            if not isinstance(before, dict) or not isinstance(after, dict) or not read_after:
+                return False
+            try:
+                mine, was = (_without_generated(harness, s, denies=settings) for s in (after, before))
+                if mine is None or was is None or mine != was:
+                    return False
+            except RecursionError:  # it parsed, but is nested too deep to copy or compare: counted
+                return False
+            # a generated entry removed, a merge deny a [[merge_policy]] lifts included, is counted: it widens
+            # what an agent may do
+            return _generated_in(harness, before, denies=settings) <= _generated_in(harness, after, denies=settings)
+    return False
+
+
 def _version(data: dict[str, Any] | None) -> object:
     table = data.get("framework") if data else None
     return table.get("template_version") if isinstance(table, dict) else None
@@ -410,6 +501,8 @@ def set_aside(at: Commits, change: Change, ctx: Context) -> str | None:
         return "the lock"
     if path == "uv.lock" or (name == "pyproject.toml" and _differs_only_in(at, path, DEPENDENCY_KEYS)):
         return "dependencies"
+    if _adapters_wrote(at, change, ctx):
+        return "what make adapters writes"
     if ctx.update and ctx.lock_head is not None:
         if path == "framework.toml" and _differs_only_in(at, path, UPDATE_KEYS):
             return "the update's version"
@@ -506,13 +599,21 @@ def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], 
 
 # -------------------------------------------------------------------------
 # request and remedied
-def _repository(run: Runner, root: Path) -> str:
-    """``owner/name`` of ``origin`` on github.com, read as ``required_checks`` reads it."""
+@dataclass(frozen=True)
+class Origin:
+    """The forge ``origin`` is on: its host, and the repository as ``owner/name``."""
+
+    host: str
+    repo: str
+
+
+def _origin(run: Runner, root: Path) -> Origin:
+    """The host and ``owner/name`` of ``origin``, read as ``required_checks`` reads a remote, on any host."""
     try:
-        owner, name = rc.repository(_text(run), root)
+        host, owner, name = rc.forge_repository(_text(run), root)
     except rc.Stop as e:
         raise _unsure(e.message) from e
-    return f"{owner}/{name}"
+    return Origin(host, f"{owner}/{name}")
 
 
 def _gh(run: Runner, args: list[str], what: str) -> str:
@@ -573,12 +674,12 @@ def _login(item: dict[str, Any], key: str) -> object:
     return who.get("login") if isinstance(who, dict) else None
 
 
-def _api(repo: str, path: str) -> list[str]:
-    return ["api", f"repos/{repo}/{path}", "--hostname", HOST]
+def _api(origin: Origin, path: str) -> list[str]:
+    return ["api", f"repos/{origin.repo}/{path}", "--hostname", origin.host]
 
 
-def _head(run: Runner, repo: str, number: int) -> dict[str, Any]:
-    pull = _one(_gh(run, _api(repo, f"pulls/{number}"), "the pull request"), "the pull request")
+def _head(run: Runner, origin: Origin, number: int) -> dict[str, Any]:
+    pull = _one(_gh(run, _api(origin, f"pulls/{number}"), "the pull request"), "the pull request")
     if not isinstance(pull, dict):
         raise _unsure("the forge's answer for the pull request is not an object")
     return pull
@@ -586,15 +687,15 @@ def _head(run: Runner, repo: str, number: int) -> dict[str, Any]:
 
 def request(run: Runner, root: Path, number: int, say: Say) -> int:
     """Ask the forge's automated review of pull request ``number``, once, after its checks pass."""
-    repo = _repository(run, root)
-    pull = _head(run, repo, number)
+    origin = _origin(run, root)
+    pull = _head(run, origin, number)
     head = pull.get("head")
     sha = head.get("sha") if isinstance(head, dict) else None
     if not isinstance(sha, str) or not _HEX_RE.fullmatch(sha):
         raise _unsure("the forge's answer for the pull request has no head commit")
     runs: list[dict[str, Any]] = []
     path = f"commits/{sha}/check-runs?filter=latest&per_page=100"
-    for page in _documents(_gh(run, [*_api(repo, path), "--paginate"], "the checks"), "the checks"):
+    for page in _documents(_gh(run, [*_api(origin, path), "--paginate"], "the checks"), "the checks"):
         found = page.get("check_runs") if isinstance(page, dict) else None
         if not isinstance(found, list) or not all(isinstance(r, dict) for r in found):
             raise _unsure("the forge's answer for the checks is not a list of check runs")
@@ -611,26 +712,26 @@ def request(run: Runner, root: Path, number: int, say: Say) -> int:
         say(f"failed: {', '.join(failed)}")
         return 1
     reviews = _pages_of_lists(
-        _gh(run, [*_api(repo, f"pulls/{number}/reviews"), "--paginate"], "the reviews"), "the reviews"
+        _gh(run, [*_api(origin, f"pulls/{number}/reviews"), "--paginate"], "the reviews"), "the reviews"
     )
     if any(_login(r, "user") == REVIEW_LOGIN for r in reviews):
         say("already: reviewed")
         return 1
     timeline = _pages_of_lists(
-        _gh(run, [*_api(repo, f"issues/{number}/timeline"), "--paginate"], "the timeline"), "the timeline"
+        _gh(run, [*_api(origin, f"issues/{number}/timeline"), "--paginate"], "the timeline"), "the timeline"
     )
     if any(
         e.get("event") == "review_requested" and _login(e, "requested_reviewer") == TIMELINE_LOGIN for e in timeline
     ):
         say("already: requested")
         return 1
-    return _post(run, repo, number, say)
+    return _post(run, origin, number, say)
 
 
-def _post(run: Runner, repo: str, number: int, say: Say) -> int:
+def _post(run: Runner, origin: Origin, number: int, say: Say) -> int:
     """The request itself: sent once, never again, whatever comes back."""
     argv = ["gh", "api", "--method", "POST", "--include", "-H", f"X-GitHub-Api-Version: {API_VERSION}"]
-    argv += [REQUEST_PATH.format(repo=repo, number=number), "--hostname", HOST]
+    argv += [REQUEST_PATH.format(repo=origin.repo, number=number), "--hostname", origin.host]
     try:
         done = _call(run, argv)
     except subprocess.TimeoutExpired as e:
@@ -655,6 +756,12 @@ def _post(run: Runner, repo: str, number: int, say: Say) -> int:
             say(f"refused: {reason}")
             return 0
         raise _unsure("the forge refused the request and gave no reason")
+    if code == 404:  # the pull request was just read, so the 404 is the review to ask for, or the right to ask
+        raise _unsure(
+            f"the forge on {origin.host} has no automated review to ask for here, or no right to ask for it "
+            "(HTTP 404): "
+            "ask for one by hand, or write the review as owed"
+        )
     if code == 409:
         raise _unsure("the forge says a request is already pending, though none was seen")
     raise _unsure(f"the forge answered the request with HTTP {code}")
@@ -701,9 +808,9 @@ def _review_findings(text: str) -> list[str]:
     return []
 
 
-def _threads(run: Runner, repo: str, number: int) -> list[dict[str, Any]]:
-    owner, name = repo.split("/", 1)
-    args = ["api", "graphql", "--paginate", "--hostname", HOST, "-f", f"owner={owner}", "-f", f"name={name}"]
+def _threads(run: Runner, origin: Origin, number: int) -> list[dict[str, Any]]:
+    owner, name = origin.repo.split("/", 1)
+    args = ["api", "graphql", "--paginate", "--hostname", origin.host, "-f", f"owner={owner}", "-f", f"name={name}"]
     args += ["-F", f"number={number}", "-f", f"query={THREADS_QUERY}"]
     found: list[dict[str, Any]] = []
     for doc in _documents(_gh(run, args, "the review threads"), "the review threads"):
@@ -719,12 +826,12 @@ def _threads(run: Runner, repo: str, number: int) -> list[dict[str, Any]]:
 
 def remedied(run: Runner, root: Path, number: int, say: Say) -> int:
     """Whether pull request ``number``'s review is posted and remedied, as far as the forge shows it."""
-    repo = _repository(run, root)
-    body = _head(run, repo, number).get("body") or ""
+    origin = _origin(run, root)
+    body = _head(run, origin, number).get("body") or ""
     if not isinstance(body, str):
         raise _unsure("the pull request's body is not text")
     missing = _review_findings(body)
-    for thread in _threads(run, repo, number):
+    for thread in _threads(run, origin, number):
         comments = thread.get("comments")
         count = comments.get("totalCount") if isinstance(comments, dict) else None
         if not isinstance(count, int):

@@ -17,8 +17,10 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -170,9 +172,12 @@ def route(monkeypatch: pytest.MonkeyPatch, upstream: Upstream, expected: str, em
 
 
 def git(cwd: Path, *args: str, day: datetime.date | None = None) -> str:
-    """Run git in ``cwd`` and return its standard output; a failure raises with git's own words."""
+    """Run git in ``cwd`` and return its standard output; a failure raises with git's own words.
+
+    Automatic maintenance is off: a commit can leave ``git maintenance run --auto`` holding a lock in ``.git`` after
+    it returns, and ``Shapes`` copies the folder (issue 545)."""
     result = subprocess.run(
-        ["git", *args],
+        ["git", "-c", "maintenance.auto=false", "-c", "gc.auto=0", *args],
         cwd=cwd,
         env=isolated_env(day),
         capture_output=True,
@@ -238,6 +243,31 @@ def checkout_payload(upstream: Upstream, tag: str, dest: Path) -> Path:
     """The ``payload/`` folder of ``tag``, written out to ``dest`` (as the release a repository was made from)."""
     git(upstream.work, "worktree", "add", "-q", "--detach", str(dest), tag)
     return dest / "payload"
+
+
+class Shapes:
+    """Folders built once and copied per test: on Windows a process costs tens of milliseconds, and an upstream and a
+    repository made from it are about twenty git processes and an initialiser before a test asks anything.
+
+    ``copy(key, build, dest)`` runs ``build(folder)`` the first time ``key`` is asked for, in a folder of its own
+    under ``home``, then copies ``parts`` of that folder (all of it by default) into ``dest``, and returns what
+    ``build`` returned. A test gets a copy and never the built folder, so nothing one test does is seen by another;
+    ``build``'s result must hold no path into the built folder, since the test's copy is elsewhere.
+    """
+
+    def __init__(self, home: Path) -> None:
+        self.home = home
+        self.built: dict[str, tuple[Path, object]] = {}
+
+    def copy(self, key: str, build: Callable[[Path], object], dest: Path, parts: tuple[str, ...] = ("",)) -> object:
+        if key not in self.built:
+            folder = self.home / f"shape{len(self.built)}"
+            folder.mkdir(parents=True)
+            self.built[key] = (folder, build(folder))
+        folder, result = self.built[key]
+        for part in parts:
+            shutil.copytree(folder / part, dest / part, symlinks=True, dirs_exist_ok=True)
+        return result
 
 
 def exit_note(code: int) -> str:

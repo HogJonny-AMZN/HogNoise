@@ -270,7 +270,7 @@ is treated as `significant`.
 
 | Tier | The review |
 | --- | --- |
-| `none` | No AI review: only documents, tests, the locks, dependency tables, what a template update brings, the template's own mirror and version lines, or, in the template or a fork of it, what a release whose tag this pull request merges in brings changed. *Review* says `Tier: none` and the tool's reason |
+| `none` | No AI review: only documents, tests, the locks, dependency tables, what `make adapters` writes (a skills mirror equal to its source, and the entries it generates in a harness's settings; a generated entry removed is counted), what a template update brings, the template's own mirror and version lines (a file whose only change is its version; beside any other change the whole file is counted), or, in the template or a fork of it, what a release whose tag this pull request merges in brings changed. *Review* says `Tier: none` and the tool's reason |
 | `ordinary` | The deliberate review, by a fresh reviewer, of what the pull request changes by hand |
 | `significant` | The deliberate review, and a second AI reviewer encouraged: the automated review asked for once with `tools/review_policy.py request`, after CI is green and the deliberate review's fixes are pushed, or another model, a local one included. Nothing waits for the second reviewer |
 

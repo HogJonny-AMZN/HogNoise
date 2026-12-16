@@ -16,6 +16,12 @@ from pathlib import Path
 
 import pytest
 
+from pins import proven
+
+# Every input of these tests is a managed file and they read nothing a repository wrote: where the lock says
+# those files are the release's, the release has run them (Docs/standards/testing.md).
+pytestmark = proven("tests/test_log_setup.py")
+
 ROOT = Path(__file__).resolve().parent.parent
 TOOLS = ROOT / "tools"
 #: A line in ``log_setup.FORMAT``: ``2026-11-08 01:02:03,456 WARNING probe.after_main: a warning``.

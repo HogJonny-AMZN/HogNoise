@@ -69,6 +69,7 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | A test asserts that code fails, and that code can also skip | 59 |
 | You are about to write a file from PowerShell through .NET by a relative path | 60 |
 | You are about to run the gate, or anything that uses a resource another session asked you to hold | 61 |
+| You choose a mutation to prove a test bites, or predict what it will fail | 62 |
 
 ## The ledger
 
@@ -771,6 +772,24 @@ about ten minutes later, ran its full gate, which used the device, inside the ot
 release and did not look for one, because a hold confirmed a few messages earlier had dropped out of what it was
 attending to. The other gate came out green, so no harm is known, but a lost device or a timing failure there would
 have cost a rerun or a wrong measurement.
+
+### 62 · A mutation that a narrower output rounds away
+
+**Trigger:** You choose a mutation to prove a test bites (one constant changed by one bit, one digit, one value
+nudged), or you write a prediction of what it will fail into a plan.
+**Do:** Follow the changed value to what the test compares. Where the computation is wider than what is compared (a
+64-bit float computed and a 32-bit one held by the vectors, a value rounded or formatted before the comparison),
+change a part that survives the narrowing: for a 64-bit constant feeding a 32-bit output, mantissa bit 29 or
+above, not the lowest. Run the mutation before the prediction goes into the plan, and take a mutation that fails nothing as
+a fault in the mutation until it is shown otherwise, never as proof that nothing depends on the constant. Not
+mechanised: which bit survives is a property of the computation, not of the repository.
+**Because:** In a repository made from the template, a plan for a port held bit for bit to test vectors named its
+mutation test: the lowest mantissa bit of a 64-bit constant, which must fail exactly 11 named cases. The vectors held
+32-bit outputs, so the rounding wiped the changed bit out and the mutation failed nothing. The builder checked the
+result against the prediction, moved the change to mantissa bit 32, and it failed exactly the 11 cases. A builder
+who took "fails nothing" at face value, or a plan asking only for "at least one failure", would have shipped a
+mutation check that proved nothing (issue 555; entry 13 is the control that cannot tell the cases apart, this is the
+mutation that cannot reach the comparison).
 
 ## How to add an entry
 

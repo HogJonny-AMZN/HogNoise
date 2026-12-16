@@ -25,9 +25,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+sys.path.insert(0, str(ROOT / "tests"))
 
 import check_docs as cd  # noqa: E402
 import framework_config as fc  # noqa: E402
+import git_upstream as gu  # noqa: E402
 import init as ini  # noqa: E402
 from pins import pins  # noqa: E402
 
@@ -6679,13 +6681,41 @@ def test_ticket_stopped_reads_the_stream_rules_day_with_no_module_condition(tmp_
 
 @pins("Docs/plan/board/README.md")
 def test_the_board_readme_s_example_ticket_passes_where_it_stopped() -> None:
-    text = (ROOT / "Docs/plan/board/README.md").read_text(encoding="utf-8")
+    if not (ROOT / BOARD_DIR).is_dir():  # #591: a folder that is there without its README still fails, below
+        pytest.skip(f"the board is one page: no {BOARD_DIR}/ folder, so no README with an example ticket")
+    text = (ROOT / BOARD_DIR / "README.md").read_text(encoding="utf-8")
     example = text.split("```markdown\n", 1)[1].split("\n```", 1)[0]
     example = "\n".join(line.split("  <-", 1)[0].rstrip() for line in example.split("\n")) + "\n"
     ticket = cd.parse_ticket(f"{BOARD_DIR}/2026-12-06-the-thing.md", example)
     stopped, details = cd.where_it_stopped(ticket, example)
     assert details == [] and stopped is not None
     assert cd.WHERE_HEADING in example and example.index(cd.WHERE_HEADING) < example.index(cd.LOG_HEADING)
+
+
+def test_the_board_readme_s_example_is_skipped_where_the_board_is_one_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # #591: a repository whose board is one page kept by hand has no board folder, and the test failed reading it
+    (tmp_path / "Docs" / "plan").mkdir(parents=True)
+    (tmp_path / "Docs" / "plan" / "BOARD.md").write_text("# Board\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    with pytest.raises(pytest.skip.Exception, match="the board is one page"):
+        test_the_board_readme_s_example_ticket_passes_where_it_stopped()
+
+
+def test_the_board_readme_s_example_still_fails_where_a_board_folder_has_no_readme(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # a skip is not a failure, and pytest.raises lets one through (framework ledger 59; round 2's review)
+    (tmp_path / BOARD_DIR).mkdir(parents=True)
+    monkeypatch.setitem(globals(), "ROOT", tmp_path)
+    try:
+        test_the_board_readme_s_example_ticket_passes_where_it_stopped()
+    except pytest.skip.Exception as e:
+        pytest.fail(f"skipped where a board folder has no README: {e}")
+    except FileNotFoundError:
+        return
+    pytest.fail("passed where a board folder has no README")
 
 
 # --------------------------------------------------------------------------- the intent lines (journal-intent)
@@ -7278,9 +7308,12 @@ MIDNIGHT_TEXT = "# 2026-10-04, ada\n\n**Summary:** Evening.\n\n### The first ent
 def _midnight_commit(root: Path, when: str, message: str = "work") -> None:
     """Stage everything and commit it with ``when`` (ISO 8601, with its offset) as the committer's and author's date."""
     env = {**os.environ, "GIT_COMMITTER_DATE": when, "GIT_AUTHOR_DATE": when}
+    # automatic maintenance off: a detached ``git maintenance run --auto`` could hold a lock in ``.git`` while
+    # ``_midnight_repo`` copies the folder (issue 545)
+    quiet = ("-c", "maintenance.auto=false", "-c", "gc.auto=0")
     for args in (("add", "-A"), ("commit", "-q", "-m", message)):
         subprocess.run(
-            ["git", "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-C", str(root), *args],
+            ["git", *quiet, "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "-C", str(root), *args],
             check=True,
             capture_output=True,
             text=True,
@@ -7288,17 +7321,33 @@ def _midnight_commit(root: Path, when: str, message: str = "work") -> None:
         )
 
 
-def _midnight_repo(tmp_path: Path) -> Path:
-    """A repository whose default branch has the evening's journal file, and a branch ``work`` checked out on it."""
-    if shutil.which("git") is None:
-        pytest.skip("git is not installed")
+_MIDNIGHT_SHAPES: list[gu.Shapes] = []
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _midnight_shapes(tmp_path_factory: pytest.TempPathFactory):
+    """Where ``_midnight_repo``'s repository is built, once a module: pytest's own folder, so nothing is left behind."""
+    _MIDNIGHT_SHAPES.append(gu.Shapes(tmp_path_factory.mktemp("midnight")))
+    yield
+    _MIDNIGHT_SHAPES.clear()
+
+
+def _build_midnight(folder: Path) -> None:
     files = base_files()
     files[MIDNIGHT_FILE] = MIDNIGHT_TEXT
-    root = write_repo(tmp_path / "repo", files)
+    root = write_repo(folder / "repo", files)
     _git(root, "init", "-q", "-b", "main")
     _midnight_commit(root, "2026-10-04T22:00:00+00:00", "the evening")
     _git(root, "checkout", "-q", "-b", "work")
-    return root
+
+
+def _midnight_repo(tmp_path: Path) -> Path:
+    """A repository whose default branch has the evening's journal file, and a branch ``work`` checked out on it: a
+    copy, in ``tmp_path/repo``, of one built once a module (``gu.Shapes``), as four git processes are not run again."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    _MIDNIGHT_SHAPES[0].copy("midnight", _build_midnight, tmp_path)
+    return tmp_path / "repo"
 
 
 def _midnight(root: Path) -> list[str]:

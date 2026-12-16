@@ -9,6 +9,7 @@ says yes. ``proven`` is the marker built on it. The lock is built with ``init.lo
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import sys
@@ -38,8 +39,37 @@ FILES = {
 }
 ASKED = ["tests/test_slow.py", "tests/helper.py", "tools/one.py"]
 PROVEN_FILES = ("tests/test_slow.py", "tests/helper.py")
-# The two test files that say they are proven at the release, and no others (the spec, "The two files").
-THE_TWO = ("tests/test_framework_sync_update.py", "tests/test_framework_sync_upstream.py")
+# The test files that say they are proven at the release, each with what it names besides itself, and no others.
+# Each was run under an audit hook first and opened nothing outside tools/ and tests/ but the managed files it
+# names (Docs/standards/testing.md, "A test the release proved").
+SAY_PROVEN: dict[str, tuple[str, ...]] = {
+    "tests/test_check_commit_msg.py": (),
+    "tests/test_check_hygiene.py": ("tests/test_log_setup.py",),
+    "tests/test_check_push.py": (),
+    "tests/test_doctor.py": (),
+    "tests/test_framework_sync_update.py": ("tests/git_upstream.py",),
+    "tests/test_framework_sync_upstream.py": ("tests/git_upstream.py",),
+    "tests/test_git_upstream.py": ("tests/git_upstream.py",),
+    "tests/test_init_adopt.py": (),
+    "tests/test_install_hooks.py": (
+        "tests/test_tooling.py",
+        ".githooks/pre-commit",
+        ".githooks/commit-msg",
+        ".githooks/pre-push",
+    ),
+    "tests/test_journal_rollup.py": ("framework-manifest.toml",),
+    "tests/test_log_setup.py": (),
+    "tests/test_process_tree.py": ("tests/process_watch.py",),
+    "tests/test_records_only.py": (),
+    "tests/test_render_board.py": (),
+    "tests/test_render_journal_index.py": ("tests/test_log_setup.py", "framework-manifest.toml"),
+    "tests/test_render_process_map.py": (),
+    "tests/test_render_streams.py": ("tests/git_upstream.py", "tests/process_watch.py"),
+    "tests/test_required_checks.py": ("tests/process_watch.py",),
+    "tests/test_review_policy.py": ("tests/git_upstream.py", ".agents/skills/deliberate-review/references/rubric.md"),
+    "tests/test_roster_join.py": (),
+    "tests/test_workspace_tests.py": (),
+}
 
 
 def _framework(version: str, overrides: tuple[str, ...]) -> str:
@@ -314,13 +344,23 @@ def test_the_testing_standard_has_the_rule_and_the_way_to_run_everything() -> No
 
 
 # ---- which tests say so
-def test_only_the_two_update_files_say_they_are_proven_at_the_release() -> None:
+def _proven_names(path: Path) -> tuple[str, ...]:
+    """The files a module's ``pytestmark = proven(...)`` names, in order; empty when it has none."""
+    for node in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.Assign) and [getattr(t, "id", None) for t in node.targets] == ["pytestmark"]:
+            call = node.value
+            assert isinstance(call, ast.Call) and getattr(call.func, "id", None) == "proven", path.name
+            assert not call.keywords, path.name
+            return tuple(ast.literal_eval(arg) for arg in call.args)
+    return ()
+
+
+def test_only_the_files_measured_to_read_nothing_a_repository_wrote_say_they_are_proven() -> None:
     """Among the test files the framework ships. A project's own test may say so of its own inputs, and a file the
-    project overrode is its own text."""
+    project overrode is its own text. Each names itself first, then exactly what ``SAY_PROVEN`` lists for it."""
     present = [f"tests/{p.name}" for p in sorted((ROOT / "tests").glob("test_*.py"))]
     ours = [rel for rel in pins.shipped(ROOT, present) if not fc.overridden(ROOT, rel)]
     said = [rel for rel in ours if re.search(r"^pytestmark = proven\(", (ROOT / rel).read_text("utf-8"), re.MULTILINE)]
-    assert said == [rel for rel in THE_TWO if rel in ours]
+    assert said == [rel for rel in sorted(SAY_PROVEN) if rel in ours]
     for rel in said:
-        text = (ROOT / rel).read_text(encoding="utf-8")
-        assert f'pytestmark = proven("{rel}", "tests/git_upstream.py")' in text, rel
+        assert _proven_names(ROOT / rel) == (rel, *SAY_PROVEN[rel]), rel

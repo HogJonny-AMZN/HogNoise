@@ -867,6 +867,216 @@ def test_an_atomic_write_leaves_no_temporary_file_and_replaces_in_place(tmp_path
     assert dest.read_bytes() == b"two" and not list(tmp_path.rglob("*.init-tmp"))
 
 
+# ---- #475's part 1: on Windows, a file held for a moment (an indexer, an antivirus) refuses the rename
+
+
+def _refusing_replace(monkeypatch, refusals: int, error: type[OSError] = PermissionError) -> dict[str, list]:
+    """``os.replace`` refuses ``refusals`` times with ``error``, then renames; the calls and the waits are counted."""
+    real = ini.os.replace
+    seen: dict[str, list] = {"calls": [], "waits": []}
+
+    def replace(src, dst):
+        seen["calls"].append(dst)
+        if len(seen["calls"]) <= refusals:
+            raise error(13, "Access is denied", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(ini.os, "replace", replace)
+    monkeypatch.setattr(ini, "_sleep", seen["waits"].append)
+    return seen
+
+
+def test_on_windows_a_refused_rename_is_tried_again_until_it_succeeds(tmp_path: Path, monkeypatch) -> None:
+    dest = tmp_path / "out.txt"
+    dest.write_bytes(b"old")
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", True)
+    seen = _refusing_replace(monkeypatch, refusals=ini._REPLACE_ATTEMPTS - 1)
+    ini.write_atomic(dest, b"new")
+    assert dest.read_bytes() == b"new" and not list(tmp_path.rglob("*.init-tmp"))
+    assert len(seen["calls"]) == ini._REPLACE_ATTEMPTS
+    first = ini._REPLACE_FIRST_WAIT
+    assert seen["waits"] == [first * 2**i for i in range(ini._REPLACE_ATTEMPTS - 1)]  # doubled after each refusal
+    assert sum(seen["waits"]) < 1  # the comment's bound: under a second of waiting in all
+
+
+def test_on_windows_a_rename_refused_every_time_raises_its_error_and_leaves_the_old_file(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    dest = tmp_path / "out.txt"
+    dest.write_bytes(b"old")
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", True)
+    seen = _refusing_replace(monkeypatch, refusals=ini._REPLACE_ATTEMPTS)
+    with caplog.at_level("WARNING", logger=ini._MODULE_NAME), pytest.raises(PermissionError, match="Access is denied"):
+        ini.write_atomic(dest, b"new")
+    assert len(seen["calls"]) == ini._REPLACE_ATTEMPTS  # never more than the limit
+    assert f"still refused after {ini._REPLACE_ATTEMPTS} tries" in caplog.text  # the giving up is said
+    assert dest.read_bytes() == b"old" and not list(tmp_path.rglob("*.init-tmp"))
+
+
+def test_off_windows_a_refused_rename_is_a_refusal_at_once(tmp_path: Path, monkeypatch) -> None:
+    dest = tmp_path / "out.txt"
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", False)
+    seen = _refusing_replace(monkeypatch, refusals=1)
+    with pytest.raises(PermissionError):
+        ini.write_atomic(dest, b"new")
+    assert len(seen["calls"]) == 1 and seen["waits"] == [] and not dest.exists()
+
+
+def test_on_windows_only_a_permission_error_is_tried_again(tmp_path: Path, monkeypatch) -> None:
+    dest = tmp_path / "out.txt"
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", True)
+    seen = _refusing_replace(monkeypatch, refusals=1, error=FileNotFoundError)
+    with pytest.raises(FileNotFoundError):
+        ini.write_atomic(dest, b"new")
+    assert len(seen["calls"]) == 1 and seen["waits"] == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="a file held open refuses a rename over it only on Windows")
+@pytest.mark.parametrize("released", [True, False])
+def test_on_windows_a_file_held_open_is_replaced_once_its_holder_lets_go(
+    tmp_path: Path, monkeypatch, released: bool
+) -> None:
+    """The real refusal, no ``os.replace`` stand-in: the holder lets go at the first wait, or never (the control)."""
+    dest = tmp_path / "out.txt"
+    dest.write_bytes(b"old")
+    holder = open(dest, "rb")  # noqa: SIM115 - held across the write on purpose
+    waits: list[float] = []
+
+    def wait(seconds: float) -> None:
+        waits.append(seconds)
+        if released:
+            holder.close()
+
+    monkeypatch.setattr(ini, "_sleep", wait)
+    try:
+        if released:
+            ini.write_atomic(dest, b"new")
+            assert dest.read_bytes() == b"new" and len(waits) == 1
+        else:
+            with pytest.raises(PermissionError):
+                ini.write_atomic(dest, b"new")
+            assert len(waits) == ini._REPLACE_ATTEMPTS - 1
+    finally:
+        holder.close()
+    assert not list(tmp_path.rglob("*.init-tmp"))
+    if not released:
+        assert dest.read_bytes() == b"old"
+
+
+# ---- #585: a failed rename's error is the one raised, and its temporary file is removed, whatever the cleanup meets
+
+
+def test_a_read_only_destination_s_refused_rename_raises_its_own_error_and_leaves_no_temporary_file(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """The temporary file takes the destination's mode, so on Windows it was read-only too, and its ``unlink`` raised a
+    second error that hid the rename's and left the file behind."""
+    dest = tmp_path / "out.txt"
+    dest.write_bytes(b"old")
+    dest.chmod(0o444)
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", False)
+
+    def refused(src, dst):
+        raise PermissionError(13, "the rename was refused", str(dst))
+
+    monkeypatch.setattr(ini.os, "replace", refused)
+    try:
+        with pytest.raises(PermissionError, match="the rename was refused"):
+            ini.write_atomic(dest, b"new")
+        assert not list(tmp_path.rglob("*.init-tmp"))
+        assert dest.read_bytes() == b"old"
+    finally:
+        dest.chmod(0o644)
+
+
+def test_a_temporary_file_that_cannot_be_removed_is_logged_and_the_first_error_is_still_raised(
+    tmp_path: Path, monkeypatch, caplog
+) -> None:
+    dest = tmp_path / "out.txt"
+    dest.write_bytes(b"old")
+    dest.chmod(0o444)  # the temporary file takes this mode: read-only and held
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", False)
+
+    def refused(src, dst):
+        raise PermissionError(13, "the rename was refused", str(dst))
+
+    def held(self, missing_ok=False):
+        raise PermissionError(32, "the temporary file is held", str(self))
+
+    monkeypatch.setattr(ini.os, "replace", refused)
+    monkeypatch.setattr(ini.Path, "unlink", held)
+    try:
+        with caplog.at_level("WARNING", logger=ini._MODULE_NAME), pytest.raises(PermissionError) as raised:
+            ini.write_atomic(dest, b"new")
+        assert "the rename was refused" in str(raised.value)
+        assert "could not be removed" in caplog.text and "the temporary file is held" in caplog.text
+        (leftover,) = tmp_path.glob("*.init-tmp")
+        assert ini.os.access(leftover, ini.os.W_OK)  # left writable, so the rollback's own removal can succeed
+    finally:
+        monkeypatch.undo()
+        dest.chmod(0o644)
+        for leftover in tmp_path.glob("*.init-tmp"):
+            leftover.unlink()
+
+
+@pytest.mark.parametrize("create_only", [True, False])
+def test_a_temporary_file_left_after_a_written_file_fails_the_write_and_only_then(
+    tmp_path: Path, monkeypatch, create_only: bool
+) -> None:
+    """With nothing in flight the removal's failure is the write's, as before #585: a stray temporary file
+    (create_only's hard link to the new file) is never left behind a warning (round 1). A plain write renames its
+    temporary file away, so nothing is left and the same refusal is never met (round 2: the twin)."""
+    dest = tmp_path / "out.txt"
+    real = ini.Path.unlink
+
+    def held_while_there(self, missing_ok=False):
+        if self.name.endswith(".init-tmp") and self.exists():
+            raise PermissionError(32, "the temporary file is held", str(self))
+        real(self, missing_ok=missing_ok)
+
+    monkeypatch.setattr(ini.Path, "unlink", held_while_there)
+    if create_only:
+        with pytest.raises(ini.PublishedError, match="the temporary file is held") as raised:  # #588: says it wrote
+            ini.write_atomic(dest, b"new", create_only=True)
+        assert isinstance(raised.value.__cause__, PermissionError)
+    else:
+        ini.write_atomic(dest, b"new")
+    assert dest.read_bytes() == b"new"  # the file was published either way
+    monkeypatch.undo()
+    assert len(list(tmp_path.glob("*.init-tmp"))) == (1 if create_only else 0)
+
+
+def test_on_windows_a_create_only_rename_refused_is_never_tried_again_so_a_file_made_since_is_kept(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Where links are not available, create_only checks the name is free and renames: a refusal there most likely
+    means a file appeared since and is held, and trying again would replace it (round 1's review)."""
+    dest = tmp_path / "out.txt"
+    monkeypatch.setattr(ini, "_RETRY_REPLACE", True)
+
+    def no_link(src, dst):
+        raise OSError("links are not available here")
+
+    real = ini.os.replace
+    calls: list[str] = []
+    waits: list[float] = []
+
+    def appears_and_is_held(src, dst):
+        calls.append(str(dst))
+        if len(calls) == 1:
+            Path(dst).write_bytes(b"somebody's file, made after the plan")
+            raise PermissionError(13, "Access is denied", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(ini.os, "link", no_link)
+    monkeypatch.setattr(ini.os, "replace", appears_and_is_held)
+    monkeypatch.setattr(ini, "_sleep", waits.append)
+    with pytest.raises(PermissionError):
+        ini.write_atomic(dest, b"new", create_only=True)
+    assert dest.read_bytes() == b"somebody's file, made after the plan"
+    assert len(calls) == 1 and waits == [] and not list(tmp_path.rglob("*.init-tmp"))
+
+
 # --------------------------------------------------------------------------- the owner's login and the roster
 def _with_login(tmp_path: Path, login: str = "ada") -> Path:
     path = tmp_path / "answers-login.json"
