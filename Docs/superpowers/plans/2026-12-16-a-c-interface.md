@@ -270,20 +270,23 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 7: the gate's checks of both crates (S9)
 
-- [ ] `tests/test_rust_crate.py`, test first. Its crate checks run over both crates:
+- [x] `tests/test_rust_crate.py`, test first. Its crate checks run over both crates:
   - each crate's `README.md` exists;
   - `LICENSE` and `NOTICE` are byte for byte the root's;
   - `publish = false`;
   - there is no inner `#![allow]`.
-- [ ] Its lint check takes the crate's expected table:
+- [x] Its lint check takes the crate's expected table:
   - `hog-noise` keeps `RUST_LINTS` and `CLIPPY_LINTS`.
   - `hog-noise-c` drops `unsafe_code`, which must be absent, and adds `unsafe_op_in_unsafe_fn = "deny"`, clippy's
     `undocumented_unsafe_blocks` and `missing_safety_doc`. `lint_findings`' parametrized test gains `hog-noise-c`'s
     good and missing cases.
-- [ ] The no-runtime-dependency check stays on `hog-noise`. A new check holds `hog-noise-c`'s runtime dependencies to
+- [x] The no-runtime-dependency check stays on `hog-noise`. A new check holds `hog-noise-c`'s runtime dependencies to
   `{"hog-noise": {"path": "../hog-noise"}}` and no `build-dependencies`. It fails on a manifest that adds `libc`.
-- [ ] Each new or changed test is seen to fail on a broken fixture, then pass. `uv run pytest tests/test_rust_crate.py`
+- [x] Each new or changed test is seen to fail on a broken fixture, then pass. `uv run pytest tests/test_rust_crate.py`
   passes with `HOG_NOISE_REQUIRE_CARGO=1`, not skipped.
+  *Broken fixtures in `hog-noise-c` (no README, NOTICE changed, `libc` added, `publish = true`, `unsafe_code` set, an
+  inner `#![allow]`) failed the six crate checks; removing the "is set" and "is declared" checks failed four of the new
+  parametrized cases. Then 60 passed with `HOG_NOISE_REQUIRE_CARGO=1`, none skipped, in 64 s.*
 
 ### Task 8: the documents and the mutation
 
