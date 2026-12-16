@@ -22,7 +22,7 @@ Nothing in LargeWorlds calls a C interface: it calls `hog_noise` from Python onl
 
 ## Where it stopped
 
-- **Line:** `docs/c-interface-design`, not pushed
+- **Line:** `docs/c-interface-design`, pushed; [#116](https://github.com/HogJonny-AMZN/HogNoise/pull/116)
 - **Half-built:** nothing: the design is locked, and no spec is written yet
 - **Next:** write the spec of the one increment, then its builder check and the owner's acceptance
 
