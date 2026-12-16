@@ -104,13 +104,18 @@ What the GPU tests do not show, found while building the rung
 
 ## The Rust crate
 
-`tests/test_rust_crate.py` runs the crate at `packages/rust/hog-noise` (`cargo fmt --check`, `clippy -D warnings`, and
-`cargo test` in both profiles) from the tests stage, so `make check` runs it ([the Rust spec](../superpowers/specs/2026-12-12-rust-port.md), R5).
+`tests/test_rust_crate.py` runs the workspace's two crates, `packages/rust/hog-noise` and its C interface
+`packages/rust/hog-noise-c` (`cargo fmt --check`, `clippy -D warnings`, and `cargo test` in both profiles) from the tests
+stage, so `make check` runs them ([the Rust spec](../superpowers/specs/2026-12-12-rust-port.md), R5; [the C interface's
+spec](../superpowers/specs/2026-12-16-a-c-interface.md), S9).
 
 - **`HOG_NOISE_REQUIRE_CARGO=1`** makes a missing `cargo` a failure. Only `ci.yml`'s `check` job sets it, after
   installing the toolchain `rust-toolchain.toml` pins.
 - **`CI` set without it** (`tests.yml`'s legs) skips the test, naming the job that runs it.
 - **Locally** it runs where `cargo` is on `PATH`, and skips with "cargo not on PATH" where it is not.
+- **A C and a C++ compiler** must be where the Rust tests run: `hog-noise-c`'s drivers test fails, naming the one
+  missing, rather than skipping ([the design's CI11](../design/2026-12-16-a-c-interface.md)). MSVC on Windows, which
+  `rustc` already needs; gcc and g++ on Linux.
 - **Reverting a mutation** in a Rust file: edit it back, or touch it. A copy that keeps the old time stamp leaves
   `cargo` reusing the mutated build.
 

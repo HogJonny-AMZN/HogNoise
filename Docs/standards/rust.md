@@ -84,6 +84,9 @@ The same formats as `python.md`, for the same reasons:
 - `#![forbid(unsafe_code)]` in every crate. A crate that needs `unsafe` is a decision with a design, not a line.
 - No mutable global state: no `static mut`, and no interior-mutable `static`. Constants and `const fn`-built tables
   are fine.
+- `hog-noise-c` is the one exception to both: it allows `unsafe`, for its C exports, and holds the one
+  interior-mutable `static`, the thread-local message `hog_noise_last_error()` returns
+  ([the C interface's design](../design/2026-12-16-a-c-interface.md), CI5 and CI6).
 - A binary's logic lives in functions the tests can call; `main` parses and dispatches.
 - A smoke run is an `examples/` file, run by `cargo run --example`, not code left in `main`.
 

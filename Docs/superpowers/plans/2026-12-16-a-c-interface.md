@@ -290,19 +290,22 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 8: the documents and the mutation
 
-- [ ] The crate's `README.md`: what it is, how to build the static and the dynamic library, how to link on gcc and MSVC
+- [x] The crate's `README.md`: what it is, how to build the static and the dynamic library, how to link on gcc and MSVC
   (the native libraries line), and the two drivers as examples. In the root `README.md`, line 126 gains the C
   interface beside the Rust crate.
-- [ ] rust.md, under *Structure*, gains one line naming `hog-noise-c` as the crate that allows `unsafe` and holds the
+- [x] rust.md, under *Structure*, gains one line naming `hog-noise-c` as the crate that allows `unsafe` and holds the
   one interior-mutable `static`, the thread-local message, with a link to the design's CI5 and CI6.
-- [ ] `Docs/standards/testing-project.md`'s *The Rust crate* names both crates, and gains one line: the Rust tests need
+- [x] `Docs/standards/testing-project.md`'s *The Rust crate* names both crates, and gains one line: the Rust tests need
   a C and a C++ compiler where they run (CI11).
-- [ ] The mutation (P7): swap `ys` and `zs` in `hog_noise_sample_points` and run
+- [x] The mutation (P7): swap `ys` and `zs` in `hog_noise_sample_points` and run
   `cargo test --release -p hog-noise-c --test drivers`. Its result must name all 239 `points3` cases in each of the
   three builds, and no other case. Paste the failure count and the first failing line into the pull request. Revert
   by editing the line back, not from a copy (testing-project.md: a copy keeps the old time stamp). The test passes
   again.
-- [ ] `uv run python tools/check.py --only docs` passes.
+- [x] `uv run python tools/check.py --only docs` passes.
+  *The mutation, in release: `717 failures`, 239 in each build, the same 239 ids in all three, none from another
+  kind; the first, `driver_c: hog/fnl/cellular_euclidean_cellvalue/grid_y0: 16099 of 16384 values differ, first at 0:
+  -0.2866756, expected 0.15336284`. Edited back, then 456 of 456 through all three. The docs stage: 204 files, no drift.*
 
 ### Task 9: close-out
 
