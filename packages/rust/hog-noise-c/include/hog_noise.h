@@ -161,6 +161,143 @@ hog_noise_status hog_noise_sampler_new(const hog_noise_params *params,
  */
 void hog_noise_sampler_free(hog_noise_sampler *sampler);
 
+/**
+ * The noise at one point, unrounded, written to `*out` (`Sampler::sample`).
+ *
+ * Refused, writing nothing: `HOG_NOISE_NULL_ARGUMENT` when `sampler` or `out` is null.
+ *
+ * # Safety
+ *
+ * `sampler` is null or a live handle; `out` is null or points at a writable `double`.
+ */
+hog_noise_status hog_noise_sample(const hog_noise_sampler *sampler,
+                                  double x,
+                                  double y,
+                                  double z,
+                                  double *out);
+
+/**
+ * The noise at each of `n` 3D points, rounded to `float`, into `out` (`n` long).
+ *
+ * Refused, writing nothing: `HOG_NOISE_NULL_ARGUMENT` for a null `sampler`, or a null buffer when `n` is not 0;
+ * `HOG_NOISE_BAD_LENGTH` when a buffer's bytes would pass `PTRDIFF_MAX`. A buffer is never read when `n` is 0.
+ *
+ * # Safety
+ *
+ * `sampler` is null or a live handle; `xs`, `ys` and `zs` hold `n` readable floats and `out` `n` writable ones
+ * that overlap none of them, or `n` is 0.
+ */
+hog_noise_status hog_noise_sample_points(const hog_noise_sampler *sampler,
+                                         const float *xs,
+                                         const float *ys,
+                                         const float *zs,
+                                         size_t n,
+                                         float *out);
+
+/**
+ * The noise at each of `n` 2D points, rounded to `float`, into `out` (`n` long).
+ *
+ * Refused, writing nothing: as `hog_noise_sample_points`.
+ *
+ * # Safety
+ *
+ * As `hog_noise_sample_points`, without `zs`.
+ */
+hog_noise_status hog_noise_sample_points_2d(const hog_noise_sampler *sampler,
+                                            const float *xs,
+                                            const float *ys,
+                                            size_t n,
+                                            float *out);
+
+/**
+ * The noise at each of `n` 3D points into `out` (`n` long), and its gradient into `out_gradient` (`3n` long, three
+ * per point).
+ *
+ * Refused, writing nothing: as `hog_noise_sample_points`, and also `HOG_NOISE_BAD_LENGTH` when `3n` overflows
+ * `size_t`, and `HOG_NOISE_NO_GRADIENT` for a configuration with no gradient, even when `n` is 0.
+ *
+ * # Safety
+ *
+ * As `hog_noise_sample_points`; `out_gradient` holds `3n` writable floats overlapping no other buffer.
+ */
+hog_noise_status hog_noise_sample_points_with_gradient(const hog_noise_sampler *sampler,
+                                                       const float *xs,
+                                                       const float *ys,
+                                                       const float *zs,
+                                                       size_t n,
+                                                       float *out,
+                                                       float *out_gradient);
+
+/**
+ * The noise at each of `n` 2D points into `out` (`n` long), and its gradient into `out_gradient` (`2n` long, two
+ * per point).
+ *
+ * Refused, writing nothing: as `hog_noise_sample_points_with_gradient`, with `2n`.
+ *
+ * # Safety
+ *
+ * As `hog_noise_sample_points_with_gradient`, without `zs`, with `out_gradient` `2n` long.
+ */
+hog_noise_status hog_noise_sample_points_with_gradient_2d(const hog_noise_sampler *sampler,
+                                                          const float *xs,
+                                                          const float *ys,
+                                                          size_t n,
+                                                          float *out,
+                                                          float *out_gradient);
+
+/**
+ * The noise on a grid, C order (`x` outermost), into `out`: cell `[ix, iy, iz]` at `(start + i) * scale` on each
+ * axis. `start`, `shape` and `scales` each point at three elements.
+ *
+ * Refused, writing nothing: `HOG_NOISE_NULL_ARGUMENT` for a null `sampler`, `start`, `shape` or `scales`, or a null
+ * `out` when `out_len` is not 0; `HOG_NOISE_BAD_LENGTH` when the shape's product overflows `size_t`, a `shape[a]`
+ * passes `INT64_MAX`, an axis's last point `start[a] + shape[a] - 1` passes `INT64_MAX`, or `out_len` is not the
+ * product (`"hog_noise_sample_grid: out_len is 5, the shape needs 6"`).
+ *
+ * # Safety
+ *
+ * `sampler` is null or a live handle; `start`, `shape` and `scales` are null or hold three readable elements;
+ * `out` holds `out_len` writable floats, or `out_len` is 0.
+ */
+hog_noise_status hog_noise_sample_grid(const hog_noise_sampler *sampler,
+                                       const int64_t *start,
+                                       const size_t *shape,
+                                       const double *scales,
+                                       float *out,
+                                       size_t out_len);
+
+/**
+ * The domain warp alone at each of `n` 3D points: the warped coordinates into `out` (`3n` long, three per point).
+ *
+ * Refused, writing nothing: as `hog_noise_sample_points`, and also `HOG_NOISE_BAD_LENGTH` when `3n` overflows
+ * `size_t`.
+ *
+ * # Safety
+ *
+ * As `hog_noise_sample_points`, with `out` `3n` long.
+ */
+hog_noise_status hog_noise_warp_points(const hog_noise_sampler *sampler,
+                                       const float *xs,
+                                       const float *ys,
+                                       const float *zs,
+                                       size_t n,
+                                       float *out);
+
+/**
+ * The domain warp alone at each of `n` 2D points: `out` is `2n` long, two per point.
+ *
+ * Refused, writing nothing: as `hog_noise_warp_points`, with `2n`.
+ *
+ * # Safety
+ *
+ * As `hog_noise_warp_points`, without `zs`, with `out` `2n` long.
+ */
+hog_noise_status hog_noise_warp_points_2d(const hog_noise_sampler *sampler,
+                                          const float *xs,
+                                          const float *ys,
+                                          size_t n,
+                                          float *out);
+
 #ifdef __cplusplus
 }  // extern "C"
 #endif  // __cplusplus

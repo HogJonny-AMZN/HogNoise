@@ -61,7 +61,6 @@ impl Refusal {
 
     /// S1's rule 2: `"<C function>: <argument> <what is wrong>"`, as `"hog_noise_sample_grid: out_len is 16384, the
     /// shape needs 16385"`.
-    #[cfg_attr(not(test), expect(dead_code, reason = "Task 4's grid export uses it"))]
     pub(crate) fn length(c_name: &str, argument: &str, what: &str) -> Refusal {
         Refusal {
             status: HogNoiseStatus::HogNoiseBadLength,

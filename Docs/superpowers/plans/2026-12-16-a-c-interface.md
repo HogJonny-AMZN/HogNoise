@@ -170,7 +170,7 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 4: the sampling exports and `tests/edges.rs` (S1, S9)
 
-- [ ] `tests/edges.rs` first. Each check below is against S1's rules. Output buffers are filled with a sentinel
+- [x] `tests/edges.rs` first. Each check below is against S1's rules. Output buffers are filled with a sentinel
   (`f32::from_bits(0x7fc0_dead)`) first, and checked unchanged after every refusal:
   - **Null arguments:** every null argument of every call gives `HOG_NOISE_NULL_ARGUMENT`, and the message
     `"<C function>: <argument> is null"`.
@@ -195,14 +195,16 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
     - It stays unchanged on this thread while another thread is refused and then succeeds.
   - **Threads:** one sampler read from eight threads at once over `scatter_3d` gives the single-threaded bits. A
     `const` assertion checks that `HogNoiseSampler: Send + Sync` and `HogNoiseParams: Send`.
-  - These fail on stub sampling exports that return `HogNoiseOk` and write nothing.
-- [ ] The eight sampling exports in `src/sampler.rs`, each in `guard` with its C name:
+  - These fail on stub sampling exports that return `HogNoiseOk` and write nothing. *On the stubs 8 of
+    10 failed; zero length passes either way (OK is its answer), and the record calls' nulls are Task 3's. "Set twice"
+    and "threads" first passed on the stubs, both sides sentinel, so each now also requires every point written.*
+- [x] The eight sampling exports in `src/sampler.rs`, each in `guard` with its C name:
   - The checks run in S1's order: null, lengths, then the Rust call.
   - The slices come from `slice` and `slice_mut`.
   - The grid and warps call Task 1's `_into` calls.
   - `GradientError::NoGradient` maps to `_NO_GRADIENT`, and a `LengthError` after rule 2 maps to `_BAD_LENGTH`.
   - The header is rewritten (P2).
-- [ ] The tests pass in both profiles.
+- [x] The tests pass in both profiles.
 
 ### Task 5: the C driver and the hog set (S7, S8)
 

@@ -14,4 +14,9 @@ pub use params::{
     HogNoiseParams, hog_noise_params_free, hog_noise_params_new, hog_noise_params_set_float,
     hog_noise_params_set_int, hog_noise_params_set_str,
 };
-pub use sampler::{HogNoiseSampler, hog_noise_sampler_free, hog_noise_sampler_new};
+pub use sampler::{
+    HogNoiseSampler, hog_noise_sample, hog_noise_sample_grid, hog_noise_sample_points,
+    hog_noise_sample_points_2d, hog_noise_sample_points_with_gradient,
+    hog_noise_sample_points_with_gradient_2d, hog_noise_sampler_free, hog_noise_sampler_new,
+    hog_noise_warp_points, hog_noise_warp_points_2d,
+};
