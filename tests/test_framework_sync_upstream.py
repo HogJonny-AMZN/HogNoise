@@ -257,7 +257,7 @@ def test_a_lock_behind_the_newest_release_lists_what_changed_added_and_removed(r
     serve([_v2()])
     code, out = _run(repo)
     assert code == 0  # inside the window on the day of the release
-    assert "lock is behind: 0.1.0 locked, 0.2.0 current, 3 managed file(s) changed" in out
+    assert "lock is behind: 0.1.0 locked, 0.2.0 current, 1 managed file(s) changed, 1 added, 1 removed" in out
     assert "changed: tools/one.py" in out
     assert "added: tools/three.py" in out
     assert "removed: tools/two.py" in out
@@ -355,6 +355,15 @@ def test_a_file_the_repository_turned_off_locally_is_not_reported_as_removed(rep
     _, out = _run(repo)
     assert "removed:" not in out
     assert "added: tools/three.py" in out
+    assert "1 managed file(s) changed, 1 added, 0 removed" in out  # none removed, so none counted
+
+
+def test_the_header_counts_changed_added_and_removed_each_apart(repo: Path, serve: Serve) -> None:
+    """Three different numbers, so any two counts swapped fail here (the 0.16.1 trial read both reports)."""
+    kept = {"tools/two.py": V1_FILES["tools/two.py"], "tools/four.py": "print('four')\n"}  # two stays as it was
+    serve([_release("0.2.0", {**V2_FILES, **kept})])
+    _, out = _run(repo)
+    assert "lock is behind: 0.1.0 locked, 0.2.0 current, 1 managed file(s) changed, 2 added, 0 removed" in out
 
 
 def test_a_file_the_repository_overrides_is_marked_as_changed_and_overridden(repo: Path, serve: Serve) -> None:
@@ -955,7 +964,7 @@ def test_a_run_behind_asks_git_for_the_host_the_upstream_names(
     assert code == 0, out
     assert out.splitlines()[0] == f"upstream {shown}: newest release v0.2.0 (2026-10-20, from the tag)"
     assert out.splitlines()[1:5] == [
-        "lock is behind: 0.1.0 locked, 0.2.0 current, 3 managed file(s) changed",
+        "lock is behind: 0.1.0 locked, 0.2.0 current, 1 managed file(s) changed, 1 added, 1 removed",
         "  changed: tools/one.py",
         "  added: tools/three.py",
         "  removed: tools/two.py",

@@ -163,7 +163,7 @@ the same trust as step 3's render, which runs the release's code too.
 By hand: what `--update` does, and the way to take a release it cannot.
 
 1. **See what moved.** `uv run python tools/framework_sync.py --upstream` prints `lock is behind: A locked, B current, N managed
-   file(s) changed` and lists each path as `changed`, `added` or `removed` (and marks one the repository overrides). It writes
+   file(s) changed, M added, K removed` and lists each path as `changed`, `added` or `removed` (and marks one the repository overrides). It writes
    nothing. **It says "current" whenever the versions are equal, without comparing files**, so a fix released without a version
    bump is not seen: the template bumps the version for every release. It names the latest release, never `main`:
    the version bump merges before its tag, so for a while `main` names a version that is not yet one to take
@@ -1657,7 +1657,9 @@ review*, says where each setting is):
 2. **Set a budget** on the automated review's additional usage, so a month cannot run past it.
 3. **Run `uv run python tools/required_checks.py --check`.** An automated-review rule in the file or on the branch is
    now exit 1: remove it from `.github/rulesets/default-branch.json`, and from the forge's ruleset by editing it there
-   (a person's step, as `--apply` is).
+   (a person's step, as `--apply` is). On an origin that is not github.com, `--check` refuses (exit 2, `origin is not a
+   github.com remote`): read `.github/rulesets/default-branch.json` by eye instead, and leave the forge's own ruleset to
+   a person, in its settings ([#579](https://github.com/HogJonny-AMZN/ai-first-template/issues/579)).
 
 **By hand, once, for the repository.** No check finds these; each was found by a repository taking 0.15.4:
 
@@ -1894,24 +1896,32 @@ And it **warns**, without failing:
 - `Docs/plan/board/README.md`, where the board is a directory of ticket files: copy *The ticket status*, *Depends on,
   Waits on*, *Landing a ticket in the new form*, *The activity log*, *Where it stopped*, *Handing a ticket over*, *A
   parent and its children* and *Lines a module declares*, and the example ticket's new lines and sections.
-- `Docs/glossary.md`, 23 rows: **Ticket status**, **Depends on**, **Acceptance criteria**, **Proof**, **Child
-  ticket**, **Activity log**, **Ticket field**, **Work stream**, **Holder**, **Lane**, **Ticket in flight**, **Where it
-  stopped**, **Stalled**, **Streams page**, **Inbox**, **Merge policy**, **Review round**, **Review result line**,
-  **Person time**, **Open question**, **Harness deny**, **Doctor** and **Pre-push guard**; and **Board page** says what
-  the page now opens with. Copy each from the release's `payload/Docs/glossary.md`: the standards that arrive with the
-  update use each word.
+- `Docs/glossary.md`, 23 rows: **Ticket status**, **Depends on**, **Acceptance criteria**, **Proof**, **Child ticket**,
+  **Activity log**, **Ticket field**, **Work stream**, **Holder**, **Lane**, **Ticket in flight**, **Where it stopped**,
+  **Stalled**, **Streams page**, **Inbox**, **Merge policy**, **Review round**, **Review result line**, **Person time**,
+  **Open question**, **Harness deny**, **Doctor** and **Pre-push guard**; and **Board page** says what the page now
+  opens with. Copy each from the release's `payload/Docs/glossary.md`: the standards that arrive with the update use
+  each word. A glossary with more columns than the payload's adapts each row to its own, and the **Board page** change
+  applies where the board is rendered from ticket files
+  ([#590](https://github.com/HogJonny-AMZN/ai-first-template/issues/590)). Where a seeded word overlaps a term of your
+  own (**Inbox** beside a domain's *Inbox event*, say), port the word and add a clause to whichever row a reader could
+  mistake ([#579](https://github.com/HogJonny-AMZN/ai-first-template/issues/579)).
 - `Docs/handoffs/CURRENT.md`: *In flight* becomes "`make streams` lists the work in flight, who holds it and where it
   stopped."; the paragraph on session truth gains "What is mid-build on a ticket is on the ticket, in its *Where it
-  stopped*." The day-0 checklist's step 3 names the pre-push guard and `make doctor`; a repository past day 0 passes
-  over it.
+  stopped*." Both are true only where the board is a directory of ticket files
+  ([#589](https://github.com/HogJonny-AMZN/ai-first-template/issues/589)): with a board kept by hand `make streams`
+  lists nothing, so pass over both. A handoff with no *In flight* section puts the first in its session-truth paragraph
+  with the second, as one short sentence ([#573](https://github.com/HogJonny-AMZN/ai-first-template/issues/573)); a
+  handoff at its line limit (`checks.handoff_max_lines`) trims a line to make room. The day-0 checklist's step 3 names
+  the pre-push guard and `make doctor`; a repository past day 0 passes over it.
 - `README.md`: one clause, "`make doctor` says what this machine still lacks". Optional.
 - An enabled harness's settings file: not by hand. `make adapters` (step 1) writes the denies.
 
-1. **Take 0.16.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
-   from (*Before you start*), then sync as your CI syncs, extras included, then `make adapters` (the update does not
-   run it). Do this before step 3: your 0.15.5 tools do not know the new key. Write the session's journal entry
-   (*With `--update`*) before `make check`: until it exists, `make check` stops at `journal-branch`, before the
-   tests that name what steps 2 and 4 repair.
+1. **Take 0.16.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start from
+   (*Before you start*), then sync as your CI syncs, extras included, then `make adapters` (the update does not run it).
+   Do this before step 3: the tools of the release you are on (0.15.5's, or an older one's when you take several at
+   once) do not know the new key. Write the session's journal entry (*With `--update`*) before `make check`: until it
+   exists, `make check` stops at `journal-branch`, before the tests that name what steps 2 and 4 repair.
 2. **Port the workflow** above, in the same pull request: the five workflow test cases fail until it is done.
 3. **State the streams' day.** Under `[checks]` in `framework.toml`, add one line, and commit it after the update's
    own commit, with the journal entry and the repairs of steps 1, 2 and 4 (the settings file `make adapters` wrote,
@@ -2059,3 +2069,107 @@ of the release; open an issue with the finding.
 3. **Check it.** Commit the branch's journal entry with the seeds you ported, as `--update`'s closing lines say
    ("commit the entry with your repairs"); until then the `docs` stage names `journal-branch`. Then `make check` passes, and `--upstream` says `lock is current: 0.16.1 locked` (once
    the `v0.16.1` tag exists; before it, `lock is ahead`).
+
+## 0.17.0: lanes, their handoffs and their journal line, and the findings from taking 0.16.x
+
+0.17.0 is a minor. A person who runs several agent sessions at once gives each a **lane**, a name on their roster
+row, and each lane keeps its own handoff and its own journal files, so two sessions never write one file
+([the design](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/design/2026-12-15-lanes-work-like-developers.md),
+[the spec](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/superpowers/specs/lanes-work-like-developers.md)).
+It adds no stage and one docs-check finding name, `lane-handoff`. A repository whose roster rows declare no lanes, and
+whose session files have no `**Lane:**` line, sees no check stricter than before. It also fixes what repositories
+found taking 0.16.0 and 0.16.1: wording, two tools that now say more, and seeds that named the template's own
+issues. It adds no framework ledger entry. It asks little by hand (below). A repository on 0.16.0 or older takes
+the earlier releases' hand steps too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update unless it says otherwise.
+
+- **The roster** ([journal.md](journal.md), *The roster* and *Lanes*): a `[[people]]` row may carry `lanes` and
+  `retired_lanes`, lists of lane names (1 to 24 lower-case letters, digits or single hyphens, neither first nor last;
+  not `none`, nor a name Windows reserves), each lane on one list of its row once. `tools/framework_config.py`
+  refuses a row that breaks this, naming it.
+- **Lane handoffs**: `Docs/handoffs/people/<login>.<lane>.md`, beside `people/<login>.md`. The `handoff` finding
+  holds each to the line limit and a real `Last updated` day, and names one whose lane is on no list of its login's
+  row, or that has no roster. `journal-day` holds it to its lane's own files, as it holds a per-login handoff to the
+  bare login's; a retired lane's is not held.
+- **The `Lane` line** in a session file's header, after `**Status:**`, says which lane the session works.
+  `journal-author` reads it from the key's day (below); left out, the session is the bare login.
+- **The open-`Outcome` key**: `journal-intent` reads an open outcome against later files of the same login and the
+  same lane. A file with no `Lane` line keys as before, so a repository with none sees no change.
+- **`lane-handoff`**, a new finding, from the key's day: each live lane's handoff is rewritten the day the lane
+  works. Once a row declares a lane, live or retired, its login's own `people/<login>.md` is held the same way, to
+  the sessions with no `Lane` line. A row with no lanes is not held.
+- **`AGENTS.md`**, *Read first*, step 1: *Know your lane*, then the lane's handoff before the login's.
+- **The definition of done**, `journal.md` and `workflow.md` say each of the above.
+- **`--upstream` counts added and removed files apart** ([PR #605](https://github.com/HogJonny-AMZN/ai-first-template/pull/605)): `lock is behind: 0.16.1 locked, 0.17.0
+  current, N managed file(s) changed, M added, K removed`, the words `--update` uses, where it gave one number
+  for all three. A file the repository overrides is still counted, though `--update` keeps it out.
+- **A pytest stage that wrote no result says so** ([#579](https://github.com/HogJonny-AMZN/ai-first-template/issues/579)'s fourth item, [PR #604](https://github.com/HogJonny-AMZN/ai-first-template/pull/604)): `check.py` gives each
+  pytest stage `--junit-xml` beside its `--basetemp`, and when the stage fails and wrote no result, the gate adds
+  `pytest wrote no result: it stopped before its session finished, so the output above may name no test`, with
+  what to do. A usage error (exit 4) is not marked.
+- **The ticket-status warning** ([#574](https://github.com/HogJonny-AMZN/ai-first-template/issues/574), [PR #598](https://github.com/HogJonny-AMZN/ai-first-template/pull/598)): a *Now* ticket's suggested status reads `In progress`
+  here (the Now section's default; `Ready` if nobody has started it). A ticket's free-text `State` still passes,
+  and the warning no longer names a release it fails from: a release that makes it fail says so in its notes.
+- **What the handoff holds** ([#580](https://github.com/HogJonny-AMZN/ai-first-template/issues/580), [PR #602](https://github.com/HogJonny-AMZN/ai-first-template/pull/602)): `workflow.md` gains it, after its records table: what
+  each section of `CURRENT.md` holds, and three habits that keep it a snapshot (an entry shrinks when its ticket
+  lands, a sweep before each edit, a third of the line limit kept free). The seeded handoff points at it (below).
+- **A skill's extension is read first** ([#586](https://github.com/HogJonny-AMZN/ai-first-template/issues/586), [PR #602](https://github.com/HogJonny-AMZN/ai-first-template/pull/602)): each of the eleven skills says that when its
+  `project.md` is there, it is read before the skill is followed.
+- **Wording, corrected in place** ([#573](https://github.com/HogJonny-AMZN/ai-first-template/issues/573), [#589](https://github.com/HogJonny-AMZN/ai-first-template/issues/589), [#590](https://github.com/HogJonny-AMZN/ai-first-template/issues/590), [#579](https://github.com/HogJonny-AMZN/ai-first-template/issues/579)'s items 1 to 3, [PR #598](https://github.com/HogJonny-AMZN/ai-first-template/pull/598)): the
+  0.16.0 section's seed bullets for `CURRENT.md` and the glossary, and its step 1; the 0.15.4 section's step 3 for
+  an origin that is not github.com. A repository that took those releases has nothing to redo.
+
+**The key, `checks.lane_rules_from`.** A quoted day, `"off"`, or absent; absent and `"off"` hold nothing, and so does
+a day while the `journal` module is off. `init new` and `init adopt` write it. An update adds it where it is
+missing, as the day after the update, with a `note:` line that says what it holds. **This update does not add
+it:** your older tool runs it, and does not know the key. Nothing is held without it, so there is no hurry: add it
+by hand (step 4) when you want the rules, or let the next update add it.
+
+**If the gate names something it passed before.** It should not, until a row declares a lane and the key is a day.
+Then the first bare-login session of that person after the key's day is held to `people/<login>.md`: if theirs is
+stale, that session rewrites it (step 4). Any other new finding is a fault of the release; open an issue with it.
+
+**Seeds it fixed.** An update never rewrites a seed, so these reach you only if you port them:
+
+- `Docs/glossary.md`: the rows **Lane handoff**, **Retired lane** and **Bare login**, new; **Lane**, rewritten (it
+  named only a ticket field's role, and now names a person's standing role first); and **Session truth**'s
+  clauses for a lane handoff (its path, and who writes it). Take them from the release's copy under `payload/` at
+  the tag `v0.17.0`.
+- `Docs/handoffs/CURRENT.md`: the session-truth sentence names a lane's handoff beside the per-login one. From
+  [PR #602](https://github.com/HogJonny-AMZN/ai-first-template/pull/602): the checklist's snapshot item points at `workflow.md`'s *What the handoff holds*, and *In flight*,
+  *What the owner has said that still holds* and *Open, and waiting on a person* each gain a line on what they
+  hold. Port the lines into your own handoff's sections if it still has them.
+- `Docs/README.md`: the *Starting any session* row names your lane's handoff before your own.
+- `Docs/glossary.md`, beyond the lanes rows: the **Activity log** row escapes the three pipes in its code span
+  ([#590](https://github.com/HogJonny-AMZN/ai-first-template/issues/590)), which GitHub split into six cells; the **Review round** and ~~row id~~ rows no longer link the
+  template's issues ([#578](https://github.com/HogJonny-AMZN/ai-first-template/issues/578)).
+- `Docs/plan/board/README.md` ([#574](https://github.com/HogJonny-AMZN/ai-first-template/issues/574)): its sentence on a free-text `State` names no release it fails from,
+  as the warning now says.
+- `.github/workflows/ci.yml`: the *Read the description* step's comment is rewrapped at 120 columns ([#575](https://github.com/HogJonny-AMZN/ai-first-template/issues/575)),
+  and its comments no longer cite four of the template's issues, six times ([#578](https://github.com/HogJonny-AMZN/ai-first-template/issues/578)). In your workflow those
+  numbers name issues of your own tracker that have nothing to do with them: remove them by hand.
+- The specimen code under `apps/` and `packages/` ([#578](https://github.com/HogJonny-AMZN/ai-first-template/issues/578)), if you still have it: the docstrings of eight files no
+  longer cite the template's issues. Remove the numbers by hand, as in the workflow;
+  `grep -rnE '#[0-9]{2,}' apps packages .github/workflows` finds them.
+
+1. **Take 0.17.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*). Nothing is held until a roster row declares a lane; to decline the rules altogether,
+   write `lane_rules_from = "off"` under `[checks]` in `framework.toml`, and every later update leaves the line
+   alone.
+2. **If `AGENTS.md` is overridden**, the update says `changed: AGENTS.md (you override this file)`: fold in *Read
+   first*'s step 1 by hand, from the release's copy.
+3. **Optionally, port the seeds** above. Remove the template's issue numbers from the workflow and the specimen
+   code whether or not you port the rest: a reader takes them for yours.
+4. **To add lanes**: add `lanes = [...]` to your row, and, if the update did not, the key under `[checks]`:
+
+   ```toml
+   [checks]
+   lane_rules_from = "<the day after this update's commit, UTC>"   # a quoted day, or "off"
+   ```
+
+   From then each lane's first session writes its handoff (what it holds is in `journal.md`, *Lanes*), and your
+   own bare-login sessions keep
+   `people/<login>.md` current; rewrite it first if it is stale.
+5. **Check it.** Commit the branch's journal entry, as `--update`'s closing lines say. Then `make check` passes, and
+   `--upstream` says `lock is current: 0.17.0 locked` (once the `v0.17.0` tag exists; before it, `lock is ahead`).

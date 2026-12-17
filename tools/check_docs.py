@@ -31,18 +31,23 @@ Checks, in the order they run:
   in the journal index (a ``YYYY-MM-DD-<login>-HHMM.md`` file needs none, and lives in its month folder ``YYYY-MM/``:
   one elsewhere, an old-form file in a month folder, a stray file there, or a month folder that is not a month is a
   finding); the day the handoff was last updated has a journal file of that date
-  or later, and the day a per-login handoff was last updated has a new-form journal file of that login
+  or later, and the day a per-login handoff was last updated has a new-form journal file of that login (any lane);
+  a lane handoff's day has one of that lane (``**Lane:**``), unless the lane is retired or there is no roster
+- **lane-handoff**: with ``checks.lane_rules_from`` a day and the journal module on, each live lane on a roster row
+  with a new-form session file dated that day or later has its handoff ``<login>.<lane>.md``, dated on or after the
+  lane's newest such file; so does the bare login, ``<login>.md``, when its row declares a lane, live or retired
 - **journal-branch**: a branch whose commits change anything adds or edits a session file in those commits, so
   another session's file for the day does not stand in for it; a staged session file counts, so the commit that
   brings a late entry passes the hook; a branch only a bot wrote (``BOT_AUTHORS``) is exempt, and with no base, or
   before the first commit, it is silent
 - **journal-author**: with a ``[[people]]`` roster, every new-form session file has a summary and every entry names
-  its author, and every login named is on the roster; an entry is a ``###`` heading, so a ``##`` one is reported
+  its author, and every login named is on the roster; an entry is a ``###`` heading, so a ``##`` one is reported;
+  from ``checks.lane_rules_from``'s day, a ``**Lane:**`` line is written once, names a lane, and is on its login's row
 - **journal-intent**: with ``checks.journal_rules_from`` a day in ``framework.toml``, every new-form session
   file dated that day or later has the five intent lines in its header (``Building``, ``For and why``,
   ``Done means``, and a ``This session`` with its ``Outcome`` for each slice), filled and within the limit, and
-  no outcome is left ``open`` once a later slice, or a later day's file of the same login, has started; from
-  that day an old-form file is ``journal-index``'s finding
+  no outcome is left ``open`` once a later slice, or a later day's file of the same login and lane, has started;
+  from that day an old-form file is ``journal-index``'s finding
 - **adr-index**: every ``ADR-NNN-*.md`` or ``ADR-YYYY-MM-DD-<slug>.md`` is a row in the decisions index and every
   indexed one exists
 - **adr-duplicate**: two ADR files with one ADR id (a number, or a date and slug); a dated name with an unreal day, no
@@ -78,7 +83,8 @@ Checks, in the order they run:
   parent and a ticket with no dated log line are not held (``where_it_stopped`` reads the section)
 - **handoff**: the handoff exists, carries a real ``**Last updated:**`` date and is within ``handoff_max_lines``;
   a per-login handoff (``<handoff_people_dir>/<login>.md``, that person's session truth) is held to the same two rules,
-  is named for a login that is on the roster when there is one, and nothing else lives in that directory
+  is named for a login that is on the roster when there is one, and nothing else lives in that directory but a lane
+  handoff (``<login>.<lane>.md``), whose lane is on its login's row
 - **adr-refs**: ADR relation headers (``Superseded by``/``Supersedes``, ``Extended by``/``Extends``) point both ways
 - **glossary-row**, **terms**, **vocabulary**: every row of the glossary's retired table parses into one enforceable
   term, and a live term has one row (a second sense is told apart in parentheses after the term); every design, spec
@@ -195,6 +201,8 @@ MONTH_DIR_RE = re.compile(r"[0-9]{4}-[0-9]{2}\Z")
 _EXTENSION_RE = re.compile(r"(?P<base>.+)-project\.md\Z")
 #: A per-login handoff's file name: a login and ``.md``, nothing else (no README: ``readme`` is a login GitHub permits).
 _LOGIN_FILE_RE = re.compile(rf"(?P<login>{fc.LOGIN_PATTERN})\.md\Z")
+#: A lane handoff's file name: a login, a dot, a lane and ``.md`` (``people/<login>.<lane>.md``).
+_LANE_FILE_RE = re.compile(rf"(?P<login>{fc.LOGIN_PATTERN})\.(?P<lane>{fc.LANE_PATTERN})\.md\Z")
 #: Names Windows reserves as file stems, any case: a checkout there could not hold such a file.
 _WINDOWS_RESERVED = frozenset(
     {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
@@ -366,6 +374,8 @@ class Context:
     journal_rules_from: str | None = None
     #: ``checks.stream_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
     stream_rules_from: str | None = None
+    #: ``checks.lane_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
+    lane_rules_from: str | None = None
     _listings: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
     def text(self, rel: str) -> str:
@@ -394,6 +404,16 @@ class Context:
         silent: no key, or ``off``. No module condition: the board is the core's."""
         day = self.stream_rules_from
         return None if day is None or day == fc.STREAM_RULES_OFF else day
+
+    @property
+    def lane_rules_day(self) -> str | None:
+        """The day from which ``lane-handoff`` holds a lane's handoff and ``journal-author`` reads the ``Lane`` line,
+        as ``YYYY-MM-DD``; ``None`` when they are silent: no key, ``off``, or the journal module off (every rule it
+        gates reads the journal)."""
+        day = self.lane_rules_from
+        if day is None or day == fc.LANE_RULES_OFF or not self.module_on("journal"):
+            return None
+        return day
 
     @cached_property
     def board_is_directory(self) -> bool:
@@ -485,18 +505,19 @@ def load_context(root: Path) -> Context:
         config = fc.load_framework(config_path)
         docs, limit, modules, people = config.docs, config.handoff_max_lines, config.modules, config.people
         rules_from, stream_from = config.journal_rules_from, config.stream_rules_from
+        lane_from = config.lane_rules_from
         if rules_from is None:
             rules = "no journal rules day"
         else:
             rules = "journal rules off" if rules_from == fc.JOURNAL_RULES_OFF else f"journal rules from {rules_from}"
         _LOGGER.info(
             f"read {config_path}: handoff limit {limit}, journal {modules['journal']}, {rules}, "
-            f"stream rules {stream_from or 'none'}, "
+            f"stream rules {stream_from or 'none'}, lane rules {lane_from or 'none'}, "
             f"{len(people)} on the roster"
         )
     else:
         docs, limit, modules = fc.DocsConfig(), fc.DEFAULT_HANDOFF_MAX_LINES, {"core": "on", "journal": "on"}
-        people, rules_from, stream_from = (), None, None
+        people, rules_from, stream_from, lane_from = (), None, None, None
         _LOGGER.info(f"no framework.toml under {root}: the framework's defaults apply (handoff limit {limit})")
     texts: dict[str, str] = {}
     unreadable: dict[str, str] = {}
@@ -529,6 +550,7 @@ def load_context(root: Path) -> Context:
         schema=schema,
         journal_rules_from=rules_from,
         stream_rules_from=stream_from,
+        lane_rules_from=lane_from,
     )
 
 
@@ -1564,26 +1586,32 @@ def check_extension_base(ctx: Context) -> list[Finding]:
     ]
 
 
-def _handoff_login(rel: str) -> str | None:
-    """The login a per-login handoff is named for, or ``None`` when the name is not a login plus ``.md``."""
-    match = _LOGIN_FILE_RE.fullmatch(posixpath.basename(rel))
-    if match is None or len(match.group("login")) > fc.LOGIN_MAX:
+def _handoff_owner(rel: str) -> tuple[str, str | None] | None:
+    """Whose handoff a file in the people folder is: ``(login, None)`` for ``<login>.md``, ``(login, lane)`` for a lane
+    handoff ``<login>.<lane>.md``, or ``None`` when the name is neither (a login longer than ``LOGIN_MAX``, or a lane
+    that is not ``fc.is_lane``: upper-case, a name Windows reserves, or ``none``)."""
+    name = posixpath.basename(rel)
+    match = _LOGIN_FILE_RE.fullmatch(name)
+    if match is not None:
+        return (match.group("login"), None) if len(match.group("login")) <= fc.LOGIN_MAX else None
+    match = _LANE_FILE_RE.fullmatch(name)
+    if match is None or len(match.group("login")) > fc.LOGIN_MAX or not fc.is_lane(match.group("lane")):
         return None
-    return match.group("login")
+    return match.group("login"), match.group("lane")
 
 
-def _dated_people_handoffs(ctx: Context) -> list[tuple[str, str, str]]:
-    """The per-login handoffs that are readable, named for a login and dated with a real day, as ``(path, login,
-    the Last updated token)``. Everything else in the directory is the ``handoff`` check's or the corpus check's
-    finding, so ``journal-day`` reads only these."""
-    found: list[tuple[str, str, str]] = []
+def _dated_people_handoffs(ctx: Context) -> list[tuple[str, str, str | None, str]]:
+    """The handoffs in the people folder that are readable, named for a login or a lane and dated with a real day, as
+    ``(path, login, lane or None, the Last updated token)``. Everything else in the directory is the ``handoff``
+    check's or the corpus check's finding, so ``journal-day`` reads only these."""
+    found: list[tuple[str, str, str | None, str]] = []
     for rel in _people_files(ctx):
-        login = _handoff_login(rel)
-        if login is None or rel not in ctx.texts:
+        owner = _handoff_owner(rel)
+        if owner is None or rel not in ctx.texts:
             continue
         updated = _last_updated(ctx, rel)
         if updated is not None and updated[1] is not None:
-            found.append((rel, login, updated[0]))
+            found.append((rel, owner[0], owner[1], updated[0]))
     return found
 
 
@@ -1621,16 +1649,33 @@ def check_journal_day(ctx: Context) -> list[Finding]:
                 "a new day starts a new session file",
             )
         )
-    # a per-login handoff is held to that login's own new-form files: the session that writes it writes its journal file
-    for rel, login, own in _dated_people_handoffs(ctx):
-        mine = sorted(day for day, author in sessions if author is not None and author.lower() == login.lower())
+    # a per-login handoff is held to every new-form file of its login, lanes included: it holds the context across the
+    # person's lanes. A lane handoff is held to its lane's files; a retired lane's is not (retiring it rewrites its
+    # Status on a day the lane did not work), nor is any lane handoff with no roster (``handoff`` reports the file).
+    people = {person.login.casefold(): person for person in ctx.people}
+    keyed: list[tuple[str, tuple[str, str | None]]] = []  # (day, key) of each new-form session file
+    for rel in _session_files(ctx):
+        found = _session_day_and_login(rel)
+        if found is not None and found[1] is not None:
+            keyed.append((found[0], _session_key(found[1], ctx.text(rel))))
+    for rel, login, lane, own in _dated_people_handoffs(ctx):
+        if lane is None:
+            mine = sorted(day for day, (who, _) in keyed if who == login.casefold())
+            none_yet = f"@{login} has no new-form journal file"
+            newest = f"@{login}'s newest journal file is"
+        else:
+            person = people.get(login.casefold())
+            if person is None or person.lane_status(lane) == "retired":
+                continue
+            mine = sorted(day for day, key in keyed if key == (login.casefold(), lane.casefold()))
+            none_yet = f"@{login}'s lane {lane} has no new-form journal file"
+            newest = f"the newest journal file of @{login}'s lane {lane} is"
         if not mine:
             findings.append(
                 Finding(
                     "journal-day",
                     rel,
-                    f"last updated {own} but @{login} has no new-form journal file; the session that writes a "
-                    "handoff writes its journal file",
+                    f"last updated {own} but {none_yet}; the session that writes a handoff writes its journal file",
                 )
             )
         elif mine[-1] < own:
@@ -1638,8 +1683,81 @@ def check_journal_day(ctx: Context) -> list[Finding]:
                 Finding(
                     "journal-day",
                     rel,
-                    f"last updated {own} but @{login}'s newest journal file is {mine[-1]}; a new day starts a new "
-                    "session file",
+                    f"last updated {own} but {newest} {mine[-1]}; a new day starts a new session file",
+                )
+            )
+    return findings
+
+
+def check_lane_handoff(ctx: Context) -> list[Finding]:
+    """With ``checks.lane_rules_from`` a day (``Context.lane_rules_day``), each session that works writes its handoff
+    the day it works: a live lane's ``<login>.<lane>.md``, and the bare login's ``<login>.md`` once its row declares a
+    lane, live or retired (the owner, 2026-12-15: "hold bare login only when lanes declared"). A handoff that is
+    missing, or dated before the newest session file of its group that day or later, is a finding.
+
+    Not held: a retired lane, a lane on no row (``journal-author``'s), a row with no lanes, a login off the roster, a
+    repository with no roster, an unreadable session file or handoff (the corpus check's), and a handoff with no real
+    ``Last updated`` day (``handoff``'s). Silent with no key, ``off``, or the journal module off.
+    """
+    start = ctx.lane_rules_day
+    if start is None or not ctx.people:
+        return []
+    rows = {person.login.casefold(): person for person in ctx.people}
+    newest: dict[tuple[str, str | None], tuple[str, str]] = {}  # key -> (day, rel), the later name on a tie
+    for rel in _session_files(ctx):
+        found = _session_day_and_login(rel)
+        if found is None or found[1] is None or found[0] < start or rel not in ctx.texts:
+            continue
+        key = _session_key(found[1], ctx.text(rel))
+        if key not in newest or (found[0], rel) > newest[key]:
+            newest[key] = (found[0], rel)
+    # an unreadable handoff exists: it is the corpus check's finding, never called missing here
+    unreadable = [rel for rel in ctx.unreadable if _in_scope(rel, ctx.docs.handoff_people_dir, False)]
+    handoffs = {
+        (owner[0].casefold(), owner[1].casefold() if owner[1] else None): rel
+        for rel in [*_people_files(ctx), *unreadable]
+        if (owner := _handoff_owner(rel)) is not None
+    }
+    directory = ctx.docs.handoff_people_dir
+    findings: list[Finding] = []
+    for (login_key, lane), (day, rel) in sorted(newest.items(), key=lambda item: (item[0][0], item[0][1] or "")):
+        person = rows.get(login_key)
+        if person is None:
+            continue
+        if lane is not None:
+            status = person.lane_status(lane)
+            if status != "live":
+                continue
+            lane = next(name for name in person.lanes if name.casefold() == lane)  # spelled as the row spells it
+            path = f"{directory}/{person.login}.{lane}.md"
+            missing = (
+                f"@{person.login}'s lane {lane} has a session file, {rel}, and no handoff: a lane's session writes "
+                "its own handoff the day it works"
+            )
+            whose, when = f"@{person.login}'s lane {lane}", "the lane works"
+        else:
+            if not person.lanes and not person.retired_lanes:
+                continue
+            path = f"{directory}/{person.login}.md"
+            missing = (
+                f"@{person.login} has a session file, {rel}, with no lane, and no handoff: a session writes its own "
+                "handoff the day it works"
+            )
+            whose, when = f"@{person.login} with no lane", "the session works"
+        handoff = handoffs.get((login_key, lane))
+        if handoff is None:
+            findings.append(Finding("lane-handoff", path, missing))
+            continue
+        updated = _last_updated(ctx, handoff)
+        if updated is None or updated[1] is None:
+            continue  # no real day (the handoff check's finding), or unreadable (the corpus check's)
+        if updated[0] < day:
+            findings.append(
+                Finding(
+                    "lane-handoff",
+                    handoff,
+                    f"last updated {updated[0]}, before the newest session file of {whose}, {rel} ({day}): rewrite "
+                    f"the handoff the day {when}",
                 )
             )
     return findings
@@ -1776,6 +1894,36 @@ def session_summary(text: str) -> str | None:
     return None
 
 
+_LANE_PREFIX = "**Lane:**"
+
+
+def session_lanes(text: str) -> tuple[str, ...]:
+    """Every ``**Lane:**`` value in a session file's header (before its first ``###`` entry, outside code fences and
+    comments), stripped, in order; read as ``session_summary`` reads its line. Empty values are kept: the caller judges
+    them."""
+    found: list[str] = []
+    for _, line in prose_lines(text)[0]:
+        if _entry_title(line) is not None:
+            break
+        value = _after(_LANE_PREFIX, line)
+        if value is not None:
+            found.append(value)
+    return tuple(found)
+
+
+def file_lane(text: str) -> str | None:
+    """The lane a session file works, the key the checks group it by: its first ``**Lane:**`` value, casefolded, or
+    ``None`` (the bare login) when it has none or the value is empty."""
+    lanes = session_lanes(text)
+    return lanes[0].casefold() if lanes and lanes[0] else None
+
+
+def _session_key(login: str, text: str) -> tuple[str, str | None]:
+    """The key that ``journal-day``, ``journal-intent`` and ``lane-handoff`` group a session file by: its login,
+    casefolded, and its lane (``file_lane``)."""
+    return login.casefold(), file_lane(text)
+
+
 #: The intent lines of a session file's header, in the order a file gives them: what is being built, for whom and why,
 #: what done means, and then a ``This session`` and its ``Outcome`` for each slice.
 INTENT_NAMES = ("Building", "For and why", "Done means", "This session", "Outcome")
@@ -1833,7 +1981,7 @@ def is_open(outcome: str) -> bool:
 
 def _journal_intent_findings(intent: Intent) -> tuple[list[str], bool]:
     """What is wrong with one file's intent lines, as detail strings, and whether its last outcome is ``open`` with
-    its pairs in order (the caller then looks for a later file of the same login)."""
+    its pairs in order (the caller then looks for a later file of the same login and lane, ``_session_key``)."""
     problems: list[str] = []
     for name in INTENT_NAMES:
         values = intent.all(name)
@@ -1864,39 +2012,42 @@ def check_journal_intent(ctx: Context) -> list[Finding]:
     """With ``checks.journal_rules_from`` a day, every new session file (a new-form file in its month folder, dated
     that day or later) says what the session meant to do: the five intent lines in its header, each once filled and
     within ``HEADER_LINE_MAX``, the slices and their outcomes in pairs, and no outcome left ``open`` once a later
-    slice, or a later day's file of the same login, has started. Silent with no day, with ``off``, or with the
-    journal module off. It needs no roster.
+    slice, or a later day's file of the same login and lane (``_session_key``), has started. Silent with no day, with
+    ``off``, or with the journal module off. It needs no roster.
 
     A file whose entries name tickets (``_tickets_named``) is held by the ticket rule instead of the login rule:
     ``_still_open_on_tickets`` says when its open outcome is a finding."""
     start = ctx.journal_rules_day
     if start is None:
         return []
-    days: dict[str, list[str]] = {}  # login, lower-case -> the days of its well-placed new-form files
-    dated: list[tuple[str, str, str]] = []
+    # the key is the login and the lane (_session_key): a lane's open outcome is closed by that lane's later file only
+    days: dict[tuple[str, str | None], list[str]] = {}
+    dated: list[tuple[str, str, str, str | None]] = []
     for rel in _session_files(ctx):
         day_and_login = _session_day_and_login(rel)
         if day_and_login is None or day_and_login[1] is None:
             continue
         day, login = day_and_login
-        days.setdefault(login.lower(), []).append(day)
-        dated.append((rel, day, login))
-    named = _tickets_named(ctx, [rel for rel, _, _ in dated])
+        key = _session_key(login, ctx.text(rel))
+        days.setdefault(key, []).append(day)
+        dated.append((rel, day, login, key[1]))
+    named = _tickets_named(ctx, [rel for rel, _, _, _ in dated])
     findings: list[Finding] = []
     held = 0
-    for rel, day, login in dated:
+    for rel, day, login, lane in dated:
         if day < start:
             continue
         held += 1
         problems, still_open = _journal_intent_findings(session_intent(ctx.text(rel)))
         if still_open and named[rel]:
-            problem = _still_open_on_tickets(ctx, rel, day, login, dated, named)
+            problem = _still_open_on_tickets(ctx, rel, day, login, lane, dated, named)
             problems += [problem] if problem is not None else []
             still_open = False
-        later = min((other for other in days[login.lower()] if other > day), default=None) if still_open else None
+        mine = days[(login.casefold(), lane)]
+        later = min((other for other in mine if other > day), default=None) if still_open else None
         if later is not None:
             problems.append(
-                f"**Outcome:** is still open, and @{login} has a session file dated {later}: "
+                f"**Outcome:** is still open, and {_whose(login, lane)} has a session file dated {later}: "
                 "say whether it landed and what is left"
             )
         findings.extend(Finding("journal-intent", rel, problem) for problem in problems)
@@ -1920,25 +2071,36 @@ def _tickets_named(ctx: Context, rels: list[str]) -> dict[str, frozenset[str]]:
     return named
 
 
+def _whose(login: str, lane: str | None) -> str:
+    """How a ``journal-intent`` detail names the author of a session file: ``@login``, and its lane when it has one."""
+    return f"@{login}" if lane is None else f"@{login} (lane {lane})"
+
+
 def _still_open_on_tickets(
     ctx: Context,
     rel: str,
     day: str,
     login: str,
-    dated: list[tuple[str, str, str]],
+    lane: str | None,
+    dated: list[tuple[str, str, str, str | None]],
     named: dict[str, frozenset[str]],
 ) -> str | None:
-    """Why the open outcome of ``rel`` (dated ``day``, by ``login``), a file that names tickets, is a finding, or
-    ``None``. The first case that holds: (1) a later-day file of the same login names one of the same tickets; (2) one
-    of its tickets is done in the tree, and the same login has a session file dated after both ``day`` and the
-    ticket's done day, its newest ``log_days`` day (a done ticket with no dated log line flags nothing here)."""
-    own = sorted((other_day, other) for other, other_day, who in dated if who.lower() == login.lower())
+    """Why the open outcome of ``rel`` (dated ``day``, by ``login`` in ``lane``), a file that names tickets, is a
+    finding, or ``None``. The first case that holds: (1) a later-day file of the same login and lane names one of the
+    same tickets; (2) one of its tickets is done in the tree, and the same login and lane has a session file dated
+    after both ``day`` and the ticket's done day, its newest ``log_days`` day (a done ticket with no dated log line
+    flags nothing here)."""
+    own = sorted(
+        (other_day, other)
+        for other, other_day, who, their_lane in dated
+        if who.casefold() == login.casefold() and their_lane == lane
+    )
     for other_day, other in own:
         shared = sorted(named[rel] & named[other])
         if other_day > day and shared:
             return (
-                f"**Outcome:** is still open, and @{login}'s session file dated {other_day} names {shared[0]} too: "
-                "say whether it landed and what is left"
+                f"**Outcome:** is still open, and {_whose(login, lane)}'s session file dated {other_day} names "
+                f"{shared[0]} too: say whether it landed and what is left"
             )
     paths = {ticket_id(path): path for path in ticket_files(ctx)}
     for ticket_name in sorted(named[rel]):
@@ -1951,8 +2113,8 @@ def _still_open_on_tickets(
         if later is not None:
             status = ticket.status or ticket.state.split()[0]
             return (
-                f"**Outcome:** is still open, and {ticket_name} is {status}; @{login} has a session file dated "
-                f"{later}: say whether it landed and what is left"
+                f"**Outcome:** is still open, and {ticket_name} is {status}; {_whose(login, lane)} has a session "
+                f"file dated {later}: say whether it landed and what is left"
             )
     return None
 
@@ -2018,21 +2180,67 @@ def _journal_author_findings(rel: str, text: str, roster: frozenset[str]) -> lis
     return problems
 
 
+#: The longest value a ``Lane`` finding quotes whole; a longer one is cut to this and ``...``.
+_LANE_QUOTE_MAX = 40
+_LANE_NEAR_MISS = "**Lane**:"
+
+
+def _lane_line_findings(login: str, text: str, person: fc.Person | None) -> list[str]:
+    """What is wrong with the ``**Lane:**`` lines of one new-form session file by ``login``, as detail strings. Each
+    value is judged: empty, not a lane's name (casefolded, as the key reads it), or not on ``person``'s row (a retired
+    lane passes: its old files stay valid). ``person`` is ``None`` for a login off the roster, whose name the
+    authorship findings already report."""
+    problems: list[str] = []
+    lanes = session_lanes(text)
+    if len(lanes) > 1:
+        problems.append(f"**Lane:** appears {len(lanes)} times: a session file works one lane")
+    for value in lanes:
+        if not value:
+            problems.append("**Lane:** is empty: name the lane, or leave the line out for the bare login")
+        elif value.casefold() in fc.RESERVED_LANES:
+            problems.append(f"**Lane:** '{value}' means the bare login: leave the line out")
+        elif value.casefold() in fc.WINDOWS_RESERVED:
+            problems.append(
+                f"**Lane:** '{value}' is a name Windows reserves, so no lane takes it: "
+                "name the lane, or leave the line out"
+            )
+        elif not fc.is_lane(value.casefold()):
+            shown = value if len(value) <= _LANE_QUOTE_MAX else value[:_LANE_QUOTE_MAX] + "..."
+            problems.append(f"**Lane:** '{shown}' is not a lane's name: write the name alone, with no marks")
+        elif person is not None and person.lane_status(value) is None:
+            live = ", ".join(person.lanes) or "none"
+            problems.append(f"**Lane:** '{value}' is not a lane of @{login} (lanes on its [[people]] row: {live})")
+    for _, line in prose_lines(text)[0]:
+        if _entry_title(line) is not None:
+            break
+        if _after(_LANE_NEAR_MISS, line) is not None:
+            problems.append("**Lane**: is written with the colon inside the bold: **Lane:** <lane>")
+    return problems
+
+
 def check_journal_author(ctx: Context) -> list[Finding]:
     """Every entry of a new-form session file names its author, and every login it names is on the roster.
 
     Silent unless the journal module is on and the configuration has a ``[[people]]`` roster: a repository that has
     none pays nothing. Reads new-form files only (``YYYY-MM-DD-<login>-HHMM.md``); the old form's author is the owner.
-    ``Agent:`` is never read beyond being present: an agent is a tool, not a person.
+    ``Agent:`` is never read beyond being present: an agent is a tool, not a person. From ``checks.lane_rules_from``'s
+    day, a file's ``**Lane:**`` lines are judged too (``_lane_line_findings``).
     """
     if not ctx.module_on("journal") or not ctx.people:
         return []
     roster = frozenset(person.login.lower() for person in ctx.people)
+    rows = {person.login.casefold(): person for person in ctx.people}
+    lane_day = ctx.lane_rules_day
     findings: list[Finding] = []
     for rel in _session_files(ctx):
         if journal_file_form(posixpath.basename(rel)) != "new":
             continue
         findings += [Finding("journal-author", rel, d) for d in _journal_author_findings(rel, ctx.text(rel), roster)]
+        dated = _session_day_and_login(rel)
+        if lane_day is None or dated is None or dated[1] is None or dated[0] < lane_day:
+            continue
+        lane_problems = _lane_line_findings(dated[1], ctx.text(rel), rows.get(dated[1].casefold()))
+        findings += [Finding("journal-author", rel, d) for d in lane_problems]
     return findings
 
 
@@ -3564,8 +3772,10 @@ def _handoff_rules(ctx: Context, rel: str) -> list[Finding]:
 
 def check_handoff(ctx: Context) -> list[Finding]:
     """The shared handoff exists, is dated with a real day, and has not grown into a log (``handoff_max_lines``). Each
-    file in the people directory is one login's handoff: named for a login and nothing else (no README), not a name
-    Windows reserves, on the roster when there is one, and held to the same two rules as the shared file."""
+    file in the people directory is one login's handoff, or one lane's (``<login>.<lane>.md``): named so and nothing
+    else (no README), not a name Windows reserves, on the roster when there is one, a lane's on its login's row, and
+    held to the same two rules as the shared file. A lane file's name is held whatever ``lane_rules_from`` says: a file
+    name has no day."""
     rel = ctx.docs.handoff
     if not ctx.has(rel):
         return [Finding("handoff", rel, "missing; a new session reads this first")]
@@ -3573,21 +3783,24 @@ def check_handoff(ctx: Context) -> list[Finding]:
     if rel in ctx.texts:  # unreadable: the corpus check reports it
         findings += _handoff_rules(ctx, rel)
     logins = {person.login.lower() for person in ctx.people}
+    rows = {person.login.casefold(): person for person in ctx.people}
     directory = ctx.docs.handoff_people_dir
     # the corpus is markdown, so the directory itself is listed too: ada.txt or a folder is "something else" as well
     listed = {posixpath.join(directory, name) for name in ctx.listing(ctx.root / directory)}
     for person_rel in sorted(listed | set(_people_files(ctx))):
-        login = _handoff_login(person_rel)
-        if login is None:
+        owner = _handoff_owner(person_rel)
+        if owner is None:
             findings.append(
                 Finding(
                     "handoff",
                     person_rel,
-                    f"not named for a login ({directory}/<login>.md: 1 to {fc.LOGIN_MAX} letters, "
-                    "digits or single hyphens); nothing else lives there, not a README",
+                    f"not named for a login or a lane ({directory}/<login>.md or {directory}/<login>.<lane>.md: a "
+                    f"login of 1 to {fc.LOGIN_MAX} letters, digits or single hyphens; a lane of 1 to {fc.LANE_MAX} "
+                    "lower-case ones); nothing else lives there, not a README",
                 )
             )
             continue
+        login, lane = owner
         if login.lower() in _WINDOWS_RESERVED:
             findings.append(
                 Finding(
@@ -3597,6 +3810,23 @@ def check_handoff(ctx: Context) -> list[Finding]:
         if logins and login.lower() not in logins:
             findings.append(
                 Finding("handoff", person_rel, f"@{login} is not on the roster ([[people]] in framework.toml)")
+            )
+        elif lane is not None and not logins:
+            findings.append(
+                Finding(
+                    "handoff",
+                    person_rel,
+                    "a lane handoff needs a roster that declares its lane ([[people]] in framework.toml)",
+                )
+            )
+        elif lane is not None and rows[login.casefold()].lane_status(lane) is None:
+            findings.append(
+                Finding(
+                    "handoff",
+                    person_rel,
+                    f"the lane '{lane}' is not on @{login}'s row "
+                    "(lanes or retired_lanes in [[people]], framework.toml)",
+                )
             )
         if person_rel in ctx.texts:
             findings += _handoff_rules(ctx, person_rel)
@@ -4087,9 +4317,11 @@ def _new_tickets(ctx: Context) -> list[Ticket]:
 
 def _free_text_detail(ticket: Ticket) -> str:
     word = _STATUS_FOR_SECTION.get(ticket.section, "Draft")
+    # Now also holds tickets pulled forward and not started, so its word is only the section's default (#574).
+    default = " (the Now section's default; `Ready` if nobody has started it)" if ticket.section == "now" else ""
     return (
         f"`State` opens with no ticket status ({ticket.state[:40]!r}): write one of {', '.join(TICKET_STATUSES)} "
-        f"first, `{word}` here, and the free text after it"
+        f"first, `{word}` here{default}, and the free text after it"
     )
 
 
@@ -4124,10 +4356,10 @@ def check_ticket_status(ctx: Context) -> list[Finding]:
 
 def ticket_status_warnings(ctx: Context) -> list[str]:
     """One line for each ticket written before the change whose ``State`` opens with no ticket status. A warning, not a
-    finding: it passes for this release, and names the word to write."""
+    finding: it passes until a release says otherwise in its notes, and names the word to write."""
     return [
-        f"ticket-status: warning: {ticket.rel}: {_free_text_detail(ticket)} (it passes for one release, and fails "
-        "from the release after the one that brings ticket statuses)"
+        f"ticket-status: warning: {ticket.rel}: {_free_text_detail(ticket)} (it passes for now; a release that makes "
+        "it fail says so in its notes)"
         for ticket in _new_tickets(ctx)
         if ticket.section in BOARD_SECTIONS
         and ticket.section != "gate"
@@ -4150,7 +4382,7 @@ def ticket_status_summary(warnings: list[str]) -> list[str]:
     noun = "ticket" if count == 1 else "tickets"
     return [
         f"ticket-status: warning: {count} {noun} written before ticket statuses open `State` with free text; each "
-        "passes for one release, and fails from the release after the one that brings ticket statuses. The list, "
+        "passes for now, and a release that makes them fail says so in its notes. The list, "
         f"with the status each should open with: uv run python tools/check_docs.py {TICKET_STATUS_LIST}"
     ]
 
@@ -4701,6 +4933,7 @@ CHECKS: dict[str, Check] = {
     "status-copy": check_status_copy,
     "journal-index": check_journal_index,
     "journal-day": check_journal_day,
+    "lane-handoff": check_lane_handoff,
     "journal-branch": check_journal_branch,
     "journal-author": check_journal_author,
     "journal-intent": check_journal_intent,

@@ -199,6 +199,11 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
         base_logs={f"{BOARD_DIR}/2026-10-02-build-it.md": ("- a line since removed",)},  # ticket-log
         stream_rules_from="2026-10-17",  # ticket-stopped
     )
+    # lane-handoff reads a roster with lanes and the key: a corpus of its own, a lane with a session file and no handoff
+    lane_files = base_files()
+    lane_files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    lane_framework = toml(extra=LANE_FROM_TODAY + _roster_with('"builder"'))
+    lane_ctx = cd.load_context(write_repo(tmp_path / "lanes", lane_files, framework=lane_framework))
     assert list(cd.CHECKS) == list(dict.fromkeys(cd.CHECKS))
     for name, check in cd.CHECKS.items():
         on_tickets = name in (
@@ -210,7 +215,7 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
             "ticket-stopped",
             *NEW_RULES,
         )
-        found = check(directory_ctx if on_tickets else ctx)
+        found = check(lane_ctx if name == "lane-handoff" else directory_ctx if on_tickets else ctx)
         assert found, f"{name} found nothing on a corpus broken for it"
         assert {f.check for f in found} == {name}, [str(f) for f in found]
 
@@ -3277,7 +3282,7 @@ def test_a_readme_under_people_is_read_as_the_login_readme_which_the_roster_then
     assert "roster" in next(f.detail for f in found if f.check == "handoff")
 
 
-@pytest.mark.parametrize("name", ["notes and more.md", "-dash.md", "two--hyphens.md", "a.b.md", "a" * 40 + ".md"])
+@pytest.mark.parametrize("name", ["notes and more.md", "-dash.md", "two--hyphens.md", "a.b.c.md", "a" * 40 + ".md"])
 def test_a_file_under_people_that_is_not_named_for_a_login_is_a_finding(tmp_path: Path, name: str) -> None:
     found = broken(tmp_path, "handoff", lambda f: f.__setitem__(f"{PEOPLE}/{name}", _person()))
     assert len(found) == 1 and "login" in found[0].detail and found[0].location == f"{PEOPLE}/{name}"
@@ -5667,6 +5672,30 @@ def test_old_tickets_pass_every_new_rule_and_a_free_text_state_is_a_warning_that
     assert "ticket-status: warning: Docs/plan/board/2026-10-05-an-idea.md" in out and "`Draft` here" in out
 
 
+def test_a_now_ticket_s_suggested_word_says_it_is_the_section_s_default_and_ready_if_nobody_started_it(
+    tmp_path: Path,
+) -> None:
+    """#574: *Now* also holds tickets pulled forward and not started; `In progress` is only the section's default."""
+    warnings = cd.ticket_status_warnings(cd.load_context(write_repo(tmp_path, directory_board())))
+    now = [w for w in warnings if "2026-10-02-build-it.md" in w]
+    assert len(now) == 1 and "the Now section's default; `Ready` if nobody has started it" in now[0], warnings
+    others = [w for w in warnings if "2026-10-02-build-it.md" not in w]
+    assert others and not any("section's default" in w for w in others), warnings
+
+
+def test_a_free_text_warning_names_no_release_it_fails_from(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The 0.16.1 trial: the warning said free text fails "from the release after the one that brings ticket
+    statuses", which 0.16.1 was, and 0.16.1 still only warned. It promises no release; a release that makes it fail
+    says so in its notes."""
+    root = write_repo(tmp_path, directory_board())
+    warnings = cd.ticket_status_warnings(cd.load_context(root))
+    assert warnings and all("release after" not in w for w in warnings), warnings
+    assert all("a release that makes it fail says so in its notes" in w for w in warnings), warnings
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    out = capsys.readouterr().out
+    assert "release after" not in out and "a release that makes them fail says so in its notes" in out, out
+
+
 def test_the_ordinary_run_folds_the_free_text_states_into_one_warning_with_a_count_and_the_command_for_the_list(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -5714,6 +5743,7 @@ def test_a_free_text_state_on_a_ticket_in_the_new_form_is_a_ticket_status_findin
 
     found = tickets_broken(tmp_path, "ticket-status", free)
     assert len(found) == 1 and "no ticket status" in found[0].detail and "`In progress` here" in found[0].detail
+    assert "the Now section's default; `Ready` if nobody has started it" in found[0].detail  # #574, the finding too
 
 
 @pytest.mark.parametrize(
@@ -7828,3 +7858,496 @@ def test_a_parent_file_git_cannot_read_is_could_not_tell_and_no_warning(tmp_path
     out = cd.journal_midnight(cd.load_context(root), base, run)
     assert out == ["journal-midnight: could not tell: 1 record(s) of the git log unreadable"]
     assert len(seen) == 2 and sum("^:" in rev for rev in seen) == 1, seen
+
+
+# --------------------------------------------------------------------------- lanes
+LANE_DAY = "2026-12-16"
+LANE_RULES = f'lane_rules_from = "{LANE_DAY}"\n'
+
+
+def test_the_lane_rules_day_is_silent_with_no_key_with_off_and_with_the_journal_module_off(tmp_path: Path) -> None:
+    on = write_repo(tmp_path / "on", base_files(), framework=toml(extra=LANE_RULES))
+    assert cd.load_context(on).lane_rules_from == LANE_DAY and cd.load_context(on).lane_rules_day == LANE_DAY
+    journal_off = write_repo(tmp_path / "journal-off", base_files(), framework=toml(journal="off", extra=LANE_RULES))
+    assert cd.load_context(journal_off).lane_rules_day is None
+    off = write_repo(tmp_path / "off", base_files(), framework=toml(extra='lane_rules_from = "off"\n'))
+    assert cd.load_context(off).lane_rules_day is None
+    none = write_repo(tmp_path / "none", base_files(), framework=toml())
+    assert cd.load_context(none).lane_rules_from is None and cd.load_context(none).lane_rules_day is None
+
+
+def _roster_with(lanes: str = "", retired: str = "") -> str:
+    """``ROSTER`` with ada's row given ``lanes = [...]`` and ``retired_lanes = [...]`` (TOML array bodies)."""
+    row = '[[people]]\nlogin = "ada"\nname = "Ada"\nrole = "owner"\n'
+    extra = (f"lanes = [{lanes}]\n" if lanes else "") + (f"retired_lanes = [{retired}]\n" if retired else "")
+    assert ROSTER.count(row) == 1
+    return ROSTER.replace(row, row + extra)
+
+
+def _lane_session(lane: str | None, login: str = "ada") -> str:
+    """``GOOD_SESSION`` by ``login``, with a ``**Lane:**`` line after its status when ``lane`` is given."""
+    text = GOOD_SESSION.replace("@ada", f"@{login}")
+    if lane is None:
+        return text
+    status = "**Status:** Living (append-only within the session).\n"
+    return text.replace(status, status + f"**Lane:** {lane}\n")
+
+
+def _session_at(day: str, hhmm: str, login: str = "ada") -> str:
+    return f"Docs/journal/{day[:7]}/{day}-{login}-{hhmm}.md"
+
+
+NOT_NAMED = (
+    "not named for a login or a lane (Docs/handoffs/people/<login>.md or Docs/handoffs/people/<login>.<lane>.md: a "
+    f"login of 1 to {fc.LOGIN_MAX} letters, digits or single hyphens; a lane of 1 to {fc.LANE_MAX} lower-case ones); "
+    "nothing else lives there, not a README"
+)
+
+
+@pytest.mark.parametrize(("lanes", "retired"), [('"builder"', ""), ("", '"builder"')], ids=["live", "retired"])
+def test_a_lane_handoff_on_its_logins_row_passes_live_or_retired(tmp_path: Path, lanes: str, retired: str) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person()
+    files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    root = write_repo(tmp_path, files, framework=toml(extra=_roster_with(lanes, retired)))
+    assert findings_of(root) == []
+
+
+def test_a_lane_handoff_whose_lane_is_on_no_list_of_the_row_is_a_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person()
+    files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    found = findings_of(write_repo(tmp_path, files, framework=toml(extra=_roster_with('"main"'))))
+    assert [(f.check, f.location, f.detail) for f in found] == [
+        (
+            "handoff",
+            f"{PEOPLE}/ada.builder.md",
+            "the lane 'builder' is not on @ada's row (lanes or retired_lanes in [[people]], framework.toml)",
+        )
+    ]
+
+
+def test_a_lane_handoff_with_no_roster_is_a_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person()
+    files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    found = findings_of(write_repo(tmp_path, files))
+    assert [(f.check, f.location, f.detail) for f in found] == [
+        (
+            "handoff",
+            f"{PEOPLE}/ada.builder.md",
+            "a lane handoff needs a roster that declares its lane ([[people]] in framework.toml)",
+        )
+    ]
+
+
+@pytest.mark.parametrize("name", ["ada.Builder.md", "ada.b.c.md", "ada..md", "ada.con.md", "ada.none.md", "ada.-x.md"])
+def test_a_people_file_that_is_neither_a_login_nor_a_lane_handoff_is_not_named(tmp_path: Path, name: str) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/{name}"] = _person()
+    found = findings_of(write_repo(tmp_path, files, framework=toml(extra=_roster_with('"builder"'))))
+    assert [(f.check, f.location, f.detail) for f in found] == [("handoff", f"{PEOPLE}/{name}", NOT_NAMED)]
+
+
+def test_a_sub_folder_in_the_people_folder_is_not_named_at_the_folder(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada/builder.md"] = _person()
+    found = [f for f in findings_of(write_repo(tmp_path, files)) if f.check == "handoff"]
+    assert [(f.location, f.detail) for f in found] == [(f"{PEOPLE}/ada", NOT_NAMED)]
+
+
+def test_a_lane_handoff_of_a_login_off_the_roster_is_one_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/zed.builder.md"] = _person()
+    found = [f for f in findings_of(write_repo(tmp_path, files, framework=toml(extra=ROSTER))) if f.check == "handoff"]
+    assert [(f.location, f.detail) for f in found] == [
+        (f"{PEOPLE}/zed.builder.md", "@zed is not on the roster ([[people]] in framework.toml)")
+    ]
+
+
+def test_a_lane_handoff_is_held_to_the_date_line_and_the_limit(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = "# Ada, builder\n\n**Status:** Living.\n\n" + "line\n" * 200
+    files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    found = [
+        f
+        for f in findings_of(write_repo(tmp_path, files, framework=toml(extra=_roster_with('"builder"'))))
+        if f.location == f"{PEOPLE}/ada.builder.md"
+    ]
+    details = " ".join(f.detail for f in found)
+    assert {f.check for f in found} == {"handoff"} and len(found) == 2
+    assert "Last updated" in details and "limit" in details
+
+
+def _journal_day(tmp: Path, files: dict[str, str], roster: str | None) -> list[cd.Finding]:
+    found = findings_of(write_repo(tmp, files, framework=toml(extra=roster) if roster is not None else None))
+    return [f for f in found if f.check == "journal-day"]
+
+
+def test_a_lane_handoff_dated_after_its_lanes_newest_file_is_a_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person("2026-10-12")
+    files[_session_at("2026-10-11", "1000")] = _lane_session("builder")
+    files[_session_at("2026-10-12", "1000")] = _lane_session(None)  # the bare login, later: not this lane's
+    files[_session_at("2026-10-12", "1100")] = _lane_session("main")  # another lane, later: not this lane's
+    found = _journal_day(tmp_path, files, _roster_with('"builder", "main"'))
+    assert [(f.location, f.detail) for f in found] == [
+        (
+            f"{PEOPLE}/ada.builder.md",
+            "last updated 2026-10-12 but the newest journal file of @ada's lane builder is 2026-10-11; a new day "
+            "starts a new session file",
+        )
+    ]
+
+
+def test_a_lane_handoff_dated_its_lanes_newest_day_passes(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person("2026-10-12")
+    files[_session_at("2026-10-12", "1000")] = _lane_session("Builder")  # the lane compares casefolded
+    assert _journal_day(tmp_path, files, _roster_with('"builder"')) == []
+
+
+def test_a_lane_handoff_whose_lane_has_no_file_is_a_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person()
+    files[AUTHORED] = _lane_session(None)
+    found = _journal_day(tmp_path, files, _roster_with('"builder"'))
+    assert [(f.location, f.detail) for f in found] == [
+        (
+            f"{PEOPLE}/ada.builder.md",
+            f"last updated {TODAY} but @ada's lane builder has no new-form journal file; the session that writes a "
+            "handoff writes its journal file",
+        )
+    ]
+
+
+def test_a_retired_lanes_handoff_is_not_held_to_a_day(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person("2026-10-20")  # retired after its lane last worked
+    files[_session_at(TODAY, "1000")] = _lane_session("builder")
+    assert _journal_day(tmp_path, files, _roster_with("", '"builder"')) == []
+
+
+def test_with_no_roster_a_lane_handoff_is_not_held_to_a_day(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.builder.md"] = _person("2026-10-20")
+    assert _journal_day(tmp_path, files, None) == []
+
+
+def test_the_per_login_handoff_counts_every_file_of_its_login_lanes_included(tmp_path: Path) -> None:
+    files = base_files()
+    files[f"{PEOPLE}/ada.md"] = _person("2026-10-12")
+    files[_session_at("2026-10-12", "1000")] = _lane_session("builder")
+    assert _journal_day(tmp_path, files, _roster_with('"builder"')) == []
+
+
+# ---- the Lane line: read, and judged by journal-author from the key's day
+LANE_FROM_TODAY = f'lane_rules_from = "{TODAY}"\n'  # AUTHORED is dated TODAY
+STATUS_LINE = "**Status:** Living (append-only within the session).\n"
+NOT_A_NAME = "**Lane:** '{value}' is not a lane's name: write the name alone, with no marks"
+EMPTY_LANE = "**Lane:** is empty: name the lane, or leave the line out for the bare login"
+NONE_LANE = "**Lane:** '{value}' means the bare login: leave the line out"
+WINDOWS_LANE = (
+    "**Lane:** '{value}' is a name Windows reserves, so no lane takes it: name the lane, or leave the line out"
+)
+NEAR_MISS = "**Lane**: is written with the colon inside the bold: **Lane:** <lane>"
+
+
+def _with_header_line(line: str, text: str = GOOD_SESSION) -> str:
+    assert text.count(STATUS_LINE) == 1
+    return text.replace(STATUS_LINE, STATUS_LINE + line)
+
+
+def lane_author(tmp: Path, session: str, *, lanes: str = '"builder"', retired: str = "", key: str = LANE_FROM_TODAY):
+    found, _ = author_findings(tmp, session, roster=key + _roster_with(lanes, retired))
+    return [f.detail for f in found]
+
+
+@pytest.mark.parametrize(
+    ("line", "read", "details"),
+    [
+        ("**Lane:** builder\n", ("builder",), []),
+        ("**Lane:** Builder\n", ("Builder",), []),
+        ("**Lane:** `builder`\n", ("`builder`",), [NOT_A_NAME.format(value="`builder`")]),
+        ("**Lane:** *builder*\n", ("*builder*",), [NOT_A_NAME.format(value="*builder*")]),
+        ("**Lane**: builder\n", (), [NEAR_MISS]),
+        ("**Lane:**\n", ("",), [EMPTY_LANE]),
+        ("**Lane:** " + "x" * 2000 + "\n", ("x" * 2000,), [NOT_A_NAME.format(value="x" * 40 + "...")]),
+        ("**Lane:** con\n", ("con",), [WINDOWS_LANE.format(value="con")]),
+        ("**Lane:** none\n", ("none",), [NONE_LANE.format(value="none")]),
+        ("**Lane:** None\n", ("None",), [NONE_LANE.format(value="None")]),
+    ],
+    ids=["plain", "capital", "code", "emphasis", "colon-outside", "empty", "long", "reserved", "none", "None"],
+)
+def test_the_lane_lines_hostile_and_near_miss_forms_are_read_and_judged(
+    tmp_path: Path, line: str, read: tuple[str, ...], details: list[str]
+) -> None:
+    session = _with_header_line(line)
+    assert cd.session_lanes(session) == read
+    assert cd.file_lane(session) == (read[0].casefold() if read and read[0] else None)
+    assert lane_author(tmp_path, session) == details
+
+
+@pytest.mark.parametrize(
+    "session",
+    [
+        GOOD_SESSION.replace("### A heading\n", "```\n**Lane:** nobody\n```\n\n### A heading\n"),
+        GOOD_SESSION.replace("### A heading\n", "<!--\n**Lane:** nobody\n-->\n\n### A heading\n"),
+        GOOD_SESSION.replace("### A pairing\n", "**Lane:** nobody\n\n### A pairing\n"),
+    ],
+    ids=["fence", "comment", "after-the-first-entry"],
+)
+def test_a_lane_line_in_a_fence_a_comment_or_after_the_first_entry_is_not_read(tmp_path: Path, session: str) -> None:
+    assert cd.session_lanes(session) == () and cd.file_lane(session) is None
+    assert lane_author(tmp_path, session) == []
+
+
+def test_two_lane_lines_are_a_finding_and_the_first_keys_the_file(tmp_path: Path) -> None:
+    session = _with_header_line("**Lane:** builder\n**Lane:** main\n")
+    assert cd.file_lane(session) == "builder"
+    assert lane_author(tmp_path, session, lanes='"builder", "main"') == [
+        "**Lane:** appears 2 times: a session file works one lane"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lanes", "retired", "details"),
+    [
+        ('"builder"', "", []),
+        ("", '"main"', []),  # a retired lane's old files stay valid
+        ('"builder"', "", ["**Lane:** 'main' is not a lane of @ada (lanes on its [[people]] row: builder)"]),
+        (
+            '"builder", "docs"',
+            "",
+            ["**Lane:** 'main' is not a lane of @ada (lanes on its [[people]] row: builder, docs)"],
+        ),
+        ("", "", ["**Lane:** 'main' is not a lane of @ada (lanes on its [[people]] row: none)"]),
+    ],
+    ids=["live", "retired", "undeclared", "undeclared-two-live", "no-lanes"],
+)
+def test_a_lane_not_on_its_logins_row_is_a_finding_and_a_retired_one_passes(
+    tmp_path: Path, lanes: str, retired: str, details: list[str]
+) -> None:
+    lane = "builder" if lanes == '"builder"' and not details else "main"
+    assert lane_author(tmp_path, _with_header_line(f"**Lane:** {lane}\n"), lanes=lanes, retired=retired) == details
+
+
+def test_a_lane_line_with_crlf_endings_is_read(tmp_path: Path) -> None:
+    session = _with_header_line("**Lane:** main\n").replace("\n", "\r\n")
+    assert cd.session_lanes(session) == ("main",)
+    assert lane_author(tmp_path, session) == [
+        "**Lane:** 'main' is not a lane of @ada (lanes on its [[people]] row: builder)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "key", ['lane_rules_from = "2026-10-12"\n', 'lane_rules_from = "off"\n', ""], ids=["after", "off", "absent"]
+)
+def test_the_lane_line_is_not_judged_before_the_key_s_day_with_off_or_with_no_key(tmp_path: Path, key: str) -> None:
+    assert lane_author(tmp_path, _with_header_line("**Lane:** nobody\n"), key=key) == []
+
+
+# ---- the open-Outcome key: the same login and the same lane
+def laned(text: str, lane: str | None) -> str:
+    """A ``sound()`` session file with a ``**Lane:**`` line after its status, or as it is for the bare login."""
+    return text if lane is None else text.replace("**Status:** Living.\n", f"**Status:** Living.\n**Lane:** {lane}\n")
+
+
+STILL_LANE = (
+    "**Outcome:** is still open, and @{login} (lane {lane}) has a session file dated {day}: say whether it landed "
+    "and what is left"
+)
+
+
+@pytest.mark.parametrize(
+    ("open_lane", "later_lane", "flagged"),
+    [
+        ("builder", "builder", True),
+        ("builder", "Builder", True),
+        ("builder", None, False),
+        ("builder", "main", False),
+        (None, "builder", False),
+        (None, None, True),
+    ],
+    ids=["same-lane", "same-lane-capital", "bare-later", "other-lane", "lane-later-on-bare", "bare-bare"],
+)
+def test_an_open_outcome_is_flagged_only_by_a_later_day_of_the_same_login_and_lane(
+    tmp_path: Path, open_lane: str | None, later_lane: str | None, flagged: bool
+) -> None:
+    files = {
+        INTENT_FILE: laned(sound(), open_lane),
+        "Docs/journal/2026-10/2026-10-12-ada-0900.md": laned(sound(Outcome="landed"), later_lane),
+    }
+    if not flagged:
+        want = []
+    elif open_lane is None:
+        want = [f"{INTENT_FILE}: {STILL.format(login='ada', day='2026-10-12')}"]
+    else:
+        want = [f"{INTENT_FILE}: {STILL_LANE.format(login='ada', lane=open_lane, day='2026-10-12')}"]
+    assert intent_findings(tmp_path, files) == want
+
+
+def test_the_ticket_rule_does_not_join_a_lane_file_and_a_bare_file_naming_one_ticket(tmp_path: Path) -> None:
+    files = {
+        INTENT_FILE: laned(on_board(BUILD_ID), "builder"),
+        _day_file("2026-10-12"): on_board(BUILD_ID, outcome="landed"),  # the bare login, later, the same ticket
+    }
+    assert ticket_intent(tmp_path, files) == []
+    files[_day_file("2026-10-12")] = laned(on_board(BUILD_ID, outcome="landed"), "builder")  # the same lane: flagged
+    assert ticket_intent(tmp_path, files) == [
+        f"{INTENT_FILE}: **Outcome:** is still open, and @ada (lane builder)'s session file dated 2026-10-12 names "
+        f"{BUILD_ID} too: say whether it landed and what is left"
+    ]
+
+
+# ---- the check lane-handoff
+LANE_FILE = _session_at(TODAY, "1000")  # ada's session file of the day the key starts
+BARE_FILE = AUTHORED  # ada's, the same day, with no Lane line
+NO_LANE_HANDOFF = (
+    "@ada's lane builder has a session file, {rel}, and no handoff: a lane's session writes its own handoff the day "
+    "it works"
+)
+NO_BARE_HANDOFF = (
+    "@ada has a session file, {rel}, with no lane, and no handoff: a session writes its own handoff the day it works"
+)
+STALE_LANE = (
+    "last updated {token}, before the newest session file of @ada's lane builder, {rel} ({day}): rewrite the handoff "
+    "the day the lane works"
+)
+STALE_BARE = (
+    "last updated {token}, before the newest session file of @ada with no lane, {rel} ({day}): rewrite the handoff "
+    "the day the session works"
+)
+
+
+def lane_handoff(
+    tmp: Path,
+    files: dict[str, str],
+    *,
+    lanes: str = '"builder"',
+    retired: str = "",
+    key: str = LANE_FROM_TODAY,
+    roster: bool = True,
+    journal: str = "on",
+) -> list[tuple[str, str]]:
+    """The ``lane-handoff`` findings over the base corpus with ``files``, as ``(location, detail)``."""
+    extra = key + (_roster_with(lanes, retired) if roster else "")
+    root = write_repo(tmp, {**base_files(), **files}, framework=toml(journal=journal, extra=extra))
+    return [(f.location, f.detail) for f in cd.check_lane_handoff(cd.load_context(root))]
+
+
+def test_lane_handoff_is_registered_after_journal_day() -> None:
+    names = list(cd.CHECKS)
+    assert names[names.index("journal-day") + 1] == "lane-handoff"
+
+
+def test_a_lane_with_a_session_file_and_no_handoff_is_a_finding_at_the_missing_path(tmp_path: Path) -> None:
+    assert lane_handoff(tmp_path, {LANE_FILE: _lane_session("builder")}) == [
+        (f"{PEOPLE}/ada.builder.md", NO_LANE_HANDOFF.format(rel=LANE_FILE))
+    ]
+
+
+@pytest.mark.parametrize(("updated", "stale"), [("2026-10-10", True), (TODAY, False), ("2026-10-12", False)])
+def test_a_lane_handoff_dated_before_its_lanes_newest_file_is_a_finding(
+    tmp_path: Path, updated: str, stale: bool
+) -> None:
+    files = {LANE_FILE: _lane_session("builder"), f"{PEOPLE}/ada.builder.md": _person(updated)}
+    want = [(f"{PEOPLE}/ada.builder.md", STALE_LANE.format(token=updated, rel=LANE_FILE, day=TODAY))] if stale else []
+    assert lane_handoff(tmp_path, files) == want
+
+
+def test_a_retired_lane_and_a_lane_on_no_row_are_not_held(tmp_path: Path) -> None:
+    files = {LANE_FILE: _lane_session("builder")}
+    assert lane_handoff(tmp_path / "retired", files, lanes="", retired='"builder"') == []
+    assert lane_handoff(tmp_path / "undeclared", files, lanes='"main"') == []
+
+
+@pytest.mark.parametrize(("lanes", "retired"), [('"builder"', ""), ("", '"old"')], ids=["live", "retired-only"])
+@pytest.mark.parametrize(("updated", "verdict"), [(None, "none"), ("2026-10-10", "stale"), (TODAY, "pass")])
+def test_with_lanes_on_the_row_the_bare_login_is_held_to_its_own_handoff(
+    tmp_path: Path, lanes: str, retired: str, updated: str | None, verdict: str
+) -> None:
+    files = {BARE_FILE: _lane_session(None)}
+    if updated is not None:
+        files[f"{PEOPLE}/ada.md"] = _person(updated)
+    want = {
+        "none": [(f"{PEOPLE}/ada.md", NO_BARE_HANDOFF.format(rel=BARE_FILE))],
+        "stale": [(f"{PEOPLE}/ada.md", STALE_BARE.format(token="2026-10-10", rel=BARE_FILE, day=TODAY))],
+        "pass": [],
+    }[verdict]
+    assert lane_handoff(tmp_path, files, lanes=lanes, retired=retired) == want
+
+
+def test_the_bare_login_is_not_held_with_no_lanes_off_the_roster_or_with_no_roster(tmp_path: Path) -> None:
+    assert lane_handoff(tmp_path / "no-lanes", {BARE_FILE: _lane_session(None)}, lanes="") == []
+    zed = {_session_at(TODAY, "1100", "zed"): _lane_session(None, "zed")}
+    assert lane_handoff(tmp_path / "off-roster", zed) == []
+    assert lane_handoff(tmp_path / "no-roster", {BARE_FILE: _lane_session(None)}, roster=False) == []
+
+
+def test_a_lane_written_in_capitals_is_its_lane(tmp_path: Path) -> None:
+    files = {LANE_FILE: _lane_session("Builder"), f"{PEOPLE}/ada.builder.md": _person()}
+    assert lane_handoff(tmp_path, files) == []
+
+
+def test_a_session_file_dated_before_the_key_is_not_held(tmp_path: Path) -> None:
+    files = {_session_at("2026-10-10", "1000"): _lane_session("builder")}
+    assert lane_handoff(tmp_path, files) == []
+
+
+@pytest.mark.parametrize(
+    ("key", "journal"),
+    [("", "on"), ('lane_rules_from = "off"\n', "on"), (LANE_FROM_TODAY, "off")],
+    ids=["absent", "off", "journal-off"],
+)
+def test_lane_handoff_is_silent_with_no_key_with_off_and_with_the_journal_module_off(
+    tmp_path: Path, key: str, journal: str
+) -> None:
+    files = {LANE_FILE: _lane_session("builder"), BARE_FILE: _lane_session(None)}
+    assert lane_handoff(tmp_path, files, key=key, journal=journal) == []
+
+
+def test_the_login_compares_ignoring_case_and_the_path_is_written_as_the_roster_writes_it(tmp_path: Path) -> None:
+    roster = LANE_FROM_TODAY + _roster_with('"builder"').replace('login = "ada"', 'login = "Ada"')
+    files = {**base_files(), BARE_FILE: _lane_session(None)}  # the file name says ada
+    root = write_repo(tmp_path / "missing", files, framework=toml(extra=roster))
+    found = [(f.location, f.detail) for f in cd.check_lane_handoff(cd.load_context(root))]
+    assert found == [(f"{PEOPLE}/Ada.md", NO_BARE_HANDOFF.replace("@ada", "@Ada").format(rel=BARE_FILE))]
+    root = write_repo(tmp_path / "there", {**files, f"{PEOPLE}/Ada.md": _person()}, framework=toml(extra=roster))
+    assert cd.check_lane_handoff(cd.load_context(root)) == []
+
+
+def test_a_handoff_with_no_real_day_is_left_to_the_handoff_check(tmp_path: Path) -> None:
+    files = {
+        LANE_FILE: _lane_session("builder"),
+        f"{PEOPLE}/ada.builder.md": _person("2026-02-30"),
+    }  # unreal, and before the file
+    assert lane_handoff(tmp_path, files) == []
+
+
+def test_an_unreadable_session_file_is_left_to_the_corpus_check(tmp_path: Path) -> None:
+    root = write_repo(tmp_path, base_files(), framework=toml(extra=LANE_FROM_TODAY + _roster_with('"builder"')))
+    (root / BARE_FILE).parent.mkdir(parents=True, exist_ok=True)
+    (root / BARE_FILE).write_bytes(b"\xff\xfe not utf-8")
+    ctx = cd.load_context(root)
+    assert BARE_FILE in ctx.unreadable and BARE_FILE not in ctx.texts
+    assert cd.check_lane_handoff(ctx) == []
+    # load_context lists readable files only; a context built by hand may list it, and its text is not read as empty
+    listed = dataclasses.replace(ctx, files=tuple(sorted({*ctx.files, BARE_FILE})))
+    assert cd.check_lane_handoff(listed) == []
+
+
+@pytest.mark.parametrize("handoff", ["Docs/handoffs/people/ada.builder.md", "Docs/handoffs/people/ada.md"])
+def test_an_unreadable_handoff_is_left_to_the_corpus_check_not_called_missing(tmp_path: Path, handoff: str) -> None:
+    """The file exists: the corpus check names it, and ``lane-handoff`` does not say there is none."""
+    files = base_files()
+    files[_session_at(TODAY, "0900")] = _lane_session("builder")
+    files[_session_at(TODAY, "1000")] = _lane_session(None)
+    root = write_repo(tmp_path, files, framework=toml(extra=LANE_FROM_TODAY + _roster_with('"builder"')))
+    other = "ada.md" if handoff.endswith("builder.md") else "ada.builder.md"
+    (root / handoff).parent.mkdir(parents=True, exist_ok=True)
+    (root / handoff).write_bytes(b"\xff\xfe not utf-8")
+    (root / f"Docs/handoffs/people/{other}").write_text(_person(TODAY), encoding="utf-8")
+    ctx = cd.load_context(root)
+    assert handoff in ctx.unreadable
+    assert cd.check_lane_handoff(ctx) == []

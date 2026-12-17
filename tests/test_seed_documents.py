@@ -507,3 +507,71 @@ def test_a_made_repositorys_readme_links_set_up_this_machine(made: Path) -> None
     assert "](Docs/standards/tooling.md#set-up-this-machine)" in readme, "the README's quick start links no setup page"
     tooling = (made / "Docs/standards/tooling.md").read_text(encoding="utf-8").splitlines()
     assert "## Set up this machine" in tooling
+
+
+def test_a_made_handoff_points_at_what_each_section_holds_and_the_standard_says_it(made: Path) -> None:
+    """Nothing told an agent to shrink a landed entry, so a handoff logged until its limit stopped it (#580)."""
+    handoff = " ".join((made / "Docs/handoffs/CURRENT.md").read_text(encoding="utf-8").split())
+    assert "[workflow.md](../standards/workflow.md), *What the handoff holds*" in handoff
+    workflow = " ".join((made / "Docs/standards/workflow.md").read_text(encoding="utf-8").split())
+    for part in (
+        "**What the handoff holds.**",
+        "**Where it is**",
+        "**Open, and waiting on a person**: only what waits on a person now",
+        "**An entry shrinks when its ticket lands**",
+        "**A sweep before each edit.**",
+        "two thirds of `checks.handoff_max_lines`",
+    ):
+        assert part in workflow, part
+
+
+# A bare #nnn resolves against the tracker of whichever repository reads it, and a seed is the adopting repository's
+# once it is ported; a link to a tracker item, or an owner/repo#nnn, names another repository's history, and a seed
+# names none, whichever forge it is on (#578). Fenced blocks and code spans are examples of the form, so they are left
+# out of a Markdown file.
+BARE_ISSUE_RE = re.compile(r"(?<![\w&#/:])#\d{1,5}(?![\w-])")
+TRACKER_LINK_RE = re.compile(r"https?://[^\s)>\]]+/(?:issues|pull)/\d+")
+CROSS_REPO_RE = re.compile(r"(?<![\w./-])[\w-]+/[\w.-]+#\d+\b")
+FENCE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,}).*?^ {0,3}\1[ \t]*$", re.MULTILINE | re.DOTALL)
+CODE_SPAN_RE = re.compile(r"(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)  # never across a blank line
+
+
+def _issue_references(text: str, markdown: bool) -> list[str]:
+    """The bare issue numbers and tracker links in ``text``; in Markdown, outside fenced blocks and code spans."""
+    if markdown:
+        text = CODE_SPAN_RE.sub("", FENCE_RE.sub("", text))
+    return BARE_ISSUE_RE.findall(text) + TRACKER_LINK_RE.findall(text) + CROSS_REPO_RE.findall(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "markdown", "found"),
+    [
+        ("fixed in (#542)", False, ["#542"]),
+        ("[#401](https://forge.example/o/r/issues/401)", True, ["#401", "https://forge.example/o/r/issues/401"]),
+        ("see https://forge.example/o/r/pull/12.", False, ["https://forge.example/o/r/pull/12"]),
+        ("`#123` and ``a ` #7``", True, []),
+        ("```markdown\n- **Line:** pushed; #123\n```\n", True, []),
+        ("~~~\n#9\n~~~\nafter #10", True, ["#10"]),
+        ("--panel:#182027; --ink:#e3eaee; &#123; a#1 x/#2 ##3", False, []),
+        ("color:#333; background:#123", False, []),
+        ("owner/repo#578 and an-owner/a.repo#9", False, ["owner/repo#578", "an-owner/a.repo#9"]),
+        ("it's a ` tick\n\nsee #12 here and `x`", True, ["#12"]),
+        ("[the part](file.md#4) and #12-ish", True, []),
+        ("`#5` outside a span in a .py file is still read", False, ["#5"]),
+    ],
+)
+def test_the_issue_reference_reader_finds_bare_numbers_and_tracker_links_and_skips_code(
+    text: str, markdown: bool, found: list[str]
+) -> None:
+    assert _issue_references(text, markdown) == found
+
+
+def test_no_seed_names_an_issue_or_pull_request_of_the_template_s_own_tracker() -> None:
+    rules = ini.load_manifest(ROOT / ini.MANIFEST_NAME)
+    seeds = [rel for rel in ini.discover(ROOT) if (rule := ini.classify(rules, rel)) and rule.kind == "project-owned"]
+    assert ".github/workflows/ci.yml" in seeds and "Docs/glossary.md" in seeds  # the reader reaches the seeds it is for
+    found = []
+    for rel in seeds:
+        text = (ROOT / rel).read_text(encoding="utf-8")  # a seed that cannot be read as text fails here, unskipped
+        found += [f"{rel}: {ref}" for ref in _issue_references(text, rel.endswith(".md"))]
+    assert not found, "seeds that name a tracker item, read by an adopting repository as its own:\n" + "\n".join(found)

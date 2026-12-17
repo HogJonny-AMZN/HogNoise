@@ -9,8 +9,11 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 repository's root has no `.venv`, follow the [set-up-this-machine](.agents/skills/set-up-this-machine/SKILL.md)
 skill before other work.
 
-1. [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your own
-   `Docs/handoffs/people/<login>.md` if you have one (session truth: your branch, what you were mid-way through).
+1. *Know your lane. The person says it when starting the session ("you are `builder`"); if they did not, ask once.
+   "None" is the bare login. Never choose one yourself.* Then
+   [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your lane's
+   `Docs/handoffs/people/<login>.<lane>.md` when you have a lane, then your own `Docs/handoffs/people/<login>.md` if
+   you have one (session truth: your branch, what you were mid-way through).
    Then follow the [pick-up-where-it-stopped](.agents/skills/pick-up-where-it-stopped/SKILL.md) skill: it says whether
    a work stream changed or stalled since your last session, and says nothing when none did. Then
    [Docs/plan/BOARD.md](Docs/plan/BOARD.md), the tracker (rendered by `make board` from the ticket files under

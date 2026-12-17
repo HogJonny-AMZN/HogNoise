@@ -799,11 +799,12 @@ def _seed_harnesses(data: bytes, harnesses: tuple[str, ...], left_out: tuple[str
 
 
 def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
-    """The seeded ``framework.toml`` with ``checks.journal_rules_from`` and ``checks.stream_rules_from`` both set to
-    the day after ``run_day``, whatever the modules' states, and the plan's note that names the day.
+    """The seeded ``framework.toml`` with ``checks.journal_rules_from``, ``checks.stream_rules_from`` and
+    ``checks.lane_rules_from`` all set to the day after ``run_day``, whatever the modules' states, and the plan's note
+    that names the day.
 
     :raises fc.ConfigError: a line cannot be added to the payload's file by plain lines, or the result is not the
-        same configuration with those two keys (a fault in the payload, never in the target); the field names the key.
+        same configuration with those three keys (a fault in the payload, never in the target); the field names the key.
     """
     try:
         day = fc.day_after(run_day)
@@ -812,7 +813,7 @@ def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
     text = data.decode("utf-8")
     config = fc.parse_framework_text(text)
     seeded = text
-    for key in ("journal_rules_from", "stream_rules_from"):
+    for key in ("journal_rules_from", "stream_rules_from", "lane_rules_from"):
         added = fc.with_checks_key(seeded, key, day)
         config = dataclasses.replace(config, **{key: day})
         if added is None or fc.parse_framework_text(added) != config:
@@ -822,7 +823,7 @@ def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
                 "a line of its own, that does not have the key",
             )
         seeded = added
-    return seeded.encode("utf-8"), f"journal rules from {day}; stream rules from {day}"
+    return seeded.encode("utf-8"), f"journal rules from {day}; stream rules from {day}; lane rules from {day}"
 
 
 def _seed_roster(data: bytes, project: fc.ProjectConfig, kept: tuple[fc.Person, ...] | None) -> tuple[bytes, str]:

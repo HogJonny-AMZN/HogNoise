@@ -76,6 +76,7 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 # Session, 2026-10-27
 
 **Status:** Living (append-only within the session).
+**Lane:** builder                                 <- the lane this session works; leave it out for the bare login
 **Summary:** One line, at most 200 characters: what this session decided or found.
 **Building:** What the thing is.
 **For and why:** Who it serves, and the problem they have.
@@ -92,6 +93,11 @@ A link across a month is an ordinary relative link: `**Preceded by:**` in `2026-
 Prose. A quote is tagged at the start of its line: @login: "what was said".
 ```
 
+- **`Lane:`** is a header line, directly after `Status:`: the one lane this session works, as its login's roster row
+  writes it, lower-case, with no marks. A session that works no lane leaves the line out (not `**Lane:** none`): it is
+  the bare login. Only `**Lane:**`, bold with the colon inside, at the start of a header line, is read: `**Lane**:` is
+  reported, and any other spelling (`Lane:`, `**lane:**`, a quoted line) is not a `Lane` line, so the file is the bare
+  login's ([Lanes](#lanes)).
 - **`Summary:`** is a header line, before the first `###`. It is the link text on the rendered page.
 - The five **intent lines** are header lines too, each one line of at most 200 characters, written when the session
   starts and before its first entry ([The intent rules](#the-intent-rules) says from when they are checked):
@@ -151,13 +157,14 @@ are never read by these rules, so the day is a start and nothing earlier is rewr
   - `Building`, `For and why` or `Done means` is there more than once;
   - the `This session` and `Outcome` lines do not come in pairs, the slice first;
   - the `Outcome` of a slice that is not the last is `open`: a later slice was started, so say how that one ended;
-  - the last `Outcome` is `open`, and the same login has a session file dated on a later day: go back and say
-    whether it landed and what is left. A later file on the same day does not count, since two sessions may be
-    open at once. This is the login rule, for a file whose entries name no ticket.
+  - the last `Outcome` is `open`, and the same login, in the same lane, has a session file dated on a later day: go
+    back and say whether it landed and what is left. A later file on the same day does not count, since two
+    sessions may be open at once, and nor does a file of another lane, or of the bare login when this file has a
+    lane ([Lanes](#lanes)). This is the login rule, for a file whose entries name no ticket.
   - **The ticket rule**, for a file whose entries' `Board:` lines name tickets on a board in directory form (a link
     that reaches no ticket file, and `none (reason)`, name none, and such a file keeps the login rule): its last
-    `Outcome` is `open`, and either a session file of the same login dated on a later day names one of the same
-    tickets, or one of its tickets is done (Landed, Closed or Dropped) and the same login has a session file dated
+    `Outcome` is `open`, and either a session file of the same login and lane dated on a later day names one of the same
+    tickets, or one of its tickets is done (Landed, Closed or Dropped) and the same login and lane have a session file dated
     after both this file's day and the newest day in that ticket's activity log. A later file about other tickets
     does not count, and a done ticket with no dated activity-log line flags nothing by the second case.
 
@@ -174,6 +181,8 @@ login = "octocat"
 name = "The Octocat"
 role = "owner"                 # "owner" or "contributor"; the roster needs at least one owner, and may have several
 emails = ["octocat@example.org"]   # the addresses this person commits with, each on the roster once; none: cannot sign a commit
+lanes = ["builder"]            # optional: the lanes this person's agent sessions work, each with its own handoff (Lanes)
+retired_lanes = []             # optional: lanes no longer worked; their old session files and handoffs stay valid
 ```
 
 **`init new` seeds the owner's row** when its answers carry `owner.login` (the prompt asks for it after the email;
@@ -197,6 +206,54 @@ check. `--authors` compares each file with the commit that added it and prints a
 it says it skipped on a shallow clone, a repository with no commits, when git is absent, or when it cannot read the
 configuration or the journal directory, and exits 0 each time. A file renamed later is attributed to
 the commit that gave it its current name, because git sees a rename as an add of the new name.
+
+## Lanes
+
+A person who runs several agent sessions at once gives each a **lane**: a named work stream of their login, with its
+own journal files and its own handoff, so two sessions never write one file. A lane is a name on the person's roster
+row, 1 to 24 lower-case letters, digits or single hyphens, neither first nor last; `none` is not one, nor a name Windows
+reserves. A session that works no lane is the **bare login**, as every session was before lanes.
+
+**Which lane.** The person says it when starting the session ("you are `builder`"); if they did not, the agent asks
+once, and never chooses one itself. One session works one lane at a time. No check can see two sessions in one
+lane; that is the person's to keep.
+
+**Its session files** carry `**Lane:** <lane>` in the header, directly after `**Status:**`. The file name stays
+`YYYY-MM/YYYY-MM-DD-<login>-HHMM.md`: a lane changes no name.
+
+**Its handoff** is `Docs/handoffs/people/<login>.<lane>.md`, beside the person's own `people/<login>.md`, in the same
+shape: a `**Status:**` line, a `**Last updated:**` line, and a `## Mid-build` section whose last paragraph is
+**Next**. The lane's session rewrites it the day it works, and nobody else writes it. A lane handoff whose lane is
+on no row of its login, or with no roster, is a `handoff` finding.
+
+**Retiring a lane.** Move it from `lanes` to `retired_lanes` on the row, and set its handoff's `Status` to
+`Superseded by`, then a link to its login's file and the day the lane was retired (the `status` check wants the
+`by`). A retired lane's old session files and handoff stay valid, and nothing more is asked of them.
+
+**What the checks hold.** A lane and the bare login are two keys of one login, `(login, lane)`, the lane compared
+ignoring case, as the login is:
+
+- **`journal-day`** holds a lane handoff to its lane's own new-form files, as it holds a per-login handoff to the
+  bare login's: dated after the lane's newest file, or with none at all, is a finding. A retired lane is not held, nor
+  any lane handoff with no roster (`handoff` reports that file).
+- **`journal-intent`** reads an open `Outcome` against later files of the same login **and the same lane**: a later
+  file of another lane, or of the bare login, does not close it ([The intent rules](#the-intent-rules)).
+- **`journal-author`** reads the `Lane` line in a new-form file dated on or after the key's day, with a roster:
+  written twice (a session file works one lane), empty, `none` (leave the line out), a name Windows reserves, not a
+  lane's name (write the name alone, with no marks), a lane on no list of its login's row (a retired lane passes),
+  or `**Lane**:` with the colon outside the bold.
+- **`lane-handoff`**: each live lane with a new-form session file dated on or after the key's day has its handoff,
+  last updated on or after the day of the lane's newest session file. Once a login's row declares a lane, live or
+  retired, the same holds of `people/<login>.md` and the files with no `Lane` line: that person's agents work in
+  lanes, and their own sessions keep their own file current. A row with no lanes, a login off the roster and a
+  repository with no roster are not held.
+
+**The key.** `checks.lane_rules_from` in `framework.toml`, as [the intent rules'](#the-intent-rules) key: a quoted
+day from which `journal-author` reads the `Lane` line and `lane-handoff` holds the handoffs; `"off"`, or no key,
+holds nothing, and neither does a day while the `journal` module is off. `init new` and `init adopt` write it as
+the day after the run; an update adds it where it is missing, as the day after the update, and says so in a `note:`
+line. `journal-day`'s lane handoffs and the open-`Outcome` key need no day: a repository with no `Lane` line and no
+lane handoff sees no change.
 
 ## Two sessions that start in the same minute
 

@@ -42,7 +42,7 @@ read-only, with this repository's ``project.json``, to see which locked files wo
 is what ``init`` would write, not a second implementation of its rules. It prints::
 
     upstream github.com/acme/template: newest release v0.2.0 (2026-10-20, from the tag)
-    lock is behind: 0.1.0 locked, 0.2.0 current, 3 managed file(s) changed
+    lock is behind: 0.1.0 locked, 0.2.0 current, 1 managed file(s) changed, 1 added, 1 removed
       changed: tools/check.py
       added: tools/new.py
       removed: tools/old.py
@@ -111,8 +111,8 @@ import process_tree as pt
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_sync"
-__version__ = "0.4.1"
-__updated__ = "2026-12-12"
+__version__ = "0.4.2"
+__updated__ = "2026-12-16"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -918,7 +918,9 @@ def _upstream(root: Path, today: datetime.date, which: Callable[[str], str | Non
     moved = len(changed) + len(added) + len(removed)
     lines = [header]
     if moved:
-        lines.append(f"lock is behind: {locked_text} locked, {latest_text} current, {moved} managed file(s) changed")
+        # --update's words; a file the repository overrides is counted here and kept out there
+        counts = f"{len(changed)} managed file(s) changed, {len(added)} added, {len(removed)} removed"
+        lines.append(f"lock is behind: {locked_text} locked, {latest_text} current, {counts}")
     else:
         lines.append(f"lock is behind: {locked_text} locked, {latest_text} current, no managed file differs")
     lines += [f"  changed: {p}" + (" (you override this file)" if p in overridden else "") for p in changed]
@@ -1286,6 +1288,9 @@ def _decide(
     plan.toml_text, stream_note = _add_stream_rules(plan.toml_text, today)
     if stream_note is not None:
         plan.notes.append(stream_note)
+    plan.toml_text, lane_note = _add_lane_rules(plan.toml_text, today)
+    if lane_note is not None:
+        plan.notes.append(lane_note)
     changed = sum(1 for p in plan.write if p in old)
     plan.counts = (changed, len(plan.write) - changed, len(plan.delete))
     guide = plan.payload / "Docs" / "standards" / "updating.md" if plan.payload else None
@@ -1554,6 +1559,46 @@ def _add_stream_rules(text: str, today: datetime.date) -> tuple[str, str | None]
         "stopped section (Docs/plan/board/README.md)"
     )
     return edited, note
+
+
+def _add_lane_rules(text: str, today: datetime.date) -> tuple[str, str | None]:
+    """``framework.toml``'s text with ``checks.lane_rules_from`` set to the day after ``today``, and the note that says
+    so; run after ``_add_stream_rules``, on its result.
+
+    Wherever the file has no such key: a day or ``off`` there is the repository's own answer, and both come back as
+    they were with no note. The key is added whatever the journal module's state, and the note says what it holds:
+    nothing while the module is off. Where the line cannot be added by plain lines, the text comes back as it was with
+    a note that says to add it by hand: the update is never refused for it.
+    """
+    config = fc.parse_framework_text(text)
+    if config.lane_rules_from is not None:
+        return text, None
+    by_hand = (
+        "framework.toml: lane_rules_from could not be added by a plain edit; add it by hand "
+        "(Docs/standards/updating.md)"
+    )
+    try:
+        day = fc.day_after(today.isoformat())
+        edited = fc.with_checks_key(text, "lane_rules_from", day)
+        same = edited is not None and fc.parse_framework_text(edited) == dataclasses.replace(
+            config, lane_rules_from=day
+        )
+    except (ValueError, fc.ConfigError):  # no day after the last one; a result that does not parse
+        return text, by_hand
+    if not same or edited is None:
+        return text, by_hand
+    if config.modules.get("journal") == "on":
+        held = (
+            "from that day, for a person whose roster row declares lanes, each session's handoff is rewritten the day "
+            "it works, a lane's and the person's own people/<login>.md alike, and a stale one is a lane-handoff "
+            "finding; a row with no lanes is not held"
+        )
+    else:
+        held = (
+            "it holds nothing while the journal module is off; from the day the module is on, each session's handoff "
+            "is rewritten the day it works"
+        )
+    return edited, f'framework.toml: lane_rules_from = "{day}" added: {held} (Docs/standards/journal.md)'
 
 
 def _executable_in_tree(repo: Path, tag: str, git: str) -> set[str]:

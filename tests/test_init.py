@@ -2207,7 +2207,7 @@ def test_a_new_framework_toml_starts_the_journal_rules_the_day_after_the_run(
     assert text.count("journal_rules_from") == 1
     made = fc.load_framework(target / "framework.toml")
     assert made == dataclasses.replace(
-        fc.load_framework(source / "framework.toml"), journal_rules_from=day, stream_rules_from=day
+        fc.load_framework(source / "framework.toml"), journal_rules_from=day, stream_rules_from=day, lane_rules_from=day
     )
     assert f"journal rules from {day}" in _last_record(target)  # the run's record says which day it seeded
 
@@ -2308,7 +2308,10 @@ def test_a_new_framework_toml_starts_the_stream_rules_the_same_day_as_the_journa
     assert text.count("stream_rules_from") == 1
     made = fc.load_framework(target / "framework.toml")
     assert made == dataclasses.replace(
-        fc.load_framework(source / "framework.toml"), journal_rules_from="2026-12-12", stream_rules_from="2026-12-12"
+        fc.load_framework(source / "framework.toml"),
+        journal_rules_from="2026-12-12",
+        stream_rules_from="2026-12-12",
+        lane_rules_from="2026-12-12",
     )
     assert "journal rules from 2026-12-12; stream rules from 2026-12-12" in _last_record(target)
 
@@ -2341,6 +2344,48 @@ def test_a_payload_whose_checks_table_cannot_take_the_stream_line_is_refused_nam
     with pytest.raises(fc.ConfigError) as caught:
         ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
     assert caught.value.field == "checks.stream_rules_from" and "cannot be added" in str(caught.value)
+
+
+# --------------------------------------------------------------------------- the day the lane rules start
+@pytest.mark.parametrize("journal", ["on", "off"])
+def test_a_new_framework_toml_starts_the_lane_rules_the_same_day_as_the_other_two(
+    source: Path, answers: Path, tmp_path: Path, journal: str
+) -> None:
+    (source / "framework.toml").write_text(_framework_text(journal=journal), encoding="utf-8")
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, "2026-12-15") == 0
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert (
+        'journal_rules_from = "2026-12-16"\nstream_rules_from = "2026-12-16"\nlane_rules_from = "2026-12-16"\n' in text
+    )
+    assert text.count("lane_rules_from") == 1
+    assert fc.load_framework(target / "framework.toml").lane_rules_from == "2026-12-16"
+    assert "journal rules from 2026-12-16; stream rules from 2026-12-16; lane rules from 2026-12-16" in _last_record(
+        target
+    )
+
+
+def test_a_kept_framework_toml_gets_no_lane_rules_day(source: Path, answers: Path, tmp_path: Path) -> None:
+    target = tmp_path / "made"
+    target.mkdir()
+    (target / "framework.toml").write_text(_framework_text(), encoding="utf-8")
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    assert "lane_rules_from" not in (target / "framework.toml").read_text(encoding="utf-8")
+    assert "lane rules from" not in _last_record(target)
+
+
+def test_a_payload_whose_checks_table_cannot_take_the_lane_line_is_refused_naming_it(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    text = (source / "framework.toml").read_text(encoding="utf-8")
+    taken = text.replace(
+        "[checks]\nhandoff_max_lines = 150\n", '[checks]\nhandoff_max_lines = 150\nlane_rules_from = "off"\n'
+    )
+    assert taken != text
+    (source / "framework.toml").write_text(taken, encoding="utf-8")
+    with pytest.raises(fc.ConfigError) as caught:
+        ini.plan_new(source, tmp_path / "made", fc.load_answers(answers), "2026-10-16")
+    assert caught.value.field == "checks.lane_rules_from" and "cannot be added" in str(caught.value)
 
 
 # --------------------------------------------------------------------------- the harnesses a new repository enables

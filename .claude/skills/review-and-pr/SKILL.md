@@ -5,9 +5,9 @@ description: Open a pull request the way this repository expects, and assess an 
 
 # review-and-pr
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 Commands for the forge are shown for GitHub (`gh`). On another forge you need the same six operations: list a pull request's
 inline comments, list its review bodies and issue-level comments, reply on a thread, resolve a thread, read the checks, and

@@ -2164,9 +2164,11 @@ def test_the_last_day_there_is_gets_the_by_hand_note_and_not_a_traceback() -> No
 def _without_the_day_and_with_the_journal_on(repo: Path, inline: bool = False) -> None:
     toml = repo / "framework.toml"
     lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
-    # the repository was made with both days (journal and streams): this one stands for an older one, made before
-    kept = [line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from"))]
-    assert len(kept) == len(lines) - 2
+    # made with the three days (journal, streams, lanes): this one stands for an older repository, made before
+    kept = [
+        line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from", "lane_rules_from"))
+    ]
+    assert len(kept) == len(lines) - 3
     text = _journal_on("".join(kept))
     if inline:
         assert text.count("[checks]\nhandoff_max_lines = 150\n") == 1
@@ -2307,20 +2309,92 @@ def test_the_last_day_there_is_gets_the_stream_rules_by_hand_note() -> None:
     assert fs._add_stream_rules(text, datetime.date.max) == (text, STREAM_NOT_ADDED)
 
 
-def test_an_update_adds_both_days_the_journal_and_the_stream_rules_and_says_each_in_a_note_of_its_own(
+# ---- the day the lane rules start: added where there is no key, its note saying what holds with the journal module
+LANE_LINE = 'lane_rules_from = "2027-01-01"'
+LANE_ADDED_ON = (
+    f"framework.toml: {LANE_LINE} added: from that day, for a person whose roster row declares lanes, each "
+    "session's handoff is rewritten the day it works, a lane's and the person's own people/<login>.md alike, and a "
+    "stale one is a lane-handoff finding; a row with no lanes is not held (Docs/standards/journal.md)"
+)
+LANE_ADDED_OFF = (
+    f"framework.toml: {LANE_LINE} added: it holds nothing while the journal module is off; from the day the module "
+    "is on, each session's handoff is rewritten the day it works (Docs/standards/journal.md)"
+)
+LANE_NOT_ADDED = (
+    "framework.toml: lane_rules_from could not be added by a plain edit; add it by hand (Docs/standards/updating.md)"
+)
+
+
+@pytest.mark.parametrize(("journal", "note"), [("on", LANE_ADDED_ON), ("off", LANE_ADDED_OFF)])
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_lane_rules_day_is_added_and_its_note_follows_the_journal_module(
+    newline: str, journal: str, note: str
+) -> None:
+    text = _toml().replace('journal = "planned"', f'journal = "{journal}"').replace("\n", newline)
+    out, said = fs._add_lane_rules(text, RULES_TODAY)
+    assert out == text.replace(
+        f"handoff_max_lines = 150{newline}", f"handoff_max_lines = 150{newline}{LANE_LINE}{newline}"
+    )
+    assert said == note
+    assert _config(out).lane_rules_from == "2027-01-01"
+
+
+def test_the_lane_rules_day_goes_after_the_stream_rules_day_the_update_added() -> None:
+    text, _ = fs._add_journal_rules(_journal_on(_toml()), RULES_TODAY)
+    text, _ = fs._add_stream_rules(text, RULES_TODAY)
+    out, note = fs._add_lane_rules(text, RULES_TODAY)
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n{LANE_LINE}\n" in out
+    assert note == LANE_ADDED_ON
+
+
+@pytest.mark.parametrize("value", ["2026-01-05", "off"])
+def test_with_a_lane_rules_day_or_off_nothing_is_done_or_said(value: str) -> None:
+    text = _toml().replace("handoff_max_lines = 150\n", f'handoff_max_lines = 150\nlane_rules_from = "{value}"\n')
+    assert fs._add_lane_rules(text, RULES_TODAY) == (text, None)
+
+
+def test_an_inline_checks_table_gets_the_lane_rules_by_hand_note_and_is_left() -> None:
+    text = "checks = { handoff_max_lines = 150 }\n" + _toml().replace("[checks]\nhandoff_max_lines = 150\n", "")
+    assert _config(text).lane_rules_from is None
+    assert fs._add_lane_rules(text, RULES_TODAY) == (text, LANE_NOT_ADDED)
+
+
+def test_the_last_day_there_is_gets_the_lane_rules_by_hand_note() -> None:
+    text = _toml()
+    assert fs._add_lane_rules(text, datetime.date.max) == (text, LANE_NOT_ADDED)
+
+
+def test_an_update_adds_the_lane_rules_day_and_says_it(made: Callable[..., Path]) -> None:
+    repo = made()
+    toml = repo / "framework.toml"
+    lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("lane_rules_from")]
+    assert len(kept) == len(lines) - 1  # the repository was made with the day: this one stands for an older one
+    toml.write_text(_journal_on("".join(kept)), encoding="utf-8")
+    _commit_all(repo)
+    code, out = _update(repo, today=RULES_TODAY)
+    assert code == 0, out
+    assert f"note: {LANE_ADDED_ON}" in [line.strip() for line in out.splitlines()]
+    assert f"\n{LANE_LINE}\n" in toml.read_text(encoding="utf-8")
+
+
+def test_an_update_adds_the_three_days_and_says_each_in_a_note_of_its_own(
     made: Callable[..., Path],
 ) -> None:
     repo = made()
     toml = repo / "framework.toml"
     lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from"))]
-    assert len(kept) == len(lines) - 2  # the repository was made with both days: this one stands for an older one
+    kept = [
+        line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from", "lane_rules_from"))
+    ]
+    assert len(kept) == len(lines) - 3  # the repository was made with the three days: this one stands for an older one
     toml.write_text(_journal_on("".join(kept)), encoding="utf-8")
     _commit_all(repo)
     code, out = _update(repo, today=RULES_TODAY)
     assert code == 0, out
     shown = [line.strip() for line in out.splitlines()]
-    assert f"note: {ADDED}" in shown and f"note: {STREAM_ADDED}" in shown  # two notes, each its own line
+    notes = (f"note: {ADDED}", f"note: {STREAM_ADDED}", f"note: {LANE_ADDED_ON}")
+    assert all(note in shown for note in notes)  # three notes, each its own line
     text = toml.read_text(encoding="utf-8")
-    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n" in text
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n{LANE_LINE}\n" in text
     assert gu.git(repo, "status", "--porcelain=v1").strip() == ""

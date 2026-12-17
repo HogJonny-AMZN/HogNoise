@@ -1325,6 +1325,155 @@ def test_an_email_may_not_be_on_the_roster_twice_ignoring_case(framework_data: d
     _refused(fc.parse_framework, framework_data, "people[1].emails[0]")
 
 
+# --------------------------------------------------------------------------- lanes on the roster
+_NOT_A_LANE = "is not a lane's name: 1 to {max} lower-case letters, digits or single hyphens, neither first nor last"
+
+
+def test_a_row_with_lanes_loads_and_says_each_lanes_status(framework_data: dict) -> None:
+    framework_data["people"] = [_person(lanes=["builder"], retired_lanes=["old"])]
+    person = fc.parse_framework(framework_data).people[0]
+    assert person.lanes == ("builder",) and person.retired_lanes == ("old",)
+    assert person.lane_status("builder") == "live"
+    assert person.lane_status("Builder") == "live"  # compared casefolded
+    assert person.lane_status("old") == "retired"
+    assert person.lane_status("main") is None
+
+
+def test_a_row_without_lanes_has_none() -> None:
+    person = fc.Person("ada", "Ada", "owner")
+    assert person.lanes == () and person.retired_lanes == () and person.lane_status("builder") is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "main",
+        "a",
+        "a" * 24,
+        "a" * 25,
+        "node-graph",
+        "a-",
+        "-a",
+        "a--b",
+        "Main",
+        "é",
+        "a_b",
+        "",
+        "con",
+        "nul",
+        "com1",
+        "none",
+        " main",
+        "main ",
+        1,
+        None,
+        ["a"],
+    ],
+)
+def test_is_lane_agrees_with_what_a_roster_row_accepts(framework_data: dict, name: object) -> None:
+    """The roster's refusals restate ``is_lane``'s rules to give each its own message: the two must not drift."""
+    framework_data["people"] = [_person(lanes=[name], retired_lanes=[])]
+    try:
+        fc.parse_framework(framework_data)
+        accepted = True
+    except fc.ConfigError:
+        accepted = False
+    assert accepted == fc.is_lane(name)
+
+
+def test_lane_names_at_the_limit_and_with_hyphens_pass(framework_data: dict) -> None:
+    longest = "a" * fc.LANE_MAX
+    framework_data["people"] = [_person(lanes=["main", "node-graph-builder", longest], retired_lanes=[])]
+    assert fc.parse_framework(framework_data).people[0].lanes == ("main", "node-graph-builder", longest)
+
+
+@pytest.mark.parametrize(
+    ("changes", "field", "message"),
+    [
+        ({"lanes": "builder"}, "people[0].lanes", 'must be a list of lane names, such as ["main", "builder"]'),
+        (
+            {"retired_lanes": "old"},
+            "people[0].retired_lanes",
+            'must be a list of lane names, such as ["main", "builder"]',
+        ),
+        ({"lanes": [1]}, "people[0].lanes[0]", "@HogJonny-AMZN: 1 " + _NOT_A_LANE),
+        ({"lanes": ["-x"]}, "people[0].lanes[0]", "@HogJonny-AMZN: '-x' " + _NOT_A_LANE),
+        ({"lanes": ["x-"]}, "people[0].lanes[0]", "@HogJonny-AMZN: 'x-' " + _NOT_A_LANE),
+        ({"lanes": ["a--b"]}, "people[0].lanes[0]", "@HogJonny-AMZN: 'a--b' " + _NOT_A_LANE),
+        ({"lanes": ["Builder"]}, "people[0].lanes[0]", "@HogJonny-AMZN: 'Builder' " + _NOT_A_LANE),
+        ({"lanes": [""]}, "people[0].lanes[0]", "@HogJonny-AMZN: '' " + _NOT_A_LANE),
+        ({"lanes": ["main", "COM1"]}, "people[0].lanes[1]", "@HogJonny-AMZN: 'COM1' " + _NOT_A_LANE),
+        (
+            {"lanes": ["con"]},
+            "people[0].lanes[0]",
+            "@HogJonny-AMZN: 'con' is a name Windows reserves for a device: a lane is also a file name, so it is kept "
+            "off the roster",
+        ),
+        (
+            {"retired_lanes": ["none"]},
+            "people[0].retired_lanes[0]",
+            "@HogJonny-AMZN: 'none' means the bare login, so it cannot name a lane",
+        ),
+        (
+            {"lanes": ["a", "a"]},
+            "people[0].lanes[1]",
+            "@HogJonny-AMZN: 'a' is on this row twice (lanes and retired_lanes together hold each name once)",
+        ),
+        (
+            {"lanes": ["a"], "retired_lanes": ["a"]},
+            "people[0].retired_lanes[0]",
+            "@HogJonny-AMZN: 'a' is on this row twice (lanes and retired_lanes together hold each name once)",
+        ),
+    ],
+)
+def test_a_bad_lane_is_refused_naming_its_field_and_row(
+    framework_data: dict, changes: dict, field: str, message: str
+) -> None:
+    framework_data["people"] = [_person(**changes)]
+    refused = _refused(fc.parse_framework, framework_data, field)
+    assert refused.message == message.format(max=fc.LANE_MAX)
+
+
+def test_a_lane_one_past_the_limit_is_refused(framework_data: dict) -> None:
+    name = "a" * (fc.LANE_MAX + 1)
+    framework_data["people"] = [_person(lanes=[name])]
+    refused = _refused(fc.parse_framework, framework_data, "people[0].lanes[0]")
+    assert refused.message == f"@HogJonny-AMZN: {name!r} " + _NOT_A_LANE.format(max=fc.LANE_MAX)
+
+
+def test_two_people_may_each_have_the_same_lane(framework_data: dict) -> None:
+    framework_data["people"] = [
+        _person(lanes=["builder"]),
+        _person(login="bo", role="contributor", emails=[], lanes=["builder"]),
+    ]
+    assert [p.lanes for p in fc.parse_framework(framework_data).people] == [("builder",), ("builder",)]
+
+
+def test_is_lane_takes_only_a_lane_name() -> None:
+    assert fc.is_lane("builder") and fc.is_lane("a" * fc.LANE_MAX)
+    for value in ("", "Builder", "a" * (fc.LANE_MAX + 1), "con", "lpt9", "none", "-x", 3, None):
+        assert not fc.is_lane(value), value
+
+
+def test_a_row_with_lanes_round_trips_and_one_without_is_written_as_before(framework_data: dict) -> None:
+    framework_data["people"] = [
+        _person(lanes=["main", "builder"], retired_lanes=["old"]),
+        _person(login="bo", role="contributor", emails=[]),
+    ]
+    config = fc.parse_framework(framework_data)
+    text = fc.dump_framework(config)
+    assert 'emails = ["jonny@example.org"]\nlanes = ["main", "builder"]\nretired_lanes = ["old"]\n' in text
+    assert fc.parse_framework_text(text) == config
+    assert fc.dump_framework(fc.parse_framework_text(text)) == text
+    assert fc.dump_person(config.people[1]) == '[[people]]\nlogin = "bo"\nname = "Jonny"\nrole = "contributor"\n'
+
+
+def test_empty_lane_lists_load_and_are_not_written(framework_data: dict) -> None:
+    framework_data["people"] = [_person(lanes=[], retired_lanes=[])]
+    config = fc.parse_framework(framework_data)
+    assert config.people[0].lanes == () and "lanes" not in fc.dump_framework(config)
+
+
 def test_the_handoff_people_dir_key_round_trips_and_refuses_a_bad_path(framework_data: dict) -> None:
     framework_data["docs"] = {"handoff_people_dir": "Docs/people"}
     config = fc.parse_framework(framework_data)
@@ -2194,6 +2343,45 @@ def test_with_checks_key_reads_only_its_own_key_as_there_already() -> None:
 def test_with_checks_key_refuses_what_is_not_a_day(day: str) -> None:
     with pytest.raises(ValueError):
         fc.with_checks_key("[checks]\nhandoff_max_lines = 150\n", "stream_rules_from", day)
+
+
+# --------------------------------------------------------------------------- checks.lane_rules_from
+def test_the_lane_rules_day_is_optional_and_absent_by_default(framework_data: dict) -> None:
+    config = fc.parse_framework(framework_data)
+    assert config.lane_rules_from is None
+    assert "lane_rules_from" not in fc.dump_framework(config)
+
+
+@pytest.mark.parametrize("value", ["2026-12-16", "2024-02-29", "off"])
+def test_the_lane_rules_day_is_a_day_or_off_and_round_trips(value: str, framework_data: dict) -> None:
+    assert fc.LANE_RULES_OFF == "off"
+    framework_data["checks"]["lane_rules_from"] = value
+    config = fc.parse_framework(framework_data)
+    assert config.lane_rules_from == value
+    text = fc.dump_framework(config)
+    assert f'handoff_max_lines = 150\nlane_rules_from = "{value}"\n' in text
+    assert fc.parse_framework_text(text) == config
+
+
+def test_the_lane_rules_day_is_written_after_the_stream_rules_day_and_all_three_round_trip(
+    framework_data: dict,
+) -> None:
+    framework_data["checks"].update(
+        journal_rules_from="2026-12-10", stream_rules_from="2026-12-12", lane_rules_from="2026-12-16"
+    )
+    config = fc.parse_framework(framework_data)
+    text = fc.dump_framework(config)
+    assert (
+        'journal_rules_from = "2026-12-10"\nstream_rules_from = "2026-12-12"\nlane_rules_from = "2026-12-16"\n' in text
+    )
+    assert fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize("bad", ["2026-02-30", "OFF", "", 2026, True, ["2026-12-16"]])
+def test_a_lane_rules_day_that_is_neither_is_refused(bad: object, framework_data: dict) -> None:
+    framework_data["checks"]["lane_rules_from"] = bad
+    error = _refused(fc.parse_framework, framework_data, "checks.lane_rules_from")
+    assert error.args[1] == STREAM_RULES_WORDS  # the same words as the other two keys
 
 
 # --------------------------------------------------------------------------- [streams] stalled_days

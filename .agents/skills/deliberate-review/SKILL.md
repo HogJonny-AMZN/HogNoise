@@ -5,9 +5,9 @@ description: Review code with fresh eyes, in a context that has not seen the aut
 
 # The deliberate review
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 A deliberate review by a reviewer who has **not seen the author's reasoning**. That is a role, not a tool: it can be a
 subagent, a second session, or another model. What matters is that the reviewer starts from the code and the standards and

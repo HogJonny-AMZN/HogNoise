@@ -24,6 +24,9 @@ The rules that are choices, not facts, and why:
 - ``checks.stream_rules_from`` is read the same way: the day from which ``ticket-stopped`` holds a ticket in flight
   to its *Where it stopped* section, or ``"off"``. An update adds a day where there is no key, whatever the journal
   module's state.
+- ``checks.lane_rules_from`` is read the same way: the day from which ``lane-handoff`` holds a lane's handoff, and
+  the ``Lane`` line is checked, or ``"off"``. An update adds a day where there is no key; it holds nothing while
+  the journal module is off.
 - ``[streams] stalled_days`` is 1 to 365 (default 2): the days a ticket in flight may go without an activity-log line
   before the view calls it stalled.
 - ``slug`` is lower-case words joined by single hyphens and starts with a letter, so it is a valid package and
@@ -107,6 +110,9 @@ HANDOFF_OVERRIDE_TARGET = "handoff_max_lines"
 JOURNAL_RULES_OFF = "off"
 #: ``checks.stream_rules_from`` switched off by the same word: ``ticket-stopped`` is silent, and an update leaves it.
 STREAM_RULES_OFF = "off"
+#: ``checks.lane_rules_from`` switched off by the same word: ``lane-handoff`` and the ``Lane`` line's findings are
+#: silent, and an update leaves it.
+LANE_RULES_OFF = "off"
 #: ``[streams] stalled_days``: how many days a ticket in flight may go without an activity-log line before it is
 #: stalled; and the range a repository may set.
 DEFAULT_STALLED_DAYS = 2
@@ -126,6 +132,13 @@ _BRANCH_CHARS_RE = re.compile(r"[A-Za-z0-9._/-]+")
 LOGIN_PATTERN = r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*"  # a GitHub login: no leading, trailing or doubled hyphen
 LOGIN_MAX = 39  # and no more characters than this; the docs check builds its own patterns from these two
 _LOGIN_RE = re.compile(LOGIN_PATTERN)
+#: A lane's name on a roster row (``lanes``, ``retired_lanes``): lower-case, since it is also part of a file name,
+#: ``people/<login>.<lane>.md``. The docs check builds its own patterns from these two.
+LANE_PATTERN = r"[a-z0-9]+(?:-[a-z0-9]+)*"
+LANE_MAX = 24
+_LANE_RE = re.compile(LANE_PATTERN)
+#: Names no lane may take: ``AGENTS.md`` tells a session that "none" means the bare login.
+RESERVED_LANES = frozenset({"none"})
 PERSON_ROLES = ("owner", "contributor")
 MERGE_POLICY_KEYS = ("who", "module", "when", "reason")
 _AGENT_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")  # an agent's name as a harness or a layer writes it
@@ -186,12 +199,25 @@ class AcceptedRing:
 
 @dataclass(frozen=True)
 class Person:
-    """One person on the roster: a GitHub login, a name, a role, and the addresses they commit with."""
+    """One person on the roster: a GitHub login, a name, a role, the addresses they commit with, and the lanes their
+    agents work in (``lanes``) or once worked in (``retired_lanes``)."""
 
     login: str
     name: str
     role: str
     emails: tuple[str, ...] = ()
+    lanes: tuple[str, ...] = ()
+    retired_lanes: tuple[str, ...] = ()
+
+    def lane_status(self, lane: str) -> str | None:
+        """``"live"`` when ``lane`` is one of ``lanes``, ``"retired"`` when one of ``retired_lanes``, else ``None``;
+        compared after ``casefold()``, so a journal's ``Builder`` is the row's ``builder``."""
+        wanted = lane.casefold()
+        if any(name.casefold() == wanted for name in self.lanes):
+            return "live"
+        if any(name.casefold() == wanted for name in self.retired_lanes):
+            return "retired"
+        return None
 
 
 @dataclass(frozen=True)
@@ -269,6 +295,8 @@ class FrameworkConfig:
     journal_rules_from: str | None = None
     #: ``checks.stream_rules_from``: a real ``YYYY-MM-DD`` day, ``STREAM_RULES_OFF``, or ``None`` (no key).
     stream_rules_from: str | None = None
+    #: ``checks.lane_rules_from``: a real ``YYYY-MM-DD`` day, ``LANE_RULES_OFF``, or ``None`` (no key).
+    lane_rules_from: str | None = None
     #: ``[streams] stalled_days``.
     stalled_days: int = DEFAULT_STALLED_DAYS
 
@@ -898,7 +926,7 @@ def _parse_people(value: Any) -> tuple[Person, ...]:
         field = f"people[{index}]"
         if not isinstance(item, dict):
             raise ConfigError(field, "must be a table with 'login', 'name' and 'role'")
-        _table(item, field, ("login", "name", "role", "emails"), ("login", "name", "role"))
+        _table(item, field, ("login", "name", "role", "emails", "lanes", "retired_lanes"), ("login", "name", "role"))
         login = _login(item["login"], f"{field}.login")
         if login.lower() in seen:
             raise ConfigError(f"{field}.login", f"'{login}' is on the roster twice (logins compare ignoring case)")
@@ -918,10 +946,58 @@ def _parse_people(value: Any) -> tuple[Person, ...]:
                     f"{field}.emails[{position}]", f"'{email}' is on the roster twice (addresses compare ignoring case)"
                 )
             seen_emails.add(email.lower())
-        result.append(Person(login, name, role, tuple(raw_emails)))
+        lanes, retired = _parse_lanes(item, field, login)
+        result.append(Person(login, name, role, tuple(raw_emails), lanes, retired))
     if not any(person.role == "owner" for person in result):
         raise ConfigError("people", "needs a person whose role is owner: a gate names the owner")
     return tuple(result)
+
+
+def is_lane(value: Any) -> bool:
+    """``value`` is a lane's name: a string of ``LANE_PATTERN``, at most ``LANE_MAX`` long, that Windows does not
+    reserve for a device (a lane is part of a file name) and that is not in ``RESERVED_LANES``."""
+    return (
+        isinstance(value, str)
+        and len(value) <= LANE_MAX
+        and _LANE_RE.fullmatch(value) is not None
+        and value not in WINDOWS_RESERVED
+        and value not in RESERVED_LANES
+    )
+
+
+def _parse_lanes(item: dict, field: str, login: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A roster row's ``lanes`` and ``retired_lanes``, both optional and empty by default. Each name once across the
+    two lists; nothing is compared across rows, so two people may each have a ``builder``."""
+    seen: set[str] = set()
+    found: list[tuple[str, ...]] = []
+    for key in ("lanes", "retired_lanes"):
+        raw = item.get(key, [])
+        if not isinstance(raw, list):
+            raise ConfigError(f"{field}.{key}", 'must be a list of lane names, such as ["main", "builder"]')
+        for position, name in enumerate(raw):
+            where = f"{field}.{key}[{position}]"
+            if not isinstance(name, str) or len(name) > LANE_MAX or not _LANE_RE.fullmatch(name):
+                raise ConfigError(
+                    where,
+                    f"@{login}: {name!r} is not a lane's name: 1 to {LANE_MAX} lower-case letters, digits or single "
+                    "hyphens, neither first nor last",
+                )
+            if name in WINDOWS_RESERVED:
+                raise ConfigError(
+                    where,
+                    f"@{login}: '{name}' is a name Windows reserves for a device: a lane is also a file name, so it "
+                    "is kept off the roster",
+                )
+            if name in RESERVED_LANES:
+                raise ConfigError(where, f"@{login}: '{name}' means the bare login, so it cannot name a lane")
+            if name in seen:
+                raise ConfigError(
+                    where,
+                    f"@{login}: '{name}' is on this row twice (lanes and retired_lanes together hold each name once)",
+                )
+            seen.add(name)
+        found.append(tuple(raw))
+    return found[0], found[1]
 
 
 def _parse_merge_policy(value: Any) -> tuple[MergePolicy, ...]:
@@ -1040,7 +1116,7 @@ def parse_framework(data: Any) -> FrameworkConfig:
     checks = _table(
         data["checks"],
         "checks",
-        ("handoff_max_lines", "journal_rules_from", "stream_rules_from"),
+        ("handoff_max_lines", "journal_rules_from", "stream_rules_from", "lane_rules_from"),
         ("handoff_max_lines",),
     )
     limit = checks["handoff_max_lines"]
@@ -1054,6 +1130,9 @@ def parse_framework(data: Any) -> FrameworkConfig:
     stream_from = checks.get("stream_rules_from")
     if "stream_rules_from" in checks and stream_from != STREAM_RULES_OFF and not is_day(stream_from):
         raise ConfigError("checks.stream_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{STREAM_RULES_OFF}"')
+    lane_from = checks.get("lane_rules_from")
+    if "lane_rules_from" in checks and lane_from != LANE_RULES_OFF and not is_day(lane_from):
+        raise ConfigError("checks.lane_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{LANE_RULES_OFF}"')
 
     streams = _table(data.get("streams", {}), "streams", ("stalled_days",), ())
     stalled_days = streams.get("stalled_days", DEFAULT_STALLED_DAYS)
@@ -1090,6 +1169,7 @@ def parse_framework(data: Any) -> FrameworkConfig:
         merge_policy,
         journal_rules_from=rules_from,
         stream_rules_from=stream_from,
+        lane_rules_from=lane_from,
         stalled_days=stalled_days,
     )
 
@@ -1202,6 +1282,8 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
         data["checks"]["journal_rules_from"] = config.journal_rules_from
     if config.stream_rules_from is not None:
         data["checks"]["stream_rules_from"] = config.stream_rules_from
+    if config.lane_rules_from is not None:
+        data["checks"]["lane_rules_from"] = config.lane_rules_from
     if config.stalled_days != DEFAULT_STALLED_DAYS:
         data["streams"] = {"stalled_days": config.stalled_days}
     if config.upstream is not None:
@@ -1231,7 +1313,14 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
         ]
     if config.people:
         data["people"] = [
-            {"login": p.login, "name": p.name, "role": p.role, **({"emails": list(p.emails)} if p.emails else {})}
+            {
+                "login": p.login,
+                "name": p.name,
+                "role": p.role,
+                **({"emails": list(p.emails)} if p.emails else {}),
+                **({"lanes": list(p.lanes)} if p.lanes else {}),
+                **({"retired_lanes": list(p.retired_lanes)} if p.retired_lanes else {}),
+            }
             for p in config.people
         ]
     return data
@@ -1265,6 +1354,8 @@ def dump_framework(config: FrameworkConfig) -> str:
         lines += [f"journal_rules_from = {toml_string(config.journal_rules_from)}"]
     if config.stream_rules_from is not None:
         lines += [f"stream_rules_from = {toml_string(config.stream_rules_from)}"]
+    if config.lane_rules_from is not None:
+        lines += [f"lane_rules_from = {toml_string(config.lane_rules_from)}"]
     if config.stalled_days != DEFAULT_STALLED_DAYS:
         lines += ["", "[streams]", f"stalled_days = {config.stalled_days}"]
     changed = _docs_changes(config.docs)
@@ -1316,6 +1407,10 @@ def dump_person(person: Person) -> str:
     lines += [f"role = {toml_string(person.role)}"]
     if person.emails:
         lines += ["emails = [" + ", ".join(toml_string(e) for e in person.emails) + "]"]
+    if person.lanes:
+        lines += ["lanes = [" + ", ".join(toml_string(n) for n in person.lanes) + "]"]
+    if person.retired_lanes:
+        lines += ["retired_lanes = [" + ", ".join(toml_string(n) for n in person.retired_lanes) + "]"]
     return "\n".join(lines) + "\n"
 
 

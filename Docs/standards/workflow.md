@@ -93,9 +93,29 @@ A program of several increments has several records, and each owns one thing. Du
 | **Board** | **Status**: gates, now, next, blocked, Icebox | Rationale beyond a line |
 | **ADR** | One structural decision, its consequences and when to revisit it | The narrative that led to it |
 | **Journal** | **The narrative**: what happened, which beliefs changed | Current truth |
-| **Handoff** | **The snapshot** a new session needs: project truth in the shared `CURRENT.md`, each person's session truth in their own `people/<login>.md` | History |
+| **Handoff** | **The snapshot** a new session needs: project truth in the shared `CURRENT.md`, session truth per login in its own `people/<login>.md`, and per lane in `people/<login>.<lane>.md` | History |
 | **Glossary** | The words | Their use in a document |
 | **Ledger** | How the process has failed, as triggers | The work |
+
+**What the handoff holds.** The handoff stays a snapshot when each part holds one thing and an entry shrinks when its
+work lands. A handoff grows a line or two with each pull request until its limit stops it, unless something shrinks it:
+
+- **Where it is** (the snapshot that replaces the day 0 checklist): what exists now, one line per landed increment
+  with its link. Never dates, run results, costs, or the story of how it was built: those are the pull request's and
+  the journal's.
+- **In flight**: what `make streams` does not already say.
+- **Next**, when the handoff keeps one: only what is not done. An item leaves the list when it lands.
+- **What the owner has said that still holds**: each preference or standing decision once, until the owner changes it.
+- **Open, and waiting on a person**: only what waits on a person now.
+
+Three habits keep it that way:
+
+- **An entry shrinks when its ticket lands**: to one line and a link, in the same pull request, or in the records-only
+  one that writes its *Landed* line.
+- **A sweep before each edit.** Every claim in the handoff that something is open, next, waiting or blocked is
+  checked against the board and the forge before the handoff is written, and corrected where it has gone stale.
+- **Keep about a third of the limit free.** Aim for about two thirds of `checks.handoff_max_lines`, so that two open
+  pull requests that each add a few lines cannot merge past it.
 
 ## Standing rules at every stage
 
