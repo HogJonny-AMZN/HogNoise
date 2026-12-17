@@ -2,6 +2,8 @@
 
 **Status:** Accepted 2026-12-12 by the owner's merge of [PR #92](https://github.com/HogJonny-AMZN/HogNoise/pull/92) (`77a522a`, 05:55 UTC), with L1 to L4 as recommended. Proposed 2026-12-11. The owner
 asked for it: *"the layout needs to be designed to support more languages"*, then boarded a port per language.
+L2's trigger is superseded by [ADR-2026-12-17](ADR-2026-12-17-the-shader-move-waits-for-the-rust-gpu-host.md): the
+move waits for the Rust GPU host.
 
 ## Context
 
