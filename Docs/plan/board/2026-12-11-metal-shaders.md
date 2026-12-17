@@ -20,7 +20,7 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 
 ## Where it stopped
 
-- **Line:** `docs/metal-spec`, not pushed
+- **Line:** `docs/metal-spec`, pushed
 - **Half-built:** nothing: the spec is written and Proposed, its builder check done and its findings fixed
 - **Next:** the owner's acceptance of the spec (the merge of its pull request); then increment 1's plan
 
