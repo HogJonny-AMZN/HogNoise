@@ -20,10 +20,11 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 
 ## Where it stopped
 
-- **Line:** `docs/metal-design`, pushed
+- **Line:** `docs/metal-design`, pushed; [#123](https://github.com/HogJonny-AMZN/HogNoise/pull/123)
 - **Half-built:** nothing: the design is written and Proposed, its builder check done and its findings fixed
 - **Next:** the owner's lock of the design and the ADR; then the spec
 
 ## Activity log
 
 - 2026-12-17 17:26 | @HogJonny-AMZN | In progress | The owner chose option A, *"go with the Rust emitter for Metal"*, and deferred the shader move; the design is written, Proposed.
+- 2026-12-17 20:03 | @HogJonny-AMZN | In progress | The builder check's seven findings fixed; the owner answered the OSL question, *"OSL starts the root shaders folder"*; the design opened as [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), waiting for the lock.
