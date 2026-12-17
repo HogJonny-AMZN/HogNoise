@@ -362,18 +362,54 @@ impl Sampler {
 
     /// The noise on a grid, C order (`x` outermost): cell `[ix, iy, iz]` at `((start + i) as f64 * scale) as f32`.
     pub fn sample_grid(&self, start: [i64; 3], shape: [usize; 3], scales: [f64; 3]) -> Vec<f32> {
+        let mut out = vec![0.0; shape[0] * shape[1] * shape[2]];
+        self.fill_grid(start, shape, scales, &mut out);
+        out
+    }
+
+    /// [`Sampler::sample_grid`] into `out`, which holds one value per cell.
+    ///
+    /// # Errors
+    ///
+    /// A [`LengthError`] listing `("cells", the shape's product)` and `("out", out.len())` when they differ; `out` is
+    /// then untouched.
+    pub fn sample_grid_into(
+        &self,
+        start: [i64; 3],
+        shape: [usize; 3],
+        scales: [f64; 3],
+        out: &mut [f32],
+    ) -> Result<(), LengthError> {
+        // A product past usize::MAX saturates there, which no slice of f32 can be long enough to match
+        let cells = shape[0].saturating_mul(shape[1]).saturating_mul(shape[2]);
+        if cells != out.len() {
+            return Err(LengthError {
+                lengths: vec![("cells", cells), ("out", out.len())],
+            });
+        }
+        self.fill_grid(start, shape, scales, out);
+        Ok(())
+    }
+
+    /// The grid's values into `out`, whose length is the shape's product.
+    fn fill_grid(&self, start: [i64; 3], shape: [usize; 3], scales: [f64; 3], out: &mut [f32]) {
+        // A shape with no cells writes nothing; its outer axes are not walked for nothing
+        if out.is_empty() {
+            return;
+        }
         let axis = |a: usize, i: usize| ((start[a] + i as i64) as f64 * scales[a]) as f32;
-        let mut out = Vec::with_capacity(shape[0] * shape[1] * shape[2]);
+        let mut cells = out.iter_mut();
         for ix in 0..shape[0] {
             let x = axis(0, ix);
             for iy in 0..shape[1] {
                 let y = axis(1, iy);
                 for iz in 0..shape[2] {
-                    out.push(self.point_3d(x, y, axis(2, iz)) as f32);
+                    if let Some(cell) = cells.next() {
+                        *cell = self.point_3d(x, y, axis(2, iz)) as f32;
+                    }
                 }
             }
         }
-        out
     }
 
     /// The domain warp alone at each 3D point: the warped raw coordinates, three per point, row-major, each rounded
@@ -384,12 +420,45 @@ impl Sampler {
     /// A [`LengthError`] when `xs`, `ys` and `zs` differ in length, before anything is computed.
     pub fn warp_points(&self, xs: &[f32], ys: &[f32], zs: &[f32]) -> Result<Vec<f32>, LengthError> {
         same_lengths(&[("xs", xs.len()), ("ys", ys.len()), ("zs", zs.len())])?;
-        let mut out = Vec::with_capacity(3 * xs.len());
-        for i in 0..xs.len() {
-            let (x, y, z) = self.warp3(f64::from(xs[i]), f64::from(ys[i]), f64::from(zs[i]));
-            out.extend([x as f32, y as f32, z as f32]);
-        }
+        let mut out = vec![0.0; 3 * xs.len()];
+        self.fill_warp3(xs, ys, zs, &mut out);
         Ok(out)
+    }
+
+    /// [`Sampler::warp_points`] into `out`, three values per point.
+    ///
+    /// # Errors
+    ///
+    /// A [`LengthError`] listing `xs`, `ys`, `zs` and then `out` when the inputs differ in length or `out` is not
+    /// three times theirs; `out` is then untouched.
+    pub fn warp_points_into(
+        &self,
+        xs: &[f32],
+        ys: &[f32],
+        zs: &[f32],
+        out: &mut [f32],
+    ) -> Result<(), LengthError> {
+        let n = xs.len();
+        if ys.len() != n || zs.len() != n || n.checked_mul(3) != Some(out.len()) {
+            return Err(LengthError {
+                lengths: vec![
+                    ("xs", n),
+                    ("ys", ys.len()),
+                    ("zs", zs.len()),
+                    ("out", out.len()),
+                ],
+            });
+        }
+        self.fill_warp3(xs, ys, zs, out);
+        Ok(())
+    }
+
+    /// The 3D warp of each point into `out`, three per point; the four lengths agree.
+    fn fill_warp3(&self, xs: &[f32], ys: &[f32], zs: &[f32], out: &mut [f32]) {
+        for (i, o) in out.as_chunks_mut::<3>().0.iter_mut().enumerate() {
+            let (x, y, z) = self.warp3(f64::from(xs[i]), f64::from(ys[i]), f64::from(zs[i]));
+            *o = [x as f32, y as f32, z as f32];
+        }
     }
 
     /// The domain warp alone at each 2D point: two per point, row-major (scalar.py: `warp_2d`).
@@ -399,12 +468,39 @@ impl Sampler {
     /// A [`LengthError`] when `xs` and `ys` differ in length, before anything is computed.
     pub fn warp_points_2d(&self, xs: &[f32], ys: &[f32]) -> Result<Vec<f32>, LengthError> {
         same_lengths(&[("xs", xs.len()), ("ys", ys.len())])?;
-        let mut out = Vec::with_capacity(2 * xs.len());
-        for i in 0..xs.len() {
-            let (x, y) = self.warp2(f64::from(xs[i]), f64::from(ys[i]));
-            out.extend([x as f32, y as f32]);
-        }
+        let mut out = vec![0.0; 2 * xs.len()];
+        self.fill_warp2(xs, ys, &mut out);
         Ok(out)
+    }
+
+    /// [`Sampler::warp_points_2d`] into `out`, two values per point.
+    ///
+    /// # Errors
+    ///
+    /// A [`LengthError`] listing `xs`, `ys` and then `out` when the inputs differ in length or `out` is not twice
+    /// theirs; `out` is then untouched.
+    pub fn warp_points_2d_into(
+        &self,
+        xs: &[f32],
+        ys: &[f32],
+        out: &mut [f32],
+    ) -> Result<(), LengthError> {
+        let n = xs.len();
+        if ys.len() != n || n.checked_mul(2) != Some(out.len()) {
+            return Err(LengthError {
+                lengths: vec![("xs", n), ("ys", ys.len()), ("out", out.len())],
+            });
+        }
+        self.fill_warp2(xs, ys, out);
+        Ok(())
+    }
+
+    /// The 2D warp of each point into `out`, two per point; the three lengths agree.
+    fn fill_warp2(&self, xs: &[f32], ys: &[f32], out: &mut [f32]) {
+        for (i, o) in out.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+            let (x, y) = self.warp2(f64::from(xs[i]), f64::from(ys[i]));
+            *o = [x as f32, y as f32];
+        }
     }
 
     /// scalar.py: `warp2`, on a raw point widened, at the wrapped seed.

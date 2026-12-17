@@ -299,6 +299,9 @@ interior-mutable `static`, the thread-local message, with a link to the design's
 
 ### S8. The hog set through the drivers
 
+*The build calls the batch file below the **case list** (`<build>.cases`), since **Batch** is the glossary's word for
+several tickets on one branch; the grammar is unchanged (*What the build found*).*
+
 1. **The cases.** The test checks every hog grid is C order, and fails naming any that is not (no F-order hog grid
    exists, so no reorder is written). It writes one batch file of every hog case and a raw `f32` file of each point
    set, under `<target>/c-drivers/cases/`, and asserts no path it writes has whitespace.
@@ -373,6 +376,25 @@ rewritten here, not imported (rust.md: a crate never reaches into another member
   where they run (CI11).
 - The ticket, the journal and the handoff, as every pull request.
 
+### What the build found
+
+*Amended by the build (2026-12-16, [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119)):*
+
+- **The gcc and g++ flags held as written.** CI's `ubuntu-latest` leg, their first run anywhere, built all three
+  drivers at S7.4's flags with no change, and they matched the 456 hog cases there as on MSVC.
+- **Rule 2's message has no second colon.** Its grammar says `"<C function>: <argument>: <what>"` and its own example
+  says `"hog_noise_sample_grid: out_len is <given>, the shape needs <product>"`; the build follows the example,
+  `"<C function>: <argument> <what>"`.
+- **An axis past `INT64_MAX` needed its own check.** The first build refused only an axis whose last point passed
+  `INT64_MAX` from its start, so `shape[a] = 2^63` with `start[a] <= 0` was accepted, and walked its outer loop for
+  nothing in a debug build. The deliberate review found it; the grid now refuses `shape[a]` past `INT64_MAX` first,
+  as rule 2 says, and `hog-noise`'s grid fill returns at once when it has no cells.
+- **"The batch file" is the case list.** **Batch** is the glossary's word for several tickets on one branch, so the
+  drivers' input is called the case list (`<build>.cases`) in the code, with S8.2's grammar unchanged. A case's points
+  are one file, `cases/<n>.f32`, its axes in turn, for S8.2's single `points` line, not the plan's P5 file per axis.
+- **The drivers exit 4 on a case list they cannot read**, besides S8.3's 2 and S4's 3: a line outside a case, a case
+  cut off, a number out of range, a short points file. The test runs each build on each.
+
 ## Acceptance
 
 1. `make check` passes locally, unpiped, and CI's two `check` legs pass, with `tests/drivers.rs` running all 456 hog
@@ -423,4 +445,4 @@ As the design: 1 to 2 days, and about half a day for the C++ wrapper. One pull r
 
 ## Terms introduced
 
-None beyond the design's **C interface** and **C++ wrapper**.
+**Case list**, added by the build: the drivers' input, `<build>.cases`, with S8.2's grammar (the glossary). No other beyond the design's **C interface** and **C++ wrapper**.

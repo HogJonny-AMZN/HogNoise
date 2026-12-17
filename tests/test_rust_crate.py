@@ -69,12 +69,28 @@ def test_the_rust_crate_passes_fmt_clippy_and_its_tests_in_both_profiles() -> No
     assert run_the_crate() == [" ".join(argv) for argv in COMMANDS]
 
 
-CRATE = ROOT / "packages" / "rust" / "hog-noise"
+RUST = ROOT / "packages" / "rust"
+CRATE = RUST / "hog-noise"
+# The crates the gate holds: the Rust crate, and the C interface over it (the C interface's spec, S9)
+CRATES = ("hog-noise", "hog-noise-c")
 
 
+@pytest.mark.parametrize("crate", CRATES)
+def test_each_crate_has_its_readme(crate: str) -> None:
+    assert (RUST / crate / "README.md").is_file(), f"{crate} has no README.md"
+
+
+@pytest.mark.parametrize("crate", CRATES)
 @pytest.mark.parametrize("name", ["LICENSE", "NOTICE"])
-def test_the_crate_carries_the_roots_licence_and_notice_byte_for_byte(name: str) -> None:
-    assert (CRATE / name).read_bytes() == (ROOT / name).read_bytes(), f"copy the root's {name} to {CRATE / name}"
+def test_each_crate_carries_the_roots_licence_and_notice_byte_for_byte(crate: str, name: str) -> None:
+    path = RUST / crate / name
+    assert path.is_file() and path.read_bytes() == (ROOT / name).read_bytes(), f"copy the root's {name} to {path}"
+
+
+@pytest.mark.parametrize("crate", CRATES)
+def test_each_crate_is_not_published(crate: str) -> None:
+    manifest = (RUST / crate / "Cargo.toml").read_text(encoding="utf-8")
+    assert tomllib.loads(manifest)["package"].get("publish") is False, f"{crate} is not on crates.io (RP9)"
 
 
 def runtime_dependency_tables(manifest: str) -> list[str]:
@@ -88,12 +104,58 @@ def runtime_dependency_tables(manifest: str) -> list[str]:
     return found
 
 
-def test_the_crate_has_no_runtime_dependency_and_is_not_published() -> None:
+def test_the_crate_has_no_runtime_dependency() -> None:
     manifest = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
     assert runtime_dependency_tables(manifest) == [], (
         "the crate has no runtime dependency (the Rust port's design, RP4)"
     )
-    assert tomllib.loads(manifest)["package"].get("publish") is False, "the crate is not on crates.io (RP9)"
+
+
+# The C interface's one runtime dependency: the Rust crate, by path (the C interface's design, CI5)
+C_DEPENDENCIES = {"hog-noise": {"path": "../hog-noise"}}
+
+
+def c_dependency_findings(manifest: str) -> list[str]:
+    """What ``hog-noise-c``'s ``Cargo.toml`` links beyond ``C_DEPENDENCIES``: one line per finding, none when it
+    links only the Rust crate by path."""
+    parsed = tomllib.loads(manifest)
+    found = [f"{table} is declared" for table in runtime_dependency_tables(manifest) if table != "dependencies"]
+    dependencies = parsed.get("dependencies", {})
+    if dependencies != C_DEPENDENCIES:
+        found.append(f"dependencies are {dependencies}, not {C_DEPENDENCIES}")
+    return found
+
+
+def test_the_c_interface_links_only_the_rust_crate() -> None:
+    manifest = (RUST / "hog-noise-c" / "Cargo.toml").read_text(encoding="utf-8")
+    assert c_dependency_findings(manifest) == [], "hog-noise-c's one dependency is hog-noise, by path"
+
+
+C_GOOD_DEPENDENCIES = '[dependencies]\nhog-noise = { path = "../hog-noise" }\n[dev-dependencies]\ncc = "1"\n'
+
+
+@pytest.mark.parametrize(
+    ("manifest", "found"),
+    [
+        (C_GOOD_DEPENDENCIES, []),
+        (
+            C_GOOD_DEPENDENCIES.replace("[dev-dependencies]", 'libc = "0.2"\n[dev-dependencies]'),
+            [f"dependencies are {{'hog-noise': {{'path': '../hog-noise'}}, 'libc': '0.2'}}, not {C_DEPENDENCIES}"],
+        ),
+        (
+            C_GOOD_DEPENDENCIES.replace('{ path = "../hog-noise" }', '"0.1"'),
+            [f"dependencies are {{'hog-noise': '0.1'}}, not {C_DEPENDENCIES}"],
+        ),
+        (C_GOOD_DEPENDENCIES + '[build-dependencies]\ncc = "1"\n', ["build-dependencies is declared"]),
+        (
+            C_GOOD_DEPENDENCIES + "[target.'cfg(windows)'.dependencies]\nwinapi = \"0.3\"\n",
+            ["target.cfg(windows).dependencies is declared"],
+        ),
+        ("", [f"dependencies are {{}}, not {C_DEPENDENCIES}"]),
+    ],
+)
+def test_c_dependency_findings_names_each_extra(manifest: str, found: list[str]) -> None:
+    assert c_dependency_findings(manifest) == found
 
 
 @pytest.mark.parametrize(
@@ -132,23 +194,39 @@ ENFORCING = ("warn", "deny", "forbid")
 CLIPPY_IN_TESTS = ("allow-unwrap-in-tests", "allow-expect-in-tests", "allow-print-in-tests", "allow-dbg-in-tests")
 
 
-def lint_findings(manifest: str, clippy_toml: str) -> list[str]:
-    """What a crate's ``Cargo.toml`` and the root's ``clippy.toml`` lack against rust.md's *The lints*, or hold that
-    it never enables: one line per finding, none when they match."""
+# hog-noise-c's table (the C interface's spec, S6): hog-noise's without unsafe_code, which must be absent, and with
+# unsafe_op_in_unsafe_fn and clippy's two unsafe documentation lints
+C_RUST_LINTS = {"missing_docs": "warn", "unsafe_op_in_unsafe_fn": "deny"}
+C_CLIPPY_LINTS = (*CLIPPY_LINTS, "undocumented_unsafe_blocks", "missing_safety_doc")
+C_ABSENT_RUST_LINTS = ("unsafe_code",)
+
+# Each crate's expected table: its rust lints and levels, its clippy lints, and the rust lints it must not set
+LINT_TABLES: dict[str, tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]] = {
+    "hog-noise": (RUST_LINTS, CLIPPY_LINTS, ()),
+    "hog-noise-c": (C_RUST_LINTS, C_CLIPPY_LINTS, C_ABSENT_RUST_LINTS),
+}
+
+
+def lint_findings(manifest: str, clippy_toml: str, crate: str = "hog-noise") -> list[str]:
+    """What a crate's ``Cargo.toml`` and the root's ``clippy.toml`` lack against the crate's table (rust.md's *The
+    lints*, and S6 for ``hog-noise-c``), or hold that it never enables: one line per finding, none when they match."""
+    rust_lints, clippy_lints, absent = LINT_TABLES[crate]
     lints = tomllib.loads(manifest).get("lints", {})
     rust, clippy = lints.get("rust", {}), lints.get("clippy", {})
-    found = [f"lints.rust.{name} is not {level}" for name, level in RUST_LINTS.items() if rust.get(name) != level]
-    found += [f"lints.clippy.{name} is not enforced" for name in CLIPPY_LINTS if clippy.get(name) not in ENFORCING]
+    found = [f"lints.rust.{name} is not {level}" for name, level in rust_lints.items() if rust.get(name) != level]
+    found += [f"lints.rust.{name} is set" for name in absent if name in rust]
+    found += [f"lints.clippy.{name} is not enforced" for name in clippy_lints if clippy.get(name) not in ENFORCING]
     found += [f"lints.clippy.{name} is enabled" for name in NEVER_ENABLED if clippy.get(name, "allow") != "allow"]
     settings = tomllib.loads(clippy_toml)
     found += [f"clippy.toml: {key} is not true" for key in CLIPPY_IN_TESTS if settings.get(key) is not True]
     return found
 
 
-def test_the_crate_holds_rust_md_s_lints() -> None:
-    manifest = (CRATE / "Cargo.toml").read_text(encoding="utf-8")
+@pytest.mark.parametrize("crate", CRATES)
+def test_each_crate_holds_its_lint_table(crate: str) -> None:
+    manifest = (RUST / crate / "Cargo.toml").read_text(encoding="utf-8")
     clippy_toml = (ROOT / "clippy.toml").read_text(encoding="utf-8")
-    assert lint_findings(manifest, clippy_toml) == [], "Docs/standards/rust.md, 'The lints'"
+    assert lint_findings(manifest, clippy_toml, crate) == [], f"{crate}: Docs/standards/rust.md, 'The lints'"
 
 
 GOOD_CLIPPY_TOML = "".join(f"{key} = true\n" for key in CLIPPY_IN_TESTS)
@@ -190,6 +268,47 @@ def test_lint_findings_names_each_gap(manifest: str, clippy_toml: str, found: li
     assert lint_findings(manifest, clippy_toml) == found
 
 
+C_GOOD_MANIFEST = '[lints.rust]\nmissing_docs = "warn"\nunsafe_op_in_unsafe_fn = "deny"\n[lints.clippy]\n' + "".join(
+    f'{name} = "warn"\n' for name in C_CLIPPY_LINTS
+)
+
+
+@pytest.mark.parametrize(
+    ("manifest", "found"),
+    [
+        (C_GOOD_MANIFEST, []),
+        (
+            "",
+            [f"lints.rust.{n} is not {lv}" for n, lv in C_RUST_LINTS.items()]
+            + [f"lints.clippy.{n} is not enforced" for n in C_CLIPPY_LINTS],
+        ),
+        (
+            C_GOOD_MANIFEST.replace("[lints.clippy]", 'unsafe_code = "forbid"\n[lints.clippy]'),
+            ["lints.rust.unsafe_code is set"],
+        ),
+        (
+            C_GOOD_MANIFEST.replace('unsafe_op_in_unsafe_fn = "deny"', 'unsafe_op_in_unsafe_fn = "warn"'),
+            ["lints.rust.unsafe_op_in_unsafe_fn is not deny"],
+        ),
+        (
+            C_GOOD_MANIFEST.replace('undocumented_unsafe_blocks = "warn"\n', ""),
+            ["lints.clippy.undocumented_unsafe_blocks is not enforced"],
+        ),
+        (
+            C_GOOD_MANIFEST.replace('missing_safety_doc = "warn"', 'missing_safety_doc = "allow"'),
+            ["lints.clippy.missing_safety_doc is not enforced"],
+        ),
+        (
+            GOOD_MANIFEST,
+            ["lints.rust.unsafe_op_in_unsafe_fn is not deny", "lints.rust.unsafe_code is set"]
+            + [f"lints.clippy.{n} is not enforced" for n in ("undocumented_unsafe_blocks", "missing_safety_doc")],
+        ),
+    ],
+)
+def test_lint_findings_names_each_gap_in_the_c_interface(manifest: str, found: list[str]) -> None:
+    assert lint_findings(manifest, GOOD_CLIPPY_TOML, "hog-noise-c") == found
+
+
 # clippy::allow_attributes sees an outer #[allow] (and a cfg_attr'd one) but not an inner #![allow]: this holds those.
 INNER_ALLOW = re.compile(r"#!\s*\[\s*(?:cfg_attr\s*\(.*?,\s*)?allow\s*\(")
 
@@ -205,9 +324,10 @@ def inner_allows(rust_sources: dict[str, str]) -> list[str]:
     return found
 
 
-def test_no_inner_allow_in_the_crate() -> None:
-    sources = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in CRATE.rglob("*.rs")}
-    assert sources, f"no Rust source under {CRATE}"
+@pytest.mark.parametrize("crate", CRATES)
+def test_no_inner_allow_in_either_crate(crate: str) -> None:
+    sources = {p.relative_to(ROOT).as_posix(): p.read_text(encoding="utf-8") for p in (RUST / crate).rglob("*.rs")}
+    assert sources, f"no Rust source under {RUST / crate}"
     assert inner_allows(sources) == [], "an inner suppression is #![expect(..., reason)] (Docs/standards/rust.md)"
 
 

@@ -1,0 +1,41 @@
+[package]
+name = "hog-noise-c"
+version = "0.1.0"
+edition = "2024"
+description = "A C interface, and a header-only C++ wrapper, over the hog-noise crate"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+# Docs/standards/rust.md, "The lints": hog-noise's table, with unsafe allowed for the exports (the C interface's
+# spec, S6). The gate runs clippy with -D warnings, so each "warn" fails it.
+[lints.rust]
+missing_docs = "warn"
+unsafe_op_in_unsafe_fn = "deny"
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+uninlined_format_args = "warn"
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"
+undocumented_unsafe_blocks = "warn"
+missing_safety_doc = "warn"
+
+[dependencies]
+hog-noise = { path = "../hog-noise" }
+
+[dev-dependencies]
+cbindgen = { version = "0.29.4", default-features = false }
+cc = "1.14.0"
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
+sha2 = "0.11.3"

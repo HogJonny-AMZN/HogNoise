@@ -1,6 +1,6 @@
 # The C interface and the C++ wrapper: the plan
 
-**Status:** Proposed 2026-12-16. Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
+**Status:** Accepted 2026-12-16 by the owner's merge of [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118) (`129f6b4`), P1 to P7 as written; built and landed in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119). Written from [the spec](../specs/2026-12-16-a-c-interface.md) (Accepted 2026-12-16 by
 the owner's merge of [PR #117](https://github.com/HogJonny-AMZN/HogNoise/pull/117), S1 to S12) and
 [the design](../../design/2026-12-16-a-c-interface.md) (Accepted 2026-12-16, [PR #116](https://github.com/HogJonny-AMZN/HogNoise/pull/116),
 CI1 to CI12). P1 to P7 below are recommendations; a merge of this plan's pull request, [PR #118](https://github.com/HogJonny-AMZN/HogNoise/pull/118), accepts them as written. The
@@ -99,20 +99,23 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
 
 ### Task 1: `hog-noise` gains the three `_into` calls (S2)
 
-- [ ] Test first, in `packages/rust/hog-noise/tests/sampler.rs`:
+- [x] Test first, in `packages/rust/hog-noise/tests/sampler.rs`:
   - `sample_grid_into`, `warp_points_into` and `warp_points_2d_into` give the same bits as `sample_grid`,
     `warp_points` and `warp_points_2d` on one hog case of each.
   - Each refuses a wrong `out` length, leaves `out` untouched, and returns the `LengthError` the spec names:
     `("cells", product), ("out", out.len())` for the grid; the inputs and then `("out", out.len())` for the warps.
   - The tests fail on stubs that return `Ok(())` and write nothing, then pass.
-- [ ] One private function per call that fills a slice and cannot fail, shared by the `Vec` version and the `_into`
+  *Both failed on the stubs (the grid's output was all sentinel; the refusal test got `Ok`), then passed.*
+- [x] One private function per call that fills a slice and cannot fail, shared by the `Vec` version and the `_into`
   call. The `Vec` versions keep their length checks first, and `tests/sampler.rs` 143-144 still passes unchanged.
-- [ ] `cargo test --locked` and `--release` in `hog-noise`: every existing test passes. The hog set still reads
-  `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`. `forbid(unsafe_code)` stands.
+  *`fill_grid`, `fill_warp3` and `fill_warp2`. The grid's product saturates, so a shape that overflows is refused.*
+- [x] `cargo test --locked` and `--release` in `hog-noise`: every existing test passes. The hog set still reads
+  `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`. `forbid(unsafe_code)` stands. *As stated, in
+  both profiles; clippy `-D warnings` and fmt clean.*
 
 ### Task 2: the crate, its errors, its guards and the drift test (S1's guards and message, S5, S6)
 
-- [ ] The root `Cargo.toml` gains the member. `.gitattributes` gains `*.h *.hpp *.c *.cpp text eol=lf`.
+- [x] The root `Cargo.toml` gains the member. `.gitattributes` gains `*.h *.hpp *.c *.cpp text eol=lf`.
   `packages/rust/hog-noise-c/` gets:
   - `Cargo.toml`, as the spec's *The files* says, with the lint table S6 gives;
   - `build.rs` (S7.1);
@@ -120,47 +123,54 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
   - `LICENSE` and `NOTICE` copied byte for byte;
   - a first `README.md`;
   - `src/lib.rs` with a crate doc.
-  `Cargo.lock` gains `cbindgen` 0.29.4 and `cc` 1.14.0.
-- [ ] `src/error.rs`, test first: unit tests run `guard`, `guard_void` and `guard_str` over closures that panic, and get:
+  `Cargo.lock` gains `cbindgen` 0.29.4 and `cc` 1.14.0. *Both, with their dependencies; `cmp` holds the copies to the
+  root's.*
+- [x] `src/error.rs`, test first: unit tests run `guard`, `guard_void` and `guard_str` over closures that panic, and get:
   - `HogNoisePanic` with the message `"<c_name>: panicked: <payload>"`;
   - a swallowed panic with the message set;
   - a static `""`.
   Further unit tests check that `set_message` turns an interior NUL into U+FFFD, and that `guard` sets `""` on success.
-  Each fails on a stub guard that returns `HogNoiseOk` without catching.
-- [ ] `hog_noise_last_error` and `hog_noise_version`, the first exports, each under `guard_str`. `tests/header.rs`, as
+  Each fails on a stub guard that returns `HogNoiseOk` without catching. *All five failed on stubs that ran the body
+  uncaught (a first stub that never ran the body let `guard_str`'s test pass, so it was redone), then passed. A sixth
+  holds `Refusal::length`'s text to S1's example. Items the later exports use carry `#[cfg_attr(not(test),
+  expect(dead_code, ...))]`, which fails as unfulfilled once they are used.*
+- [x] `hog_noise_last_error` and `hog_noise_version`, the first exports, each under `guard_str`. `tests/header.rs`, as
   S5 says:
   - It builds the header with `cbindgen::Builder` from `cbindgen.toml` and compares it with `include/hog_noise.h` byte
     for byte.
   - On a difference it prints the first differing line of each and the rewrite command.
   - Under `HOG_NOISE_WRITE_HEADER=1` it writes the file and then fails.
   - Seen to fail with no header, then on a header with one character changed, then under the variable; pass after
-    the rewrite.
-- [ ] Both profiles green from the root, `clippy -D warnings` included: every `unsafe` block has its `// SAFETY:`
+    the rewrite. *Seen: no header ("cannot find the path"), the variable ("wrote ...: run the test again without"),
+    `hog_noise_versio` ("first at line 31"), then a pass.*
+- [x] Both profiles green from the root, `clippy -D warnings` included: every `unsafe` block has its `// SAFETY:`
   comment and every export its `# Safety` doc.
 
 ### Task 3: the record exports and `tests/records.rs` (S1's setters, S9, S10)
 
-- [ ] `tests/records.rs` first, as S9 says: every case of `spec/params.cases.json` through `hog_noise_params_new`, the
+- [x] `tests/records.rs` first, as S9 says: every case of `spec/params.cases.json` through `hog_noise_params_new`, the
   setters and `hog_noise_sampler_new`, called from Rust through the `rlib`.
   - The mapping: a JSON integer goes to `set_int`, a non-integer number to `set_float`, a `nonfinite` field to
     `set_float` with its decoded value, and any other string to `set_str`.
   - `unknown_field` expects `HOG_NOISE_INVALID` from the setter, with `"<name>: unknown field"`.
   - The inexpressible list is `["bool_for_int"]`. The test prints the case it skips. It fails if the list names a case
     not in the file, or if the file has a boolean case the list does not name.
-  - The test fails on stub exports that return `HogNoiseOk` throughout: every refused case then shows `OK`.
-- [ ] `src/params.rs`: `hog_noise_params_new`, `_free` and the three setters.
+  - The test fails on stub exports that return `HogNoiseOk` throughout: every refused case then shows `OK`. *Seen:
+    the 14 refused cases each "refused as ..., but OK", with `bool_for_int` skipped and named.*
+- [x] `src/params.rs`: `hog_noise_params_new`, `_free` and the three setters.
   - Rule 1 comes first. The name is checked to be UTF-8 and in `hog_noise::params::FIELD_ORDER`, and `set_str`'s value
     to be UTF-8.
   - A failure is `HOG_NOISE_INVALID`, records nothing, and its message is `"<name>: unknown field"` or
     `"<name>: not UTF-8"`, with the name lossily decoded.
   - A name set again replaces its value in place.
-- [ ] `hog_noise_sampler_new` and `_free` in `src/sampler.rs`: the pairs go to `NoiseParams::from_fields`, then
+- [x] `hog_noise_sampler_new` and `_free` in `src/sampler.rs`: the pairs go to `NoiseParams::from_fields`, then
   `Sampler::new`, and a `ParamsError` maps by its `kind` to `_INVALID` or `_UNSUPPORTED`. The header is rewritten (P2).
-- [ ] The test passes with 55 cases run and `bool_for_int` named, in both profiles.
+  *Rewritten; its declarations match S1's so far.*
+- [x] The test passes with 55 cases run and `bool_for_int` named, in both profiles. *Both profiles; clippy and fmt clean.*
 
 ### Task 4: the sampling exports and `tests/edges.rs` (S1, S9)
 
-- [ ] `tests/edges.rs` first. Each check below is against S1's rules. Output buffers are filled with a sentinel
+- [x] `tests/edges.rs` first. Each check below is against S1's rules. Output buffers are filled with a sentinel
   (`f32::from_bits(0x7fc0_dead)`) first, and checked unchanged after every refusal:
   - **Null arguments:** every null argument of every call gives `HOG_NOISE_NULL_ARGUMENT`, and the message
     `"<C function>: <argument> is null"`.
@@ -185,25 +195,27 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
     - It stays unchanged on this thread while another thread is refused and then succeeds.
   - **Threads:** one sampler read from eight threads at once over `scatter_3d` gives the single-threaded bits. A
     `const` assertion checks that `HogNoiseSampler: Send + Sync` and `HogNoiseParams: Send`.
-  - These fail on stub sampling exports that return `HogNoiseOk` and write nothing.
-- [ ] The eight sampling exports in `src/sampler.rs`, each in `guard` with its C name:
+  - These fail on stub sampling exports that return `HogNoiseOk` and write nothing. *On the stubs 8 of
+    10 failed; zero length passes either way (OK is its answer), and the record calls' nulls are Task 3's. "Set twice"
+    and "threads" first passed on the stubs, both sides sentinel, so each now also requires every point written.*
+- [x] The eight sampling exports in `src/sampler.rs`, each in `guard` with its C name:
   - The checks run in S1's order: null, lengths, then the Rust call.
   - The slices come from `slice` and `slice_mut`.
   - The grid and warps call Task 1's `_into` calls.
   - `GradientError::NoGradient` maps to `_NO_GRADIENT`, and a `LengthError` after rule 2 maps to `_BAD_LENGTH`.
   - The header is rewritten (P2).
-- [ ] The tests pass in both profiles.
+- [x] The tests pass in both profiles.
 
 ### Task 5: the C driver and the hog set (S7, S8)
 
-- [ ] `tests/common/mod.rs`:
+- [x] `tests/common/mod.rs`:
   - `hog_cases()`: the manifest reader, rewritten from `hog-noise`'s, not imported. It checks each file's sha256 and
     keeps the 456 `hog` cases.
   - It fails naming any hog grid whose `order` is not `"C"`.
   - `write_batch`: S8's grammar, floats as the `f64`'s 16 lowercase hex digits, and the points as raw little-endian
     `f32` files (P5). It asserts no path it writes holds whitespace.
   - A unit test reads one batch line of each kind back.
-- [ ] `tests/drivers.rs`, test first:
+- [x] `tests/drivers.rs`, test first:
   - **The compilers:** `compilers()` as S7.1 says, from `env!("HOG_NOISE_C_TARGET")` and `env!("HOG_NOISE_C_HOST")`.
   - **The probe:** `probe()` as S7.2 says, with P4's unit test, seen to fail with the naming message.
   - **The static library:** `static_library()` as S7.3 says, its command
@@ -214,85 +226,109 @@ As the spec's *The files*, with these names fixed here so every task uses the sa
   - **Reading the result:** the outputs are compared bit for bit with each case's expected values, and the failure
     message names each differing case by build. A driver that exits nonzero fails the test, with its stderr.
   - It fails first against a `driver.c` that writes zeros.
-- [ ] `tests/drivers/driver.c`:
+- [x] `tests/drivers/driver.c`:
   - Before the cases, it calls `hog_noise_version()`, `hog_noise_sample()` at one point, `hog_noise_last_error()` and
     both `_free(NULL)`s, so every name in S1 is used.
   - It reads the batch. For each case it builds the record with the setters, calls the kind's function, writes the
     output, and frees what it made.
   - On any status but OK it writes the case id, the status and the message to stderr and exits 2.
-- [ ] `cargo test -p hog-noise-c --test drivers`, then with `--release`: all 456 pass through `driver_c`.
+- [x] `cargo test -p hog-noise-c --test drivers`, then with `--release`: all 456 pass through `driver_c`.
+  *Against a `driver.c` writing zeros: 0 of 456. The probe's test failed on a probe stubbed to
+  succeed, then passed. Then 456 of 456 in debug and in release, at `/W4 /WX` on MSVC. A case's points are one file,
+  `cases/<n>.f32`, its axes in turn, as S8.2's single `points` line needs, not P5's file per axis; in the pull
+  request's Decisions.*
 
 ### Task 6: the C++ wrapper and its driver (S3, S4)
 
-- [ ] `tests/drivers/driver.cpp`, the wrapper's test, written first against a `hog_noise.hpp` that declares S3's API
+- [x] `tests/drivers/driver.cpp`, the wrapper's test, written first against a `hog_noise.hpp` that declares S3's API
   and whose methods return `Status::Ok` without calling C. It fails against that stub (its outputs are the sentinel).
   - It uses only `hog_noise.hpp`.
   - Under `HOG_NOISE_DRIVER_SPANS` it begins with `#ifndef __cpp_lib_span` / `#error`, and uses the span overloads for
     every call it makes.
   - It covers the same cases and before-case calls as the C driver.
-- [ ] `include/hog_noise.hpp`, as S3 says:
+- [x] `include/hog_noise.hpp`, as S3 says:
   - It is C++17, with `<version>` under `__has_include` and `<span>` under `__cpp_lib_span`.
   - It throws and catches nothing, and uses no `dynamic_cast` or `typeid`.
   - A method on an empty object passes the null handle to C.
   - A span overload whose sizes disagree calls nothing, and returns `Status::BadLength` with
     `"<method>: sizes differ: xs 4, ys 4, zs 3, out 4"`.
   - The integer and float setters are named apart.
-- [ ] `tests/drivers.rs` builds `driver_cpp17` and `driver_cpp20` with S7.4's flags:
+- [x] `tests/drivers.rs` builds `driver_cpp17` and `driver_cpp20` with S7.4's flags:
   - on g++: `-std=c++17` and `-std=c++20`, with `-fno-exceptions -fno-rtti -Wall -Wextra -Werror`;
   - on MSVC: `/std:c++17` and `/std:c++20`, with `/Zc:__cplusplus /EHs-c- /GR- /D_HAS_EXCEPTIONS=0 /W4 /WX`;
   - the C++20 build adds `-DHOG_NOISE_DRIVER_SPANS`.
   The test then runs both builds over the hog set.
-- [ ] A check of the span overload's mismatch, in the C++20 build: before the cases, `driver.cpp` gives sizes 4, 4, 3
+- [x] A check of the span overload's mismatch, in the C++20 build: before the cases, `driver.cpp` gives sizes 4, 4, 3
   and 4 and expects `BadLength` with that exact message and nothing written. The driver exits 3 if not, and the test
   fails naming that exit.
-- [ ] All 456 pass through all three builds, in both profiles.
+- [x] All 456 pass through all three builds, in both profiles.
+  *Against the stub both C++ builds exited 4 at the before-case checks (a success left a message); with those checks
+  skipped for one run, `driver_cpp17` gave 0 of 456, every value the sentinel. With the wrapper, 456 of 456 through
+  all three, debug and release, at `/W4 /WX` with exceptions and RTTI off. The span message mutated (`sizes disagree`)
+  made `driver_cpp20` exit 3, named by the test; reverted. The before-case checks also hold an empty `Params` and an
+  empty `Sampler` to `NullArgument` from C.*
 
 ### Task 7: the gate's checks of both crates (S9)
 
-- [ ] `tests/test_rust_crate.py`, test first. Its crate checks run over both crates:
+- [x] `tests/test_rust_crate.py`, test first. Its crate checks run over both crates:
   - each crate's `README.md` exists;
   - `LICENSE` and `NOTICE` are byte for byte the root's;
   - `publish = false`;
   - there is no inner `#![allow]`.
-- [ ] Its lint check takes the crate's expected table:
+- [x] Its lint check takes the crate's expected table:
   - `hog-noise` keeps `RUST_LINTS` and `CLIPPY_LINTS`.
   - `hog-noise-c` drops `unsafe_code`, which must be absent, and adds `unsafe_op_in_unsafe_fn = "deny"`, clippy's
     `undocumented_unsafe_blocks` and `missing_safety_doc`. `lint_findings`' parametrized test gains `hog-noise-c`'s
     good and missing cases.
-- [ ] The no-runtime-dependency check stays on `hog-noise`. A new check holds `hog-noise-c`'s runtime dependencies to
+- [x] The no-runtime-dependency check stays on `hog-noise`. A new check holds `hog-noise-c`'s runtime dependencies to
   `{"hog-noise": {"path": "../hog-noise"}}` and no `build-dependencies`. It fails on a manifest that adds `libc`.
-- [ ] Each new or changed test is seen to fail on a broken fixture, then pass. `uv run pytest tests/test_rust_crate.py`
+- [x] Each new or changed test is seen to fail on a broken fixture, then pass. `uv run pytest tests/test_rust_crate.py`
   passes with `HOG_NOISE_REQUIRE_CARGO=1`, not skipped.
+  *Broken fixtures in `hog-noise-c` (no README, NOTICE changed, `libc` added, `publish = true`, `unsafe_code` set, an
+  inner `#![allow]`) failed the six crate checks; removing the "is set" and "is declared" checks failed four of the new
+  parametrized cases. Then 60 passed with `HOG_NOISE_REQUIRE_CARGO=1`, none skipped, in 64 s.*
 
 ### Task 8: the documents and the mutation
 
-- [ ] The crate's `README.md`: what it is, how to build the static and the dynamic library, how to link on gcc and MSVC
+- [x] The crate's `README.md`: what it is, how to build the static and the dynamic library, how to link on gcc and MSVC
   (the native libraries line), and the two drivers as examples. In the root `README.md`, line 126 gains the C
   interface beside the Rust crate.
-- [ ] rust.md, under *Structure*, gains one line naming `hog-noise-c` as the crate that allows `unsafe` and holds the
+- [x] rust.md, under *Structure*, gains one line naming `hog-noise-c` as the crate that allows `unsafe` and holds the
   one interior-mutable `static`, the thread-local message, with a link to the design's CI5 and CI6.
-- [ ] `Docs/standards/testing-project.md`'s *The Rust crate* names both crates, and gains one line: the Rust tests need
+- [x] `Docs/standards/testing-project.md`'s *The Rust crate* names both crates, and gains one line: the Rust tests need
   a C and a C++ compiler where they run (CI11).
-- [ ] The mutation (P7): swap `ys` and `zs` in `hog_noise_sample_points` and run
+- [x] The mutation (P7): swap `ys` and `zs` in `hog_noise_sample_points` and run
   `cargo test --release -p hog-noise-c --test drivers`. Its result must name all 239 `points3` cases in each of the
   three builds, and no other case. Paste the failure count and the first failing line into the pull request. Revert
   by editing the line back, not from a copy (testing-project.md: a copy keeps the old time stamp). The test passes
   again.
-- [ ] `uv run python tools/check.py --only docs` passes.
+- [x] `uv run python tools/check.py --only docs` passes.
+  *The mutation, in release: `717 failures`, 239 in each build, the same 239 ids in all three, none from another
+  kind; the first, `driver_c: hog/fnl/cellular_euclidean_cellvalue/grid_y0: 16099 of 16384 values differ, first at 0:
+  -0.2866756, expected 0.15336284`. Edited back, then 456 of 456 through all three. The docs stage: 204 files, no drift.*
 
 ### Task 9: close-out
 
-- [ ] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
+- [x] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
   than skips. Record the tests stage's time.
-- [ ] Check CI on both `check` legs: both are green, and each log shows `drivers` ran, and `header` passed on CI's
+  *No hold open. `All 9 stages passed at 7107730 (clean)`, `5090 passed, 2542 skipped`, the tests stage 134.29 s; no
+  skip names the Rust test. Run again after the review's fixes, in the pull request.*
+- [x] Check CI on both `check` legs: both are green, and each log shows `drivers` ran, and `header` passed on CI's
   fresh Windows checkout and on Linux (acceptance 4). Quote CI's
   `Time against the limit` step from each leg in the pull request. If it warns (80% of 25 minutes), say so and board a
   ticket to split the leg (acceptance 8).
-- [ ] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*, naming any gcc or
+  *At `7107730` every check passed. Both legs installed `cargo 1.98.1` with `HOG_NOISE_REQUIRE_CARGO: 1` and named no
+  skip of the Rust test, so `drivers` and `header` ran on a fresh Windows checkout and on Linux: "this leg took 3.3 of
+  its 25 minutes (13%)" on `ubuntu-latest`, "3.7 of its 25 minutes (15%)" on `windows-latest`. No warning, no ticket.
+  The gcc and g++ flags passed at their first run.*
+- [x] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*, naming any gcc or
   g++ flag that failed on Linux and what changed. Update the ticket's `State`, the handoff and the journal.
-- [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
+  *None failed. The section also records the deliberate review's grid finding, rule 2's colon, and the case list.*
+- [x] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
   `tools/review_policy.py tier`. Message the coordinator with its link and anything the spec got wrong. Never merge.
   After the merge, clean up: the worktree, the local and remote branch, and a prune.
+  *Opened as [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119), tier `significant`; the deliberate review's
+  round 1 failed and its fixes are in the pull request. The clean-up waits on the owner's merge.*
 
 ## The trial
 
@@ -325,4 +361,4 @@ Run on 2026-12-16 against `9dbb7a0`, with probes:
 
 ## Terms introduced
 
-None beyond the design's **C interface** and **C++ wrapper**.
+**Case list**, added by the build: the drivers' input, `<build>.cases`, with S8.2's grammar (the glossary). No other beyond the design's **C interface** and **C++ wrapper**.
