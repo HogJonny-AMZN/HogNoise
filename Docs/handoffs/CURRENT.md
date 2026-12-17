@@ -3,7 +3,7 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-12-17 (UTC): **ai-first-template 0.17.0 is being taken**, on `template-update/v0.17.0`, between
+**Last updated:** 2026-12-17 (UTC): **ai-first-template 0.17.0 is being taken**, in [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120), between
 cycles as the owner said. The C interface landed before it, in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119).
 Next: the owner's pick of what is built next (*Open, and waiting on a person*). The story is in
 [../journal/](../journal/README.md) and `git log`.
