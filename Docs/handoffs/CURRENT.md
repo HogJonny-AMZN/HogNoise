@@ -5,7 +5,7 @@ preference worth carrying forward.
 
 **Last updated:** 2026-12-17 (UTC): **ai-first-template 0.17.0 is being taken**, on `template-update/v0.17.0`, between
 cycles as the owner said. The C interface landed before it, in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119).
-Next: the owner's pick of the next port or follow-up (*In flight*, the ports row). The story is in
+Next: the owner's pick of what is built next (*Open, and waiting on a person*). The story is in
 [../journal/](../journal/README.md) and `git log`.
 
 A new session reads this, then [../plan/BOARD.md](../plan/BOARD.md) (gates first), then the newest file in
@@ -21,8 +21,8 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   [`packages/python/hog-noise/`](../../packages/python/hog-noise/README.md), import `hog_noise`), rendered three ways
   from one `NoiseParams` and compared against committed vectors from the originals; its only runtime dependency is
   numpy. [README.md](../../README.md) is the public story; [PROVENANCE.md](../../PROVENANCE.md) is where it came from.
-- **Published** 2026-11-01 at [https://github.com/HogJonny-AMZN/HogNoise](https://github.com/HogJonny-AMZN/HogNoise),
-  a fresh public history; the filtered history stays on the private local branches `main`, `stage2/stand-alone` and
+- **Published** at [https://github.com/HogJonny-AMZN/HogNoise](https://github.com/HogJonny-AMZN/HogNoise), a fresh
+  public history; the filtered history stays on the private local branches `main`, `stage2/stand-alone` and
   `stage3/publish-ready`, never pushed. On `ai-first-template` 0.17.0 with no overrides
   ([ADR-001](../decisions/ADR-001-adopt-the-framework.md)). Gate G2 is closed: the
   [north-star roadmap](../design/2026-11-01-north-star-roadmap.md) is Accepted.
@@ -36,19 +36,15 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 - **Derivatives:** the gradient call ([PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71)) and the slope-damped
   fractal ([PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78)).
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
-  crate `packages/rust/hog-noise`, all 456 hog cases bit for bit ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
+  crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
   the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119)).
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight
 
-| Item | State | Waiting on |
-| --- | --- | --- |
-| [Hardening the GPU fast track](../plan/board/2026-11-18-harden-the-gpu-fast-track.md) | [The account](../design/2026-11-20-gpu-fast-track-account.md) landed in [PR #39](https://github.com/HogJonny-AMZN/HogNoise/pull/39); gaps 1, 3, 4 and 6 taken; the warp rules and the fresh-sample bounds landed ([PR #53](https://github.com/HogJonny-AMZN/HogNoise/pull/53), [PR #58](https://github.com/HogJonny-AMZN/HogNoise/pull/58)) | The owner: a verdict on the account's other gaps |
-| [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) | [The survey](../design/2026-11-22-noise-in-materialx.md) Accepted 2026-11-22 (option C: MaterialX as a third original library, then a `hognoise:` library); nothing built | The owner's go; a row on HogShade's board |
-| The member's author email ([PR #18](https://github.com/HogJonny-AMZN/HogNoise/pull/18), merged) | The manifest names the address `project.json` already makes public, because the boundary check's `no-authors` requires an email | The owner, to keep or change it |
-| **Ports in more languages** ([the layout ADR](../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)) | Each gets its spec and plan from the coordinator session, then goes to the builder. Ready: [Metal](../plan/board/2026-12-11-metal-shaders.md) on *Now*; [C#](../plan/board/2026-12-11-a-csharp-port.md) and [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next*. Iceboxed, the owner's to decide: [the PyO3 rung](../plan/board/2026-12-11-rust-port-pyo3-rung.md), [a Rust GPU host](../plan/board/2026-12-11-rust-gpu-host.md) | The owner: which next |
-| PyPI release of `hog-noise` | Deferred (2026-11-13); its four conditions are met; not a priority yet (2026-11-27) | The owner's go and PyPI credentials |
+`make streams` lists the work in flight, who holds it and where it stopped; nothing in flight needs more than it says.
+Ports go to the builder once the coordinator session has written their spec and plan
+([the layout ADR](../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)).
 
 ## What the owner has said that still holds
 
@@ -86,7 +82,10 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   `git --version`, `uv --version` and the from and to versions go in the update's pull request, so a home-machine
   run can be compared with the work-machine migration test the template's `--update` waits on.
 - **PyPI waits** (2026-11-13, 2026-11-27): *"PyPI isn't a priority yet"*. The repository is public; the
-  package release is the owner's call. Do not offer the release as the next step.
+  package release is the owner's call. Do not offer the release as the next step. *"I don't know exactly if/when I
+  want to do a PyPI public release"* (2026-11-24): no consumer may depend on a PyPI release.
+- **Template updates between cycles of work** (2026-12-16): *"we can take the 0.17.x updates between cycles of
+  work"*. An ai-first-template release waits until the increment in flight lands, then is taken before the next starts.
 - **The agent keeps HogNoise and LargeWorlds in step** (2026-11-24): "it's now your job to help collab, coordinate and
   keep in sync so LargeWorlds doesn't become too stale (and we can have a CI/CD path ongoing between projects)".
   LargeWorlds pins a commit of this `main` through uv's git source at `packages/python/hog-noise`, so moving that folder
@@ -114,4 +113,12 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 
 ## Open, and waiting on a person
 
-- **PyPI:** the owner's call and credentials, as the in-flight table's PyPI row and the owner's 2026-11-13 line say.
+- **What is built next:** the ports and surveys Ready on the board, [Metal](../plan/board/2026-12-11-metal-shaders.md)
+  and [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) on *Now*,
+  [C#](../plan/board/2026-12-11-a-csharp-port.md) and [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next*; and
+  whether to pull forward the Iceboxed [PyO3 rung](../plan/board/2026-12-11-rust-port-pyo3-rung.md) or
+  [Rust GPU host](../plan/board/2026-12-11-rust-gpu-host.md).
+- **The GPU fast track's [account](../design/2026-11-20-gpu-fast-track-account.md)**: a verdict on its gaps not yet
+  taken (1, 3, 4 and 6 were).
+- **The member's author email** ([PR #18](https://github.com/HogJonny-AMZN/HogNoise/pull/18)): kept or changed.
+- **PyPI:** the owner's call and credentials, when it becomes a priority (the owner's section says why not yet).
