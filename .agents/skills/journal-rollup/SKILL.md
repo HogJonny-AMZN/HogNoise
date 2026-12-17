@@ -5,9 +5,9 @@ description: Draft a report of a week of the journal, or of a range of days, wit
 
 # journal-rollup
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 A **journal rollup** is a draft report of what a period's work came to, for a person to edit and send, written from
 the **rollup facts** a tool gathers. It is about the work and its outcomes, never the people.

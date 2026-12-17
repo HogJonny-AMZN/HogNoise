@@ -429,19 +429,27 @@ def _tests_stage() -> check.Stage:
     return next(s for s in check.ALL_STAGES if s.name == "tests")
 
 
+def _report(argv) -> Path:
+    argv = tuple(argv)
+    return Path(argv[argv.index(check.RESULT_REPORT) + 1])
+
+
 def _basetemp(argv) -> Path:
     argv = tuple(argv)
     return Path(argv[argv.index(check.BASETEMP) + 1])
 
 
-def _recording(calls: list, code: int = 0, leave: bool = True):
-    """A stand-in for subprocess.run that leaves a file where pytest would, when the argv names a base temp."""
+def _recording(calls: list, code: int = 0, leave: bool = True, report: bool = True):
+    """A stand-in for subprocess.run that leaves a file where pytest would, when the argv names a base temp, and
+    writes the result report a pytest whose session finished writes, when the argv asks for one."""
 
     def run(argv, cwd=None, check=False, **kwargs):
         calls.append(tuple(argv))
         if leave and check_module.BASETEMP in argv:
             _basetemp(argv).mkdir()
             (_basetemp(argv) / "left-by-a-test.txt").write_text("x", encoding="utf-8")
+        if report and check_module.RESULT_REPORT in argv:
+            _report(argv).write_text("<testsuites/>", encoding="utf-8")
         return SimpleNamespace(returncode=code)
 
     return run
@@ -462,7 +470,8 @@ def test_the_tests_stage_runs_with_a_temp_folder_of_its_own_under_the_temp_root(
     monkeypatch.setattr(check.subprocess, "run", run)
     assert check.run_stage(stage, tmp_path)[0] is True
     assert calls[0][: len(stage.argv)] == stage.argv and calls[0][len(stage.argv)] == check.BASETEMP
-    assert len(calls[0]) == len(stage.argv) + 2
+    assert len(calls[0]) == len(stage.argv) + 4  # the base temp, and the result report beside it (#579)
+    assert _report(calls[0]).parent == _basetemp(calls[0]).parent
     assert _basetemp(calls[0]).parent.parent == _own_temp_root
     assert made == [True]  # the folder is there before the command starts; pytest makes the base temp inside it
 
@@ -522,6 +531,46 @@ def test_a_failed_stage_keeps_its_folder_and_says_where(
     folder = _basetemp(calls[0]).parent
     assert (folder / "t" / "left-by-a-test.txt").is_file()
     assert str(folder) in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("code", [1, 2, 3, -9])
+def test_a_failed_stage_with_no_result_report_says_pytest_stopped_before_its_session_finished(
+    tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path, code: int
+) -> None:
+    """A worker that died left the gate a bare FAIL with no test named (#579): pytest wrote no report, so it said
+    nothing about why. The gate says what it can tell."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls, code=code, report=False))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is False
+    err = capsys.readouterr().err
+    assert "pytest wrote no result" in err and "before its session finished" in err, err
+
+
+@pytest.mark.parametrize(("code", "report"), [(1, True), (0, True), (0, False), (4, False)])
+def test_a_stage_with_its_result_report_or_that_passed_says_nothing_more(
+    tmp_path: Path, monkeypatch, capsys, _own_temp_root: Path, code: int, report: bool
+) -> None:
+    """The control: failed tests are named by pytest itself, a passed run is not second-guessed, and a usage
+    error (4) prints its own reason."""
+    calls: list = []
+    monkeypatch.setattr(check.subprocess, "run", _recording(calls, code=code, report=report))
+    assert check.run_stage(_tests_stage(), tmp_path)[0] is (code == 0)
+    assert "wrote no result" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("body", "told"), [("assert 1 == 2", False), ("os._exit(1)", True)])
+def test_with_real_pytest_a_run_that_dies_writes_no_report_and_one_that_fails_does(
+    tmp_path: Path, capsys, _own_temp_root: Path, body: str, told: bool
+) -> None:
+    """The contract the message rests on, against pytest itself: its report is written when its session
+    finishes, so a run that fails writes one and a run that dies before then does not."""
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "test_it.py").write_text(f"import os\n\n\ndef test_it():\n    {body}\n", encoding="utf-8")
+    argv = (sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:xdist", "test_it.py")
+    stage = check.Stage("tests", argv, "probe", "core", fast=False, own_temp=True)
+    assert check.run_stage(stage, work)[0] is False
+    assert ("wrote no result" in capsys.readouterr().err) is told
 
 
 def test_an_interrupted_stage_leaves_nothing_behind(tmp_path: Path, monkeypatch, _own_temp_root: Path) -> None:

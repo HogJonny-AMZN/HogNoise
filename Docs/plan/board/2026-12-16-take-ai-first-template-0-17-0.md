@@ -1,8 +1,8 @@
 # Take ai-first-template 0.17.0: lanes, and the fixes from taking 0.16.x
 
-**Section:** next
+**Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Ready: Queued 2026-12-16 on the owner's word, taken between cycles of work: after the C interface's increment, not in the middle of it
+**State:** In review: [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120); taken 2026-12-17 after the C interface landed ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119)), on the owner's "proceed with what is next"
 **Cost:** 0.5 d: the update, the seeds, the template's issue numbers out of `ci.yml`'s comments and the specimen code
 **Verdict:** Good: HogNoise is on 0.16.1, and the template's checks and skills move on without it
 **Raised:** [the session journal, 2026-12-16](../../journal/2026-12/2026-12-16-HogJonny-AMZN-0453.md): the template's session announced [v0.17.0](https://github.com/HogJonny-AMZN/ai-first-template/releases/tag/v0.17.0); the owner, *"we can take the 0.17.x updates between cycles of work"*
@@ -26,6 +26,14 @@ The steps are `updating.md`'s *0.17.0* section at the tag:
 Anything the update gets wrong goes in a findings log, filed on the template on the owner's go. A later 0.17.x patch
 released before this is taken is taken with it.
 
+## Where it stopped
+
+- **Line:** `template-update/v0.17.0`, pushed; [#120](https://github.com/HogJonny-AMZN/HogNoise/pull/120)
+- **Half-built:** nothing
+- **Next:** the owner's merge
+
 ## Activity log
 
 - 2026-12-16 15:45 | @HogJonny-AMZN | Ready | Boarded on the owner's word: taken between cycles of work.
+- 2026-12-17 00:55 | @HogJonny-AMZN | In progress | Taken after the C interface landed: `--update`, the seeds ported, the template's issue numbers out of `ci.yml`, the handoff swept.
+- 2026-12-17 02:10 | @HogJonny-AMZN | In review | Pushed on the owner's go; [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120) opened, the deliberate review passed on its second round.

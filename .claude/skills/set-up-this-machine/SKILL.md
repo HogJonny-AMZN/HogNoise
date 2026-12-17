@@ -5,9 +5,9 @@ description: Get this clone ready to work in on this machine, from a missing uv 
 
 # set-up-this-machine
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 A clone on a machine that has never worked in it has no `.venv`, and the machine may have no `uv`, which every command
 here runs through. This skill takes the clone from there to a doctor that exits 0, and leaves the last look, the venv

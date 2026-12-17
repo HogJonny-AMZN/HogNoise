@@ -5,9 +5,9 @@ description: Say, at the start of a session, whether any work stream changed or 
 
 # pick-up-where-it-stopped
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 A work stream is the chain of not-done tickets one holder carries; each ticket in flight says in its
 `## Where it stopped` section how far the work got. This skill tells a person, once at the start of a session, whether

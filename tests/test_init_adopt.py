@@ -1394,6 +1394,21 @@ def test_an_adopted_repository_has_the_stream_rules_from_the_same_day_whatever_t
     assert 'journal_rules_from = "2026-10-17"\nstream_rules_from = "2026-10-17"\n' in text
 
 
+@pytest.mark.parametrize("journal", ["on", "off"])
+def test_an_adopted_repository_has_the_lane_rules_from_the_same_day_whatever_the_journal(
+    source: Path, target: Path, answers: Path, journal: str
+) -> None:
+    seed = (source / "framework.toml").read_text(encoding="utf-8")
+    (source / "framework.toml").write_text(seed.replace('journal = "planned"', 'journal = "on"'), encoding="utf-8")
+    off = ("--off", "journal") if journal == "off" else ()
+    code, _, _ = _adopt(source, target, answers, "--apply", *off)
+    assert code == 0
+    config = fc.load_framework(target / "framework.toml")
+    assert config.lane_rules_from == config.journal_rules_from == "2026-10-17"
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert 'stream_rules_from = "2026-10-17"\nlane_rules_from = "2026-10-17"\n' in text
+
+
 def test_an_adoption_over_an_existing_framework_toml_leaves_it_without_the_stream_rules_day(
     source: Path, target: Path, answers: Path, capsys
 ) -> None:

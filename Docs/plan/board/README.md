@@ -65,9 +65,9 @@ and the three sections, are optional (but see *Where it stopped*): a ticket writ
 | Closed, Dropped | any | Not done, on purpose |
 
 A gate closes by a person's decision and keeps a free `State`. A ticket written before the statuses, with none of the
-lines from `Kind` on, may keep a free-text `State` for one release: the docs check prints one warning with their count,
-`uv run python tools/check_docs.py --ticket-status-list` lists each with the word to write, and the check fails on them
-from the release after. A ticket in the new form opens with a status now.
+lines from `Kind` on, may keep a free-text `State` for now: the docs check prints one warning with their count,
+`uv run python tools/check_docs.py --ticket-status-list` lists each with the word to write, and a release that makes the
+check fail on them says so in its notes. A ticket in the new form opens with a status now.
 
 **Depends on, Waits on.** `Depends on` is execution: this cannot start (In progress, In review, Changes requested)
 before that has landed, and the dependencies form no cycle (`ticket-depends`). `Waits on` is a decision's wait. A ticket

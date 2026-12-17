@@ -5,9 +5,9 @@ description: Turn an accepted spec into a plan of small tasks, each with its own
 
 # write-a-plan
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 Adapted from `writing-plans` in [obra/superpowers](https://github.com/obra/superpowers) at `22f0b463e7a5`,
 Copyright (c) 2025 Jesse Vincent, under the MIT licence: [NOTICE.md](../NOTICE.md).

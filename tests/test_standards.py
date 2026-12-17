@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,35 @@ def test_the_entry_file_carries_the_gist_rule() -> None:
     assert "the person picks before anything is designed or built" in flat
 
 
+@pins("AGENTS.md")
+def test_the_entry_file_says_know_your_lane_then_reads_the_lane_s_handoff_before_the_login_s() -> None:
+    """A session learns its lane from the person, and reads its lane's handoff before its login's own."""
+    flat = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
+    assert "Know your lane." in flat
+    assert '"None" is the bare login. Never choose one yourself.' in flat
+    lane, login = flat.find("`Docs/handoffs/people/<login>.<lane>.md`"), flat.find("`Docs/handoffs/people/<login>.md`")
+    assert -1 < flat.find("Docs/handoffs/CURRENT.md") < lane < login, (lane, login)
+
+
+@pins("Docs/standards/journal.md")
+def test_the_journal_standard_s_roster_example_loads_with_its_lanes() -> None:
+    """The example a person copies into ``framework.toml`` is read by the real parser, with both lane lists."""
+    text = (STANDARDS / "journal.md").read_text(encoding="utf-8")
+    section = text.split("\n## The roster\n", 1)[1].split("\n## ", 1)[0]
+    block = section.split("```toml\n", 1)[1].split("```", 1)[0]
+    (person,) = fc._parse_people(tomllib.loads(block)["people"])
+    assert "lanes" in block and "retired_lanes" in block
+    assert person.lanes == ("builder",) and person.retired_lanes == ()
+
+
+@pins("Docs/standards/definition-of-done.md")
+def test_the_definition_of_done_s_handoff_row_names_the_lane_s_file() -> None:
+    dod = (STANDARDS / "definition-of-done.md").read_text(encoding="utf-8")
+    (row,) = [line for line in dod.splitlines() if line.startswith("| 6 |")]
+    assert "`Docs/handoffs/people/<login>.<lane>.md`" in row
+    assert "A lane handoff moves its `Last updated` lead each day its lane works" in row
+
+
 @pins("Docs/standards/workflow.md")
 def test_the_workflow_names_what_each_record_owns() -> None:
     workflow = (STANDARDS / "workflow.md").read_text(encoding="utf-8")
@@ -264,6 +294,7 @@ def test_tooling_lists_the_renderers_and_reaches_the_journal_standard() -> None:
     assert "tools/render_journal_index.py" in text and "tools/render_board.py" in text
 
 
+READER_SENTENCE = "When that file is there, read it before you follow this skill"
 EXTENSION_SENTENCE = (
     "an extension adds rules and never weakens these. To relax or contradict a rule here, override this file in "
     "`framework.toml` with a reason that names the rule."
@@ -324,6 +355,7 @@ def test_each_shipped_skill_names_project_md_in_its_folder_after_its_front_matte
     text = (ROOT / rel).read_text(encoding="utf-8")
     joined = " ".join(text.split())
     assert "**This project's additions** go in `project.md` in this skill's folder" in joined
+    assert READER_SENTENCE in joined  # the agent following the skill is told to load it, not only its author (#586)
     assert EXTENSION_SENTENCE in joined
     front_matter_end = text.index("\n---\n", 3)
     assert front_matter_end < text.index("**This project's additions**") < text.index("\n## ")

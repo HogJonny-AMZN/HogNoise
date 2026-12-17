@@ -162,6 +162,17 @@ def test_a_row_with_that_login_and_name_gains_the_address(tmp_path: Path, capsys
     assert "ada@example.com" in out and "@ada" in out and "comment" not in out
 
 
+def test_a_row_with_lanes_keeps_them_when_it_gains_an_address(tmp_path: Path, capsys) -> None:
+    old = replace(ADA, emails=("ada@old.example.com",), lanes=("builder",), retired_lanes=("old",))
+    root = repo(tmp_path, roster_then_checks(OWNER, old, MOON))
+    code, _, err = join(root, capsys, Runner(gh="Ada\n"))
+    assert code == 0, err
+    text = (root / "framework.toml").read_bytes().decode("utf-8")
+    assert text == roster_then_checks(OWNER, replace(old, emails=("ada@old.example.com", "ada@example.com")), MOON)
+    row = fc.parse_framework_text(text).people[1]
+    assert row.lanes == ("builder",) and row.retired_lanes == ("old",)
+
+
 def test_a_row_with_no_emails_gains_its_first(tmp_path: Path, capsys) -> None:
     root = repo(tmp_path, roster_then_checks(OWNER, replace(ADA, emails=())))
     code, _, err = join(root, capsys)

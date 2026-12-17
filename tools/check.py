@@ -25,6 +25,10 @@ one, every ``pytest`` of one user on one machine shares ``pytest-of-<user>`` and
 that finish together race on it: on Windows the stage then failed with every test passed. The folder is under
 ``PYTEST_DEBUG_TEMPROOT`` when that is set, else the system's temp folder, and never inside the repository, where a
 test's ``git`` would find the repository's own ``.git`` above it. A failed run keeps its folder and prints where.
+pytest writes its result report (``--junit-xml``) into that folder when its session finishes; a failed run with
+none stopped before it could name a test, and the stage says so rather than leave a bare FAIL (#579). The
+option is the gate's alone: CI runs the bare command, and in a gate run it takes the place of a ``--junitxml``
+a project's own pytest options name.
 
 Run standalone (exit code 0 every stage passed, 1 a stage failed, 2 the arguments or the configuration are unusable)::
 
@@ -57,8 +61,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check"
-__version__ = "0.4.1"
-__updated__ = "2026-12-13"
+__version__ = "0.4.2"
+__updated__ = "2026-12-16"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The repository root: the parent of the folder this file is in.
@@ -67,6 +71,19 @@ ROOT = Path(__file__).resolve().parent.parent
 BASETEMP = "--basetemp"
 #: pytest's own variable for where its temp folders go. A run's own folder is made under it when it is set.
 TEMPROOT_ENV = "PYTEST_DEBUG_TEMPROOT"
+#: pytest's option for the result report it writes when its session finishes, and nowhere before: a run that
+#: failed with none stopped before it could name a test (#579).
+RESULT_REPORT = "--junit-xml"
+#: The report's name in the run's own folder, beside its base temp.
+RESULT_NAME = "result.xml"
+#: pytest's exit code for a command line or configuration it refused; it says why itself, and writes no report.
+USAGE_ERROR = 4
+#: What a run that wrote no result report is told, after its own output. A worker that dies leaves a report
+#: (xdist names the crash); pytest itself dying, or never starting its session, does not.
+NO_RESULT = (
+    "pytest wrote no result: it stopped before its session finished, so the output above may name no test "
+    "(pytest itself died, or could not start: see any error above). Run the stage again alone."
+)
 
 
 @dataclass(frozen=True)
@@ -390,16 +407,21 @@ def run_stage(stage: Stage, root: Path) -> tuple[bool, float]:
             _LOGGER.info(f"stage {stage.name}: FAILED, no temp folder: {e}")
             return False, 0.0
         argv = (*argv, BASETEMP, str(folder / "t"))  # pytest empties its base temp: a folder inside ours, not ours
+        argv = (*argv, RESULT_REPORT, str(folder / RESULT_NAME))  # beside it, kept with it when the run fails
     print(f"    {shell_form(argv)}", flush=True)
     started = time.perf_counter()
     keep = False
     try:
         try:
-            passed = subprocess.run(argv, cwd=root, check=False).returncode == 0
-            keep = not passed
+            code: int | None = subprocess.run(argv, cwd=root, check=False).returncode
         except OSError as e:  # the command could not be started at all: uv is not installed, say
             print(f"    could not start {argv[0]!r}: {e}", file=sys.stderr)
-            passed = False
+            code = None
+        passed = code == 0
+        keep = code is not None and not passed
+        if keep and code != USAGE_ERROR and folder is not None and not (folder / RESULT_NAME).is_file():
+            # on a line of its own: a run that died mid-line leaves the cursor after its progress dots
+            print(f"\n    {NO_RESULT}", file=sys.stderr, flush=True)
     finally:  # an interrupt too: a folder nobody was told about is never left
         if folder is not None:
             drop_own_temp(folder, keep=keep)

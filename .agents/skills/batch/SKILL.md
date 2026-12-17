@@ -5,9 +5,9 @@ description: Build several independent, already decided tickets on one branch, p
 
 # batch
 
-**This project's additions** go in `project.md` in this skill's folder, when it has any: an extension adds rules and
-never weakens these. To relax or contradict a rule here, override this file in `framework.toml` with a reason that names
-the rule.
+**This project's additions** go in `project.md` in this skill's folder, when it has any. When that file is there, read
+it before you follow this skill: an extension adds rules and never weakens these. To relax or contradict a rule here,
+override this file in `framework.toml` with a reason that names the rule.
 
 A gate run, a CI run and a person's read cost about the same whether a pull request holds one change or six. A
 **batch** spends each of them once for several tickets. The rule is in
