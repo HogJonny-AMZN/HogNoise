@@ -116,6 +116,10 @@ spec](../superpowers/specs/2026-12-16-a-c-interface.md), S9).
 - **A C and a C++ compiler** must be where the Rust tests run: `hog-noise-c`'s drivers test fails, naming the one
   missing, rather than skipping ([the design's CI11](../design/2026-12-16-a-c-interface.md)). MSVC on Windows, which
   `rustc` already needs; gcc and g++ on Linux.
+- **No whitespace in the clone's path.** The drivers read a case list of space-separated words, so the drivers test
+  fails, naming the path, when the clone or its `target/` sits under a folder with a space in its name ([the C
+  interface's spec](../superpowers/specs/2026-12-16-a-c-interface.md), S8.1). Clone to a path without one.
+  [Quoting the paths](../plan/board/2026-12-17-c-drivers-under-a-path-with-spaces.md) is on the Icebox.
 - **Reverting a mutation** in a Rust file: edit it back, or touch it. A copy that keeps the old time stamp leaves
   `cargo` reusing the mutated build.
 

@@ -502,6 +502,11 @@ In [PR #98](https://github.com/HogJonny-AMZN/HogNoise/pull/98), four document ed
 landed in the main checkout. They were the only change there, so they were restored and the edits redone by absolute path.
 Uncaught, they would have gone into another session's commit. The owner agreed the entry (2026-12-12). Not mechanised:
 the call is in a shell, not in the repository. Proposed to the template ([ai-first-template #533](https://github.com/HogJonny-AMZN/ai-first-template/issues/533)).
+**Recurred** in [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120) (2026-12-17): a `[IO.File]` replace in
+`ci.yml` by a relative path, meant for the update's worktree, landed in the main checkout. The worktree's copy was redone
+by the edit tool, so the stray copy sat unnoticed until the post-merge `git checkout --detach origin/main` refused to
+overwrite it. It matched the merged `ci.yml` byte for byte, so it was restored. The *Do* line's check of the main
+checkout after writing is the one that was skipped.
 
 ### P-37 · A test that something fails, satisfied by a skip
 
