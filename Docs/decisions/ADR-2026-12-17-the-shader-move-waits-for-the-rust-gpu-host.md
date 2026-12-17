@@ -25,10 +25,11 @@ Python. The rest of L2 stands: one tree at the root, with `wgsl/`, `generated/` 
 that still carries the shaders. The ticket that does the move also decides how the wheel carries them, given
 `uv_build`.
 
-**Open, the owner's: the OSL port.** [Its ticket](../plan/board/2026-12-11-an-osl-port.md) is Ready and places the hand
-port at `shaders/osl/`, under L2. The recommendation is that a hand port starts the root tree with its own folder when
-it begins. It is not copied into the wheel, so it has no packaging question, and `wgsl/` and `generated/` join it
-when the Rust GPU host starts. The alternative is that OSL waits for the move, or lives elsewhere until then.
+**The OSL port starts the root tree** (the owner, 2026-12-17: *"OSL starts the root shaders folder"*).
+[Its ticket](../plan/board/2026-12-11-an-osl-port.md) is Ready and places the hand port at `shaders/osl/`, under L2.
+When it begins, it creates `shaders/` at the root with its own folder. It is not copied into the wheel, so it has no
+packaging question, and `wgsl/` and `generated/` join it when the Rust GPU host starts. The alternative, OSL waiting
+for the move, was not chosen.
 
 ## Consequences
 
@@ -39,7 +40,6 @@ when the Rust GPU host starts. The alternative is that OSL waits for the move, o
 ## Revisit if
 
 - A host or tool outside Python needs the shaders before the Rust GPU host starts: then that one carries the move.
-- A hand port writes into the tree before the Rust GPU host starts. The OSL port is the one known, and is answered
-  above.
+- A hand port other than OSL writes into the tree before the Rust GPU host starts, and the wheel must carry it.
 - The package's build backend changes to one that can copy files from outside the package: the move's packaging
   question is then answered, and the move costs less.

@@ -20,9 +20,9 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 
 ## Where it stopped
 
-- **Line:** `docs/metal-design`, not pushed
+- **Line:** `docs/metal-design`, pushed
 - **Half-built:** nothing: the design is written and Proposed, its builder check done and its findings fixed
-- **Next:** the owner's answer on the OSL port's folder (in the ADR), then the lock; then the spec
+- **Next:** the owner's lock of the design and the ADR; then the spec
 
 ## Activity log
 
