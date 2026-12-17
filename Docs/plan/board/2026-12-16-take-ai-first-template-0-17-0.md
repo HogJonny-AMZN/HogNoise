@@ -28,9 +28,9 @@ released before this is taken is taken with it.
 
 ## Where it stopped
 
-- **Line:** `template-update/v0.17.0`, pushed
+- **Line:** `template-update/v0.17.0`, not pushed
 - **Half-built:** nothing
-- **Next:** the owner's merge
+- **Next:** on the owner's go, push and open the pull request
 
 ## Activity log
 
