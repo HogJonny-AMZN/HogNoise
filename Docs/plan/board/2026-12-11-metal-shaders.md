@@ -2,8 +2,8 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** Ready: Pulled forward 2026-12-11 by the owner; nothing built
-**Cost:** 1 to 2 d
+**State:** In progress: [the design](../../design/2026-12-17-metal-shaders.md) is Proposed, option A, with the shader move deferred
+**Cost:** 2 to 2.5 d: the MSL emitter over naga's library with `noise.metal` and Apple's compiler in CI, then a Metal host on the macOS runner; the shader move no longer comes with it
 **Verdict:** Good: the last of the north star's four shader languages, and the GPU fast track's stretch
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
 
@@ -12,3 +12,18 @@ README says "there is no Metal file". This emits `noise.metal` with the same pin
 tool on the macOS runner, and runs it against the hog set within `vectors/tolerance/wgpu.json` on the runner's Apple
 Paravirtual device, through a host written from the shaders' README alone, as the other three were. If it starts before
 the Rust GPU host, it pays for the shader move (the layout ADR's L2).
+
+**2026-12-17:** naga's command line cannot write bindable Metal, so the owner chose a Rust emitter over naga's library
+(option A). The shader move is deferred to the Rust GPU host by
+[ADR-2026-12-17](../../decisions/ADR-2026-12-17-the-shader-move-waits-for-the-rust-gpu-host.md): nothing in Metal
+needs it, and `uv_build` cannot copy files from outside the package into the wheel.
+
+## Where it stopped
+
+- **Line:** `docs/metal-design`, not pushed
+- **Half-built:** nothing: the design is written and Proposed, its builder check done and its findings fixed
+- **Next:** the owner's answer on the OSL port's folder (in the ADR), then the lock; then the spec
+
+## Activity log
+
+- 2026-12-17 17:26 | @HogJonny-AMZN | In progress | The owner chose option A, *"go with the Rust emitter for Metal"*, and deferred the shader move; the design is written, Proposed.
