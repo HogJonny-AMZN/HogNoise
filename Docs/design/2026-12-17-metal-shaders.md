@@ -1,8 +1,8 @@
 # Metal Shading Language from the WGSL, through naga as a library
 
-**Status:** Proposed 2026-12-17. The owner chose its shape in the session (2026-12-17): option A, *"go with the Rust
+**Status:** Accepted 2026-12-17 by the owner's merge of [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123) (`0936824`, 23:09 UTC), MS1 to MS12 as recommended. Proposed the same day. Its spec: [2026-12-17-metal-shaders](../superpowers/specs/2026-12-17-metal-shaders.md). The owner chose its shape in the session (2026-12-17): option A, *"go with the Rust
 emitter for Metal"*, and, asked whether the shader move comes with Metal, *"Defer the move (Recommended)"*. The
-decisions below (MS1 to MS12) are the author's recommendations, for the lock.
+decisions below (MS1 to MS12) were the author's recommendations, accepted as written by the lock.
 **Board:** [`2026-12-11-metal-shaders`](../plan/board/2026-12-11-metal-shaders.md)
 
 ## Why
