@@ -33,7 +33,7 @@ help:
 	@echo   make hooks       - install the git hooks in this clone, once
 	@echo   make hooks-check - say whether the git hooks are installed
 	@echo   make doctor      - say whether this machine is ready to work here, and what to do if not
-	@echo   make shaders     - write the HLSL, GLSL, SPIR-V, tables and manifest from noise.wgsl with the pinned naga
+	@echo   make shaders     - write the HLSL, GLSL, SPIR-V, Metal, tables and manifest from noise.wgsl with the pinned naga
 	@echo   make spec        - write the port spec under spec/ from hog_noise, and hog-noise-spec --check checks it
 
 sync:
