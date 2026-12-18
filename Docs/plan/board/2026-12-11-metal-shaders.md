@@ -20,7 +20,7 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 
 ## Where it stopped
 
-- **Line:** `docs/metal-plan-2`, not pushed
+- **Line:** `docs/metal-plan-2`, pushed; [#126](https://github.com/HogJonny-AMZN/HogNoise/pull/126)
 - **Half-built:** increment 1, in the builder session on `feat/metal-emitter`; increment 2's plan written, Proposed
 - **Next:** the owner's acceptance of increment 2's plan; increment 1's pull request from the builder; increment 2 is built after increment 1 lands
 
@@ -33,3 +33,4 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 - 2026-12-18 02:45 | @HogJonny-AMZN | In progress | The owner merged the spec in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124), its acceptance; increment 1's plan, nine tasks with P1 to P7, is written, Proposed.
 - 2026-12-18 03:10 | @HogJonny-AMZN | In progress | The plan's builder check found seven wrong statements and six guesses, all fixed; the plan opened as [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), waiting for the owner's acceptance.
 - 2026-12-18 04:20 | @HogJonny-AMZN | In progress | The owner merged increment 1's plan in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), and the builder session was briefed to build it; increment 2's plan, six tasks with P1 to P7, is written, Proposed.
+- 2026-12-18 06:55 | @HogJonny-AMZN | In progress | Increment 2's plan opened as [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126), its builder check's three wrong statements fixed, waiting for the owner's acceptance.
