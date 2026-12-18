@@ -1,6 +1,8 @@
 # Spec: Metal Shading Language from the WGSL, through naga's library
 
-**Status:** Proposed 2026-12-17. Written from [the Metal design](../../design/2026-12-17-metal-shaders.md), Accepted
+**Status:** Accepted 2026-12-18 by the owner's merge of
+[PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`, 02:18 UTC), S1 to S11 as written. Proposed
+2026-12-17. Increment 1's plan: [2026-12-18-metal-increment-1](../plans/2026-12-18-metal-increment-1.md). Written from [the Metal design](../../design/2026-12-17-metal-shaders.md), Accepted
 2026-12-17 by the owner's merge of [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123) (`0936824`, 23:09
 UTC) with MS1 to MS12, and from
 [ADR-2026-12-17](../../decisions/ADR-2026-12-17-the-shader-move-waits-for-the-rust-gpu-host.md), accepted by the same
