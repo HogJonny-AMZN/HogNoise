@@ -16,6 +16,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The MSL emitter runs through cargo run --release (the Metal spec's S7). Its own key (the plan's P6): both jobs
+      # run on Linux, and this one builds one crate in release, which the check job's cache would not hold.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-emit-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-emit-${{ runner.os }}-
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          cargo --version
       - name: The naga pin
         run: echo "NAGA=$(cat apps/hog-noise-tools/naga-version.txt)" >> "$GITHUB_ENV"
       - uses: actions/cache@v6

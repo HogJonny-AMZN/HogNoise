@@ -86,6 +86,18 @@ jobs:
       - name: Sync check
         run: uv run python tools/framework_sync.py --check
 
+      # The cargo cache (the Metal design's MS11): naga makes each cold build of the workspace about 45 s longer. The
+      # key is the lock and the toolchain, so a change to either builds afresh and saves anew.
+      - name: Cargo cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-${{ runner.os }}-
+
       # The Rust crate's tests run inside the tests stage (tests/test_rust_crate.py); HOG_NOISE_REQUIRE_CARGO makes a
       # missing cargo fail here, and tests.yml's legs skip them. rustup reads the pinned toolchain from
       # rust-toolchain.toml (the Rust port's spec, R5 and R8).
