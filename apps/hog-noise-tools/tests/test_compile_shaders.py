@@ -75,6 +75,47 @@ def test_a_compiler_that_cannot_start_is_missing_not_a_crash(monkeypatch, calls,
     assert "spirv-val at /bin/spirv-val cannot run" in capsys.readouterr().err
 
 
+def test_metal_compiles_the_shipped_file_then_links_it(calls):
+    assert c.main(["metal"]) == 0
+    assert calls[0] == ["/bin/xcrun", "-sdk", "macosx", "metal", "--version"]
+    compiled = [a for a in calls if "--version" not in a]
+    source = str(shaders.path("metal"))
+    air, lib = compiled[0][-1], compiled[1][-1]
+    assert air.endswith("out.air") and lib.endswith("out.metallib")
+    assert compiled == [
+        ["/bin/xcrun", "-sdk", "macosx", "metal", f"-std={c.METAL_STD}", "-Werror", "-c", source, "-o", air],
+        ["/bin/xcrun", "-sdk", "macosx", "metallib", air, "-o", lib],
+    ]
+
+
+def test_a_metal_version_call_that_fails_is_a_missing_toolchain(monkeypatch, calls, capsys):
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "error: cannot execute tool 'metal'")
+
+    monkeypatch.setattr(c.subprocess, "run", run)
+    assert c.main(["metal"]) == 2
+    assert "xcodebuild -downloadComponent MetalToolchain" in capsys.readouterr().err
+
+
+def test_metal_tool_is_none_without_xcrun_and_when_its_version_call_fails(monkeypatch, calls):
+    assert c.metal_tool() == "/bin/xcrun"
+    monkeypatch.setattr(c, "find", lambda name: None)
+    assert c.metal_tool() is None
+    monkeypatch.setattr(c, "find", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(c.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", ""))
+    assert c.metal_tool() is None
+
+    def cannot_start(argv, **kwargs):
+        raise OSError("no such file")
+
+    monkeypatch.setattr(c.subprocess, "run", cannot_start)
+    assert c.metal_tool() is None
+
+
+def test_the_metal_standard_is_the_manifests_language_version():
+    assert f"macos-metal{shaders.manifest()['msl']['lang_version']}" == c.METAL_STD
+
+
 def test_a_hung_compile_is_a_failure(monkeypatch, calls, caplog):
     def run(argv, **kwargs):
         if "--version" in argv:

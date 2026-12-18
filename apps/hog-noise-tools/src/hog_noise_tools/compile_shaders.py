@@ -4,6 +4,7 @@ Package: hog_noise_tools.compile_shaders
 
     uv run hog-noise-compile-shaders hlsl            # fxc cs_5_0 and dxc cs_6_0, every entry point (Windows)
     uv run hog-noise-compile-shaders glsl spirv      # glslangValidator per file, spirv-val (Ubuntu)
+    uv run hog-noise-compile-shaders metal           # Apple's metal -Werror, then metallib (macOS, through xcrun)
 
 A compiler is found on PATH, or for fxc and dxc in the newest Windows SDK's x64 folder. Exit 0 when every file compiles,
 1 when one does not (its output printed), 2 when a compiler is missing.
@@ -29,7 +30,40 @@ _LOGGER = _logging.getLogger(_MODULE_NAME)
 SDK_BIN = Path("C:/Program Files (x86)/Windows Kits/10/bin")
 #: Seconds one compile may take; each takes a few.
 TIMEOUT = 300
-NEEDS = {"hlsl": ("fxc", "dxc"), "glsl": ("glslangValidator",), "spirv": ("spirv-val",)}
+NEEDS = {"hlsl": ("fxc", "dxc"), "glsl": ("glslangValidator",), "spirv": ("spirv-val",), "metal": ("xcrun",)}
+#: Apple's Metal standard, the one the MSL emitter's ``LANG_VERSION`` writes; a test holds it to the manifest's.
+METAL_STD = "macos-metal2.1"
+#: What a missing Metal toolchain says: since Xcode 26 it is a component Xcode downloads apart.
+METAL_TOOLCHAIN = "the Metal toolchain is not installed: xcodebuild -downloadComponent MetalToolchain"
+
+
+def metal_tool() -> str | None:
+    """``xcrun``, when ``xcrun -sdk macosx metal --version`` runs: None when either is missing. It logs that version
+    line, so a caller does not run it again; the Metal host uses it too (the Metal spec's S5)."""
+    xcrun = find("xcrun")
+    if xcrun is None:
+        return None
+    try:
+        done = subprocess.run(
+            [xcrun, "-sdk", "macosx", "metal", "--version"], capture_output=True, text=True, check=False, timeout=60
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    first = next(iter((done.stdout or done.stderr).strip().splitlines()), "")
+    _LOGGER.info(f"xcrun: {xcrun}: metal: {first}")
+    return xcrun
+
+
+def metal_commands(xcrun: str, source: str, air: str, lib: str) -> list[list[str]]:
+    """Apple's two calls for ``source``, in order: compile to ``air`` with warnings as errors, then link ``lib``."""
+    return [
+        [xcrun, "-sdk", "macosx", "metal", f"-std={METAL_STD}", "-Werror", "-c", source, "-o", air],
+        [xcrun, "-sdk", "macosx", "metallib", air, "-o", lib],
+    ]
+
+
 #: Each HLSL compiler's arguments before ``-E <entry point> -Fo <out> <source>``: the profiles this gate proves, which
 #: the HLSL hosts compile with too (``hog_noise_tools.hosts.hlsl``).
 HLSL_ARGS = {"fxc": ("-nologo", "-T", "cs_5_0"), "dxc": ("-T", "cs_6_0")}
@@ -55,6 +89,9 @@ def commands(language: str, tool: dict[str, str], out: Path) -> list[list[str]]:
         ]
     if language == "glsl":
         return [[tool["glslangValidator"], str(shaders.path("glsl", ep))] for ep in shaders.ENTRY_POINTS]
+    if language == "metal":
+        source = str(shaders.path("metal"))
+        return metal_commands(tool["xcrun"], source, str(out.with_suffix(".air")), str(out.with_suffix(".metallib")))
     return [[tool["spirv-val"], str(shaders.path("spirv"))]]
 
 
@@ -70,6 +107,14 @@ def main(argv: list[str] | None = None) -> int:
         if found is None:
             print(f"compile-shaders: {name} not found on PATH or in the Windows SDK", file=sys.stderr)
             return 2
+        if name == "xcrun":
+            # Its version is metal's, through xcrun (S5): a failure there is a missing toolchain, not a compile error
+            xcrun = metal_tool()
+            if xcrun is None:
+                print(f"compile-shaders: {METAL_TOOLCHAIN}", file=sys.stderr)
+                return 2
+            tool[name] = xcrun
+            continue
         # fxc has no version option and prints only a complaint; its path, the SDK's folder, names its build.
         try:
             version = subprocess.run([found, "--version"], capture_output=True, text=True, check=False, timeout=60)
