@@ -141,10 +141,36 @@ fn run(@builtin(global_invocation_id) id: vec3<u32>) {
 }
 
 #[test]
+fn a_struct_ending_in_a_runtime_sized_array_is_held_to_the_same_order() {
+    let wgsl = "
+struct P { n: u32 }
+struct Tail { count: u32, values: array<f32> }
+@group(0) @binding(1) var<uniform> p: P;
+@group(0) @binding(0) var<storage, read_write> t: Tail;
+@compute @workgroup_size(64)
+fn run(@builtin(global_invocation_id) id: vec3<u32>) {
+    if (id.x < arrayLength(&t.values)) { t.values[id.x] = f32(p.n + t.count); }
+}
+";
+    match translate(wgsl) {
+        Err(Refusal::SizesOrder {
+            name,
+            index: 1,
+            binding: 0,
+        }) => assert_eq!(name, "t"),
+        other => panic!("expected Refusal::SizesOrder for t, got {other:?}"),
+    }
+}
+
+#[test]
 fn a_module_that_does_not_parse_is_refused_with_nagas_report() {
     let refusal = translate("fn f( {").unwrap_err();
     assert!(matches!(refusal, Refusal::Parse(_)), "{refusal:?}");
     assert!(refusal.to_string().lines().count() > 1, "{refusal}");
+    assert!(
+        refusal.to_string().contains("\nerror:"),
+        "naga's report: {refusal}"
+    );
 }
 
 #[test]
@@ -152,6 +178,10 @@ fn a_module_that_does_not_validate_is_refused_with_nagas_report() {
     let refusal = translate("fn f() -> f32 { return 1u; }").unwrap_err();
     assert!(matches!(refusal, Refusal::Invalid(_)), "{refusal:?}");
     assert!(refusal.to_string().lines().count() > 1, "{refusal}");
+    assert!(
+        refusal.to_string().contains("\nerror:"),
+        "naga's report: {refusal}"
+    );
 }
 
 #[test]

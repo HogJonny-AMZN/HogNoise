@@ -34,7 +34,7 @@ difference, and the drift tests fail when `noise.wgsl` or `tables.py` changes wi
 | `noise.spv` | SPIR-V, every entry point; validates in `spirv-val` |
 | `noise.metal` | Metal Shading Language 2.1, every entry point, written by the MSL emitter; compiles in Apple's `metal` |
 | `tables.f32` | The lookup tables binding 1 holds, 2,048 float32 little-endian (`hog_noise.tables.binding_table()`) |
-| `manifest.json` | The run that wrote them: the naga version, the WGSL's hash, each file's command and hash, the bindings |
+| `manifest.json` | The run that wrote them: the naga version, the WGSL's hash, each file's command and hash, the bindings, and the `msl` block (the Metal language, the sizes buffer, the kernels) |
 
 The MSL emitter writes `noise.metal`, not naga's command line, because the command line cannot bind it: it writes
 placeholder bindings (`[[user(fake0)]]`) no host can bind, where the emitter gives each binding its own buffer slot.

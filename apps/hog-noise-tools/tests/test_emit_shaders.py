@@ -5,6 +5,7 @@ Package: apps/hog-noise-tools/tests/test_emit_shaders
 
 import json
 import sys
+import time
 
 import pytest
 
@@ -41,9 +42,10 @@ def fake_naga(tmp_path, version="29.0.2", fail=(), empty=(), bare=False):
 
 
 # A fake MSL emitter (the plan's P4): prints `hog-noise-msl 0.1.0 naga <version>` for --version (an empty line when the
-# version is empty), or exits `rc`, or writes `body` to its last argument, CRLF, as FAKE does.
+# version is empty), or exits `rc`, or waits `sleep` seconds, then writes `body` to its last argument, CRLF, as FAKE
+# does, unless `write` is false.
 FAKE_MSL = """
-import pathlib, sys
+import pathlib, sys, time
 args = sys.argv[1:]
 if args == ["--version"]:
     print({line!r})
@@ -51,15 +53,28 @@ if args == ["--version"]:
 if {rc!r}:
     sys.stderr.write("the fake failed")
     sys.exit({rc!r})
-pathlib.Path(args[-1]).write_bytes({body!r}.replace("\\n", "\\r\\n").encode())
+time.sleep({sleep!r})
+if {write!r}:
+    pathlib.Path(args[-1]).write_bytes({body!r}.replace("\\n", "\\r\\n").encode())
 """
 
 #: The runtime-sized bindings of the trial's shape, whose lengths the sizes buffer holds
 SIZED = (2, 3, 4, 5)
 
 
-def metal_body(declared, drop_binding=None, drop_entry=None, second_slot=None, clash=None, sizes_slot=None,
-               no_language=False):  # fmt: skip
+def metal_body(
+    declared,
+    drop_binding=None,
+    drop_entry=None,
+    second_slot=None,
+    clash=None,
+    sizes_slot=None,
+    no_language=False,
+    no_sizes=None,
+    no_sizes_struct=False,
+    field_type="uint",
+    unclosed=None,
+):
     """The trial's ``noise.metal`` shape for ``declared``, every kernel taking every binding at ``[[buffer(n)]]`` and
     the sizes buffer after the last, with at most one change per refusal test:
 
@@ -68,12 +83,23 @@ def metal_body(declared, drop_binding=None, drop_entry=None, second_slot=None, c
     - ``second_slot``: that binding at slot 20 in the last kernel;
     - ``clash``: ``(kernel, binding name, slot)``, the binding at another's slot in that kernel alone;
     - ``sizes_slot``: ``(kernel, slot)``, the sizes buffer there in that kernel alone;
-    - ``no_language``: no ``// language:`` first line.
+    - ``no_language``: no ``// language:`` first line;
+    - ``no_sizes``: that kernel without the sizes buffer;
+    - ``no_sizes_struct``: no ``struct _mslBufferSizes``;
+    - ``field_type``: the sizes fields' type, or one per field, which the emitter reads only as ``uint``;
+    - ``unclosed``: that kernel's parameter list never closed, the text ending there.
     """
     sizes = max((b for _, b, _ in declared), default=-1) + 1
     lines = [] if no_language else ["// language: metal2.1"]
-    lines += ["#include <metal_stdlib>", "", "struct _mslBufferSizes {"]
-    lines += [f"    uint size{n};" for n in SIZED] + ["};", ""]
+    lines += ["#include <metal_stdlib>", ""]
+    types = [field_type] * len(SIZED) if isinstance(field_type, str) else field_type
+    if not no_sizes_struct:
+        lines += [
+            "struct _mslBufferSizes {",
+            *[f"    {t} size{n};" for t, n in zip(types, SIZED, strict=True)],
+            "};",
+            "",
+        ]
     kernels = [ep for ep in shaders.ENTRY_POINTS if ep != drop_entry]
     for ep in kernels:
         params = ["  metal::uint3 gid [[thread_position_in_grid]]"]
@@ -87,17 +113,20 @@ def metal_body(declared, drop_binding=None, drop_entry=None, second_slot=None, c
                 slot = clash[2]
             params.append(f", device float const& {name} [[buffer({slot})]]")
         k = sizes_slot[1] if sizes_slot and sizes_slot[0] == ep else sizes
-        params.append(f", constant _mslBufferSizes& _buffer_sizes [[buffer({k})]]")
+        if ep != no_sizes:
+            params.append(f", constant _mslBufferSizes& _buffer_sizes [[buffer({k})]]")
+        if ep == unclosed:
+            return "\n".join([*lines, f"kernel void {ep}(", *params])
         lines += [f"kernel void {ep}(", *params, ") {", "}", ""]
     return "\n".join(lines)
 
 
-def fake_msl(tmp_path, version="29.0.2", body=None, rc=0):
+def fake_msl(tmp_path, version="29.0.2", body=None, rc=0, sleep=0, write=True):
     script = tmp_path / "fake_msl.py"
     if body is None:
         body = metal_body(the_wgsls_bindings())
     line = f"hog-noise-msl 0.1.0 naga {version}" if version else ""
-    script.write_text(FAKE_MSL.format(line=line, rc=rc, body=body), encoding="utf-8")
+    script.write_text(FAKE_MSL.format(line=line, rc=rc, body=body, sleep=sleep, write=write), encoding="utf-8")
     return [sys.executable, str(script)]
 
 
@@ -353,6 +382,105 @@ def test_10_two_sizes_slots_refuse(tmp_path, dest):
 
 def test_11_a_missing_language_line_refuses(tmp_path, dest):
     refused(tmp_path, dest, r"noise\.metal's first line is not // language: metal<major>\.<minor>", no_language=True)
+
+
+def test_a_kernel_without_the_sizes_buffer_refuses(tmp_path, dest):
+    refused(tmp_path, dest, r"kernel sample_grid takes no _buffer_sizes", no_sizes="sample_grid")
+
+
+def test_a_noise_metal_without_the_sizes_struct_refuses(tmp_path, dest):
+    refused(tmp_path, dest, r"no struct _mslBufferSizes in noise\.metal", no_sizes_struct=True)
+
+
+def test_a_sizes_struct_whose_fields_cannot_be_read_refuses(tmp_path, dest):
+    refused(tmp_path, dest, r"_mslBufferSizes has 4 members, 0 read as uint size<n>", field_type="ushort")
+
+
+def test_a_sizes_struct_with_one_field_that_cannot_be_read_refuses(tmp_path, dest):
+    mixed = ("uint", "uint", "ushort", "uint")
+    refused(tmp_path, dest, r"_mslBufferSizes has 4 members, 3 read as uint size<n>", field_type=mixed)
+
+
+def test_a_parameter_list_that_never_closes_refuses(tmp_path, dest):
+    refused(tmp_path, dest, r"kernel warp_points_2d's parameter list never closes", unclosed="warp_points_2d")
+
+
+def test_an_msl_emitter_that_writes_no_file_refuses(tmp_path, dest):
+    before = snapshot(dest)
+    with pytest.raises(e.EmitError, match=r"noise\.metal empty or not at all"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=fake_msl(tmp_path, write=False))
+    assert snapshot(dest) == before
+
+
+def test_an_msl_emitter_that_hangs_writing_is_refused_at_the_timeout(monkeypatch, tmp_path, dest):
+    monkeypatch.setattr(e, "BUILD_TIMEOUT", 5)
+    before = snapshot(dest)
+    with pytest.raises(e.EmitError, match=r"did not finish writing noise\.metal in 5 s"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=fake_msl(tmp_path, sleep=30))
+    assert snapshot(dest) == before
+
+
+def test_an_msl_emitter_that_hangs_on_version_is_refused_at_the_timeout(monkeypatch, tmp_path, dest):
+    monkeypatch.setattr(e, "BUILD_TIMEOUT", 5)
+    script = tmp_path / "hanging_version.py"
+    script.write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
+    with pytest.raises(e.EmitError, match=r"did not answer --version in 5 s"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=[sys.executable, str(script)])
+
+
+#: ``cargo run``'s shape: the process started runs a child that inherits its output and outlives it.
+LAUNCHER = """\
+import subprocess, sys, time
+subprocess.Popen([sys.executable, {child!r}])
+time.sleep(60)
+"""
+
+
+def test_bytes_that_are_not_utf_8_from_the_emitter_are_read_not_raised(tmp_path):
+    # A wrapper or a foreign HOG_NOISE_MSL binary may print anything; the run must still end in a refusal or a result
+    script = tmp_path / "latin1.py"
+    script.write_text("import sys\nsys.stdout.buffer.write(b'caf\\xe9\\n')\nsys.stderr.buffer.write(b'\\xff')\n")
+    done = e.run_msl_command([sys.executable, str(script)])
+    assert done.stdout == "caf\ufffd\n"
+    assert done.stderr == "\ufffd"
+
+
+def test_the_timeout_refuses_on_time_while_a_child_of_the_emitter_holds_its_output(monkeypatch, tmp_path, dest):
+    # On Windows, subprocess.run's timeout waits on its pipes after the kill, so a grandchild holding them would
+    # keep the refusal back until it exits (the deliberate review's round 2, H1)
+    monkeypatch.setattr(e, "BUILD_TIMEOUT", 5)
+    child = tmp_path / "child.py"
+    child.write_text("import time\ntime.sleep(40)\n", encoding="utf-8")
+    launcher = tmp_path / "launcher.py"
+    launcher.write_text(LAUNCHER.format(child=str(child)), encoding="utf-8")
+    started = time.monotonic()
+    with pytest.raises(e.EmitError, match=r"did not answer --version in 5 s"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=[sys.executable, str(launcher)])
+    assert time.monotonic() - started < 25, "the refusal waited for the child, not the timeout"
+
+
+def test_an_msl_emitter_that_cannot_start_for_the_write_refuses(monkeypatch, tmp_path, dest):
+    real = e.subprocess.run
+
+    def run(argv, **kwargs):
+        if argv[-1].endswith("noise.metal"):
+            raise OSError("the binary went away")
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(e.subprocess, "run", run)
+    before = snapshot(dest)
+    with pytest.raises(e.EmitError, match=r"could not write noise\.metal: the binary went away"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=fake_msl(tmp_path))
+    assert snapshot(dest) == before
+
+
+def test_a_buffer_slot_outside_every_kernel_is_not_a_binding(tmp_path, dest):
+    # msl_bindings reads only the kernels' parameter lists (S3: "a binding found in no kernel")
+    body = metal_body(the_wgsls_bindings(), drop_binding="G") + "\nstruct Args { device float* G [[buffer(6)]]; };\n"
+    before = snapshot(dest)
+    with pytest.raises(e.EmitError, match=r"binding 6 \(G\): no \[\[buffer\(n\)\]\] in noise\.metal"):
+        e.emit(fake_naga(tmp_path), dest, pin="29.0.2", msl=fake_msl(tmp_path, body=body))
+    assert snapshot(dest) == before
 
 
 def test_12_a_run_writes_noise_metal_lf_with_its_manifest_rows_and_block(tmp_path, dest):

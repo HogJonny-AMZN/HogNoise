@@ -86,7 +86,7 @@ jobs:
       - name: Sync check
         run: uv run python tools/framework_sync.py --check
 
-      # The cargo cache (the Metal design's MS11): naga makes each cold build of the workspace about 45 s longer. The
+      # The cargo cache (the Metal design's MS11): naga makes each cold build of the workspace about 35 s longer. The
       # key is the lock and the toolchain, so a change to either builds afresh and saves anew.
       - name: Cargo cache
         uses: actions/cache@v6

@@ -98,7 +98,10 @@ def check_naga(naga: Sequence[str], pin: str) -> None:
 
 
 MSL_ENV = "HOG_NOISE_MSL"
-#: Seconds the MSL emitter may take: a cold ``cargo run --release`` builds naga first.
+#: Seconds the MSL emitter may take: a cold ``cargo run --release`` builds naga first. The limit ends the process
+#: ``subprocess`` started; through ``cargo run`` that is cargo, and ``hog-noise-msl``, its child, may outlive it
+#: (``run_msl_command`` keeps it from holding the refusal back). ``HOG_NOISE_MSL`` naming a built binary is the way
+#: to a limit that ends the emitter itself.
 BUILD_TIMEOUT = 1800
 METAL_FILE = "noise.metal"
 #: The MSL emitter's manifest ``command``.
@@ -117,13 +120,35 @@ def default_msl() -> list[str]:
     return ["cargo", "run", "--locked", "--release", "-q", "-p", "hog-noise-msl", "--"]
 
 
+def run_msl_command(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
+    """Run the MSL emitter with its output in temporary files, not pipes, within ``BUILD_TIMEOUT``.
+
+    After a timeout ``subprocess.run`` kills the process it started and, on Windows, then reads its pipes to the end;
+    a child holding them (``hog-noise-msl`` under ``cargo run``) would keep the refusal back until it exited. Files
+    have no end to wait for, so the timeout refuses on time on every system.
+
+    :raises subprocess.TimeoutExpired: When the emitter runs past ``BUILD_TIMEOUT``.
+    :raises OSError: When it cannot start.
+    """
+    with (
+        tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as out,
+        tempfile.TemporaryFile("w+", encoding="utf-8", errors="replace") as err,
+    ):
+        done = subprocess.run(
+            list(argv), stdout=out, stderr=err, text=True, check=False, timeout=BUILD_TIMEOUT, cwd=REPO_ROOT
+        )
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(done.args, done.returncode, out.read(), err.read())
+
+
 def check_msl(msl: Sequence[str], pin: str) -> None:
     """Refuse an MSL emitter that cannot start, fails, prints no version, or is built from another naga than ``pin``."""
     command = " ".join(msl)
     try:
-        done = subprocess.run(
-            [*msl, "--version"], capture_output=True, text=True, check=False, timeout=BUILD_TIMEOUT, cwd=REPO_ROOT
-        )
+        done = run_msl_command([*msl, "--version"])
+    except subprocess.TimeoutExpired as exc:
+        raise EmitError(f"the MSL emitter ({command}) did not answer --version in {BUILD_TIMEOUT} s") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise EmitError(
             f"cannot run the MSL emitter ({command}): {exc}; install Rust (rustup, https://rustup.rs) for cargo, or "
@@ -154,13 +179,14 @@ def kernel_params(text: str, entry_point: str) -> str:
 
 
 def msl_bindings(text: str, declared: list[tuple[int, int, str]]) -> dict[int, int]:
-    """Each binding's ``[[buffer(n)]]`` slot, read from every ``<name> [[buffer(n)]]`` in ``noise.metal``.
+    """Each binding's ``[[buffer(n)]]`` slot, read from every ``<name> [[buffer(n)]]`` in the kernels' parameter lists.
 
     :raises EmitError: When a binding is in no kernel, or at more than one slot (ledger P-13).
     """
+    params = "\n".join(kernel_params(text, ep) for ep in shaders.ENTRY_POINTS)
     slots = {}
     for _, binding, name in declared:
-        found = sorted({int(m) for m in re.findall(rf"\b{re.escape(name)}\s*\[\[buffer\((\d+)\)\]\]", text)})
+        found = sorted({int(m) for m in re.findall(rf"\b{re.escape(name)}\s*\[\[buffer\((\d+)\)\]\]", params)})
         if not found:
             raise EmitError(f"binding {binding} ({name}): no [[buffer(n)]] in {METAL_FILE}")
         if len(found) > 1:
@@ -183,6 +209,12 @@ def msl_facts(text: str) -> dict[str, Any]:
     if sizes_struct is None:
         raise EmitError(f"no struct _mslBufferSizes in {METAL_FILE}")
     fields = [{"field": f, "binding": int(n)} for f, n in _METAL_SIZES_FIELD.findall(sizes_struct["body"])]
+    members = [m for m in sizes_struct["body"].split(";") if m.strip()]
+    if not fields or len(fields) != len(members):
+        raise EmitError(
+            f"_mslBufferSizes has {len(members)} members, {len(fields)} read as uint size<n>: a sizes buffer the "
+            f"manifest cannot describe whole"
+        )
     sizes: set[int] = set()
     for ep in shaders.ENTRY_POINTS:
         params = kernel_params(text, ep)
@@ -190,9 +222,12 @@ def msl_facts(text: str) -> dict[str, Any]:
         twice = sorted({n for n in taken if taken.count(n) > 1})
         if twice:
             raise EmitError(f"kernel {ep}: slot {twice[0]} twice")
-        sizes |= {int(n) for n in _METAL_SIZES.findall(params)} or {-1}
-    if len(sizes) != 1 or -1 in sizes:
-        raise EmitError(f"the sizes buffer is at more than one slot: {sorted(sizes)} (-1: a kernel without it)")
+        found = {int(n) for n in _METAL_SIZES.findall(params)}
+        if not found:
+            raise EmitError(f"kernel {ep} takes no _buffer_sizes in {METAL_FILE}")
+        sizes |= found
+    if len(sizes) != 1:
+        raise EmitError(f"the sizes buffer is at more than one slot: {sorted(sizes)}")
     return {
         "lang_version": f"{language[1]}.{language[2]}",
         "sizes_buffer": {"buffer": sizes.pop(), "fields": fields},
@@ -353,9 +388,9 @@ def run_msl(msl: Sequence[str], out: Path) -> dict[str, Any]:
     """
     cmd = [*msl, str(WGSL), str(out)]
     try:
-        done = subprocess.run(
-            cmd, capture_output=True, text=True, check=False, timeout=BUILD_TIMEOUT, cwd=REPO_ROOT
-        )  # fmt: skip
+        done = run_msl_command(cmd)
+    except subprocess.TimeoutExpired as exc:
+        raise EmitError(f"the MSL emitter did not finish writing {out.name} in {BUILD_TIMEOUT} s") from exc
     except (OSError, subprocess.SubprocessError) as exc:
         raise EmitError(f"the MSL emitter could not write {out.name}: {exc}") from exc
     if done.returncode != 0:
@@ -394,7 +429,7 @@ def install(folder: Path, dest: Path, written: set[str]) -> None:
 def emit(
     naga: Sequence[str], dest: Path = DEST, pin: str | None = None, msl: Sequence[str] | None = None
 ) -> dict[str, Any]:
-    """Check naga, build everything beside ``dest``, then replace ``dest``'s emitted files."""
+    """Check naga and the MSL emitter, build everything beside ``dest``, then replace ``dest``'s emitted files."""
     pin = pin or pinned_version()
     check_naga(naga, pin)
     msl = default_msl() if msl is None else msl
