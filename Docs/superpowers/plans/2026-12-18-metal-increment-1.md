@@ -1,6 +1,8 @@
 # Metal, increment 1: the MSL emitter and `noise.metal`: the plan
 
-**Status:** Proposed 2026-12-18. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
+**Status:** Accepted 2026-12-18 by the owner's merge of [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125)
+(`1765c62`), P1 to P7 as written; built on `feat/metal-emitter`, its full gate and pull request owed.
+Proposed 2026-12-18. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
 the owner's merge of [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`, 02:18 UTC), S1 to S11.
 Its increment 1 is S1 to S7. The spec rests on [the design](../../design/2026-12-17-metal-shaders.md), Accepted
 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), MS1 to MS12. P1 to P7 below are
@@ -98,7 +100,10 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
 
 ### Task 1: the crate, its pin, and the Rust gate's checks (S1's `Cargo.toml`, S2.7, S7's Rust gate)
 
-- [ ] `tests/test_rust_crate.py` first:
+**Built** in `e1ddaab`: the five new gate checks failed first; `pin.rs` failed at `29.0.1`; the lock gained 21 packages,
+the crate and the trial's 20; 67 passed with `HOG_NOISE_REQUIRE_CARGO=1`, none skipped.
+
+- [x] `tests/test_rust_crate.py` first:
   - `CRATES` gains `"hog-noise-msl"`;
   - `LINT_TABLES` gains `"hog-noise-msl": (RUST_LINTS, CLIPPY_LINTS, ())`, which is `hog-noise`'s table;
   - `test_the_msl_emitters_naga_is_the_pin` reads the root's `Cargo.lock`, finds the `[[package]]` whose `name` is
@@ -106,7 +111,7 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
   - `test_the_crate_has_no_runtime_dependency` stays on `hog-noise` alone.
   - Run `uv run pytest tests/test_rust_crate.py -q`. It must fail on the parametrized crate checks naming
     `hog-noise-msl`, and on the pin test, because no `naga` is locked yet.
-- [ ] The crate:
+- [x] The crate:
   - The root `Cargo.toml`'s `members` gains `"packages/rust/hog-noise-msl"`.
   - `packages/rust/hog-noise-msl/Cargo.toml` is exactly as S1 says, with `hog-noise`'s lint table and its comment.
   - `LICENSE` and `NOTICE` are copied byte for byte from the root.
@@ -114,13 +119,17 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
     `NAGA_VERSION` and `LANG_VERSION`.
   - `cargo build --locked` must refuse at first, because the lock lacks `naga`. Then
     `cargo build -p hog-noise-msl` writes the lock: 20 packages join it (the trial), naga 29.0.2 among them.
-- [ ] `tests/pin.rs` (S2.7), test first: seen to fail with `NAGA_VERSION` set to `"29.0.1"`, then pass at `"29.0.2"`.
-- [ ] `uv run pytest tests/test_rust_crate.py -q` with `HOG_NOISE_REQUIRE_CARGO=1`: every test passes, none skipped.
+- [x] `tests/pin.rs` (S2.7), test first: seen to fail with `NAGA_VERSION` set to `"29.0.1"`, then pass at `"29.0.2"`.
+- [x] `uv run pytest tests/test_rust_crate.py -q` with `HOG_NOISE_REQUIRE_CARGO=1`: every test passes, none skipped.
   Both profiles are green from the root.
 
 ### Task 2: `translate` and its refusals (S1's `lib.rs`, S2.1 to S2.6)
 
-- [ ] `tests/translate.rs` first, against a `translate` that returns `Ok(String::new())` and a `check_translation`
+**Built** in `9ced4cb`: 10 of 11 tests failed on the stubs (the 11th is `check_translation`'s passing case); four
+mutations (group, slot, sizes order, sizes slot) each failed their test. The sizes order follows naga's
+`needs_array_length` (*What the build found*).
+
+- [x] `tests/translate.rs` first, against a `translate` that returns `Ok(String::new())` and a `check_translation`
   that returns `Ok(())`. Every case below must fail on the stubs:
   - **S2.1:** a uniform at 0 and a read-write `array<f32>` at 1, with `arrayLength` on it. The output has
     `[[buffer(0)]]` and `[[buffer(1)]]`, `_buffer_sizes [[buffer(2)]]`, no `[[user(`, and `// language: metal2.1` as
@@ -143,19 +152,21 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
     read-write array at 5. It has two entry points: one reads every binding, and one reads 0, 1, 5 and 6. In
     each kernel the slots are distinct, and `_buffer_sizes` is at `[[buffer(7)]]` in both. naga adds the sizes
     parameter to any kernel that reads a runtime-sized global (`writer.rs` 6950 to 6955), so both have it.
-- [ ] `translate` in S1's seven steps, in S1's order. The slot check is `binding > MAX_SLOT`. S1 says the refusal is
+- [x] `translate` in S1's seven steps, in S1's order. The slot check is `binding > MAX_SLOT`. S1 says the refusal is
   `u8::try_from`'s error path, but that conversion accepts 31, so the explicit check refuses and the conversion then
   cannot fail. Keep the conversion, so no `as` cast truncates, and record S1's mistake for *What the build found*.
   Build `Options` with `fake_missing_bindings: false` and every other `Options`
   field at its default. Every `BindTarget` is `{ buffer: Some(n), ..Default::default() }`: naga 29.0.2's Metal writer
   never reads `mutable` (the trial).
-- [ ] `Refusal`'s `Display` is one line naming the refusal. `Parse` and `Invalid` follow it with naga's report. It
+- [x] `Refusal`'s `Display` is one line naming the refusal. `Parse` and `Invalid` follow it with naga's report. It
   implements `std::error::Error`.
-- [ ] The tests pass in both profiles, with clippy and fmt clean.
+- [x] The tests pass in both profiles, with clippy and fmt clean.
 
 ### Task 3: the binary (S1's `main.rs`, S2.8, P7)
 
-- [ ] `tests/cli.rs` first, on `env!("CARGO_BIN_EXE_hog-noise-msl")`, with outputs in a fresh folder under
+**Built** in `b5ba208`: all seven `cli.rs` tests failed against a `main` that exited 0 and wrote nothing.
+
+- [x] `tests/cli.rs` first, on `env!("CARGO_BIN_EXE_hog-noise-msl")`, with outputs in a fresh folder under
   `std::env::temp_dir()` that a `Drop` removes, as `hog-noise`'s `tests/harness.rs` does:
   - `--version` exits 0, and its last word is `NAGA_VERSION`;
   - no arguments exits 2, with the usage on stderr;
@@ -164,13 +175,16 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
     with nothing created;
   - a good input exits 0 and writes what `translate` returns, byte for byte.
   - Each must fail against a `main` that exits 0 and writes nothing.
-- [ ] `main.rs` as the *Files* section says. It writes the output only after `translate` returns.
-- [ ] The tests pass in both profiles, and clippy shows no `print_stdout` or `print_stderr` outside `say` and
+- [x] `main.rs` as the *Files* section says. It writes the output only after `translate` returns.
+- [x] The tests pass in both profiles, and clippy shows no `print_stdout` or `print_stderr` outside `say` and
   `complain`.
 
 ### Task 4: `emit_shaders` runs the MSL emitter (S3, P4)
 
-- [ ] `test_emit_shaders.py` first: `FAKE_MSL`, `fake_msl` and `metal_body`, then S3's thirteen tests, in S3's
+**Built** in `5f9491f`: the thirteen and the count change failed on the stubs; one test beyond them holds `check_msl`'s
+non-zero `--version`, seen to fail with that check mutated away.
+
+- [x] `test_emit_shaders.py` first: `FAKE_MSL`, `fake_msl` and `metal_body`, then S3's thirteen tests, in S3's
   order.
   - Every existing call to `e.emit` gains `msl=fake_msl(tmp_path)`, so the tests keep proving what they prove now.
   - `test_a_failure_while_replacing_...` changes its match to `replaced 1 of 10 \(noise\.hlsl\)`.
@@ -180,20 +194,24 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
   - Test 13 uses `monkeypatch.setenv` and `delenv`.
   - Add the stubs ("Before you start"), then run the file. The thirteen must fail on their assertions or their
     `pytest.raises`, and the existing tests still pass.
-- [ ] `emit_shaders.py` as S3 says.
+- [x] `emit_shaders.py` as S3 says.
   - `check_msl` comes after `check_naga`, and both run before the build folder is made.
   - `build` runs the MSL emitter after naga's jobs, with `cwd=REPO_ROOT` and `BUILD_TIMEOUT`.
   - `bindings` adds `"msl": {"buffer": slot}` to each row from `msl_bindings`, and the manifest gains
     `"msl": msl_facts(text)`.
   - `expected_files()` adds `METAL_FILE`.
   - The module docstring and the Makefile's `shaders` help line name Metal.
-- [ ] `.gitattributes` gains `*.metal text eol=lf` under the shaders' comment (P5).
-- [ ] `uv run pytest apps/hog-noise-tools/tests/test_emit_shaders.py -q`: every test passes. The shipped shaders are
+- [x] `.gitattributes` gains `*.metal text eol=lf` under the shaders' comment (P5).
+- [x] `uv run pytest apps/hog-noise-tools/tests/test_emit_shaders.py -q`: every test passes. The shipped shaders are
   not re-emitted in this task.
 
 ### Task 5: `hog_noise.shaders` knows Metal, and `noise.metal` is emitted (S4)
 
-- [ ] `test_shaders.py` first, as S4 says:
+**Built** in `099bd0f`: six S4 checks failed first; `make shaders` wrote 10 files in 11.6 s (release build warm),
+additions only, and a second run left every byte the same; the mutation failed both tests and `make shaders` restored
+it.
+
+- [x] `test_shaders.py` first, as S4 says:
   - the unknown-language test with `"cuda"` in both calls, matching `wgsl, hlsl, glsl, spirv, metal`;
   - the drift test's set gains `"noise.metal"`;
   - `test_the_bindings_name_each_languages_slot` gains the `msl` row check;
@@ -201,68 +219,75 @@ As the spec's *The files* says, increment 1's rows, with these names fixed here 
   - a new test reads the shipped `noise.metal`, bounding each kernel's parameter list as S3 does. The test writes the
     bound inline, because `hog_noise`'s tests do not import `hog_noise_tools`.
   - Run them. They must fail: the language is unknown, the manifest has no `msl`, and the file is missing.
-- [ ] `LANGUAGES` and `_WHOLE` as S4 says, and the module's docstring names Metal.
-- [ ] Run `HOG_NOISE_NAGA=<folder>/bin/naga.exe make shaders`. It writes `noise.metal`, and the manifest gains the
+- [x] `LANGUAGES` and `_WHOLE` as S4 says, and the module's docstring names Metal.
+- [x] Run `HOG_NOISE_NAGA=<folder>/bin/naga.exe make shaders`. It writes `noise.metal`, and the manifest gains the
   `msl` rows and block. The first run builds the crate in release, about 35 s cold (the trial). A second run changes
   nothing: `git status --short` shows the same files after both runs.
-- [ ] **The mutation.** In the shipped `noise.metal`, change `sample_grid`'s `_buffer_sizes [[buffer(7)]]` to
+- [x] **The mutation.** In the shipped `noise.metal`, change `sample_grid`'s `_buffer_sizes [[buffer(7)]]` to
   `[[buffer(6)]]`: `sample_grid` alone binds `G` at 6. The new shipped-file test must fail, naming the clash in
   `sample_grid`, and the drift test must fail, naming
   `noise.metal`. Then put it back with `make shaders`, not by hand, and both pass.
-- [ ] `uv run pytest packages/python/hog-noise/tests/test_shaders.py apps/hog-noise-tools/tests -q` passes.
+- [x] `uv run pytest packages/python/hog-noise/tests/test_shaders.py apps/hog-noise-tools/tests -q` passes.
 
 ### Task 6: Apple's compiler (S5)
 
-- [ ] **The runner's toolchain**, before writing the job (the spec's first open risk). Read the
+**Built** in `c2c120c`: `macos-latest` is the macOS 26 arm64 image `20261207.0551.1`, default Xcode 26.6, no Metal
+toolchain listed; the four tests failed on the stubs.
+
+- [x] **The runner's toolchain**, before writing the job (the spec's first open risk). Read the
   [runner images](https://github.com/actions/runner-images) page for the image `macos-latest` points to now. Record
   three things in the pull request: the image, its default Xcode, and whether the Metal toolchain is listed as
   installed or as a separate component.
-- [ ] `test_compile_shaders.py` first, with the `calls` fixture's monkeypatching:
+- [x] `test_compile_shaders.py` first, with the `calls` fixture's monkeypatching:
   - `metal`'s commands are S5's two, in order, on `shaders.path("metal")`, with `.air` and `.metallib` beside `out`;
   - a version call that exits non-zero gives exit 2, and stderr names `MetalToolchain`;
   - `metal_tool()` is None when `find` is None, and when the version call fails;
   - `METAL_STD == f"macos-metal{shaders.manifest()['msl']['lang_version']}"`.
   - With the stubs in place, they must fail on their assertions.
-- [ ] `compile_shaders.py` as S5 says. For `xcrun`, `main` calls `find("xcrun")` first:
+- [x] `compile_shaders.py` as S5 says. For `xcrun`, `main` calls `find("xcrun")` first:
   - not found keeps the existing "not found" message, exit 2;
   - found, then `metal_tool()` returning None gives S5's toolchain message, exit 2;
   - otherwise the version line is `metal_tool()`'s log, in place of `xcrun --version`.
   - The other tools keep their loop unchanged.
   - The usage lines in the docstring gain `metal`.
-- [ ] `shaders.yml` gains the `metal` job exactly as S5 says, with the name
+- [x] `shaders.yml` gains the `metal` job exactly as S5 says, with the name
   `Metal in Apple's metal and metallib (macOS)`.
-- [ ] `uv run pytest apps/hog-noise-tools/tests/test_compile_shaders.py -q` passes. The job's first run is on the pull
+- [x] `uv run pytest apps/hog-noise-tools/tests/test_compile_shaders.py -q` passes. The job's first run is on the pull
   request (Task 9).
 
 ### Task 7: the cargo caches (S7's CI, P6)
 
-- [ ] `ci.yml`'s `check` job: before *Rust toolchain*, add an `actions/cache@v6` step on `~/.cargo/registry`,
+**Built** in `5182951`: both files read back through a YAML parser; `test_tooling.py` 110 passed.
+
+- [x] `ci.yml`'s `check` job: before *Rust toolchain*, add an `actions/cache@v6` step on `~/.cargo/registry`,
   `~/.cargo/git` and `target`, with S7's key and restore key. Add a comment naming MS11.
-- [ ] `shaders.yml`'s `regenerate` job: right after checkout, add the same cache under P6's key, then a `rustup
+- [x] `shaders.yml`'s `regenerate` job: right after checkout, add the same cache under P6's key, then a `rustup
   toolchain install` step, both before *Build naga-cli*. Nothing else changes in the job.
-- [ ] Read both files back against S7 and P6, the indentation included. Run
+- [x] Read both files back against S7 and P6, the indentation included. Run
   `uv run pytest tests/test_tooling.py -q`: it reads `ci.yml`'s steps and commands line by line (`workflow_steps`,
   `workflow_commands` and the checkout checks), and must still pass. Nothing parses `shaders.yml`, so a mistake there
   first shows on the pull request, where Task 9 reads each job's cache step.
 
 ### Task 8: the documents (S6, and the standards)
 
-- [ ] The shaders' README, as S6 says: the opening and the sample, the files table's row and the sentence replacing
+**Built** in `d039a70`: the docs check passed.
+
+- [x] The shaders' README, as S6 says: the opening and the sample, the files table's row and the sentence replacing
   *"Metal is not shipped…"*, the pin paragraph, the bindings table's *MSL buffer* column, the new *Metal* section, and
   the one sentence under *What is proven*. Do not add a host row.
-- [ ] The glossary's *Emitted shader* row (`Docs/glossary.md` 44) drops `once [its design](design/2026-12-17-metal-shaders.md) is built`,
+- [x] The glossary's *Emitted shader* row (`Docs/glossary.md` 44) drops `once [its design](design/2026-12-17-metal-shaders.md) is built`,
   the link with it, and keeps "Metal through the *MSL emitter*".
-- [ ] `rust.md`'s *Layers* names `hog-noise-msl` once: a tool, not a port, whose one runtime dependency, naga, is the
+- [x] `rust.md`'s *Layers* names `hog-noise-msl` once: a tool, not a port, whose one runtime dependency, naga, is the
   Metal design's MS1.
-- [ ] `testing-project.md`:
+- [x] `testing-project.md`:
   - *The emitted shaders*' opening (34) says naga's HLSL, GLSL and SPIR-V and the MSL emitter's Metal. "Three things
     hold them" stays three: the `metal` job is a compile job;
   - its *The compile jobs* bullet gains the `metal` job;
   - its paragraph on regenerating locally adds that `make shaders` needs Rust's `cargo` too, for the MSL emitter,
     or `HOG_NOISE_MSL`;
   - *The Rust crate* says the workspace's three crates.
-- [ ] The crate's `README.md`: what it is, its usage line, its exit codes, and that `make shaders` runs it.
-- [ ] `uv run python tools/check.py --only docs` passes.
+- [x] The crate's `README.md`: what it is, its usage line, its exit codes, and that `make shaders` runs it.
+- [x] `uv run python tools/check.py --only docs` passes.
 
 ### Task 9: close-out
 
