@@ -13,6 +13,9 @@
         "variable": "_group_0_binding_0_cs"
       },
       "hlsl": "b0",
+      "msl": {
+        "buffer": 0
+      },
       "spirv": {
         "binding": 0,
         "set": 0
@@ -32,6 +35,9 @@
         "variable": "_group_0_binding_1_cs"
       },
       "hlsl": "t1",
+      "msl": {
+        "buffer": 1
+      },
       "spirv": {
         "binding": 1,
         "set": 0
@@ -50,6 +56,9 @@
         "variable": "_group_0_binding_2_cs"
       },
       "hlsl": "t2",
+      "msl": {
+        "buffer": 2
+      },
       "spirv": {
         "binding": 2,
         "set": 0
@@ -68,6 +77,9 @@
         "variable": "_group_0_binding_3_cs"
       },
       "hlsl": "t3",
+      "msl": {
+        "buffer": 3
+      },
       "spirv": {
         "binding": 3,
         "set": 0
@@ -84,6 +96,9 @@
         "variable": "_group_0_binding_4_cs"
       },
       "hlsl": "t4",
+      "msl": {
+        "buffer": 4
+      },
       "spirv": {
         "binding": 4,
         "set": 0
@@ -103,6 +118,9 @@
         "variable": "_group_0_binding_5_cs"
       },
       "hlsl": "u5",
+      "msl": {
+        "buffer": 5
+      },
       "spirv": {
         "binding": 5,
         "set": 0
@@ -118,6 +136,9 @@
         "variable": "_group_0_binding_6_cs"
       },
       "hlsl": "b6",
+      "msl": {
+        "buffer": 6
+      },
       "spirv": {
         "binding": 6,
         "set": 0
@@ -131,6 +152,12 @@
       "bytes": 133527,
       "command": "naga noise.wgsl noise.hlsl",
       "sha256": "4cedbb401c8d7262e66768611ea4e3062b706722d6b10228520e5d140d555af3",
+      "text": true
+    },
+    "noise.metal": {
+      "bytes": 138137,
+      "command": "hog-noise-msl noise.wgsl noise.metal",
+      "sha256": "496937eced1c25a05ee19add1f3e52d07c3369fbc1095f93e038956842dd8fef",
       "text": true
     },
     "noise.sample_grid.comp": {
@@ -178,6 +205,37 @@
   },
   "generator": "hog_noise_tools.emit_shaders",
   "glsl_profile": "core430",
+  "msl": {
+    "entry_points": {
+      "sample_grid": "sample_grid",
+      "sample_points_2d": "sample_points_2d",
+      "sample_points_3d": "sample_points_3d",
+      "warp_points_2d": "warp_points_2d",
+      "warp_points_3d": "warp_points_3d"
+    },
+    "lang_version": "2.1",
+    "sizes_buffer": {
+      "buffer": 7,
+      "fields": [
+        {
+          "binding": 2,
+          "field": "size2"
+        },
+        {
+          "binding": 3,
+          "field": "size3"
+        },
+        {
+          "binding": 4,
+          "field": "size4"
+        },
+        {
+          "binding": 5,
+          "field": "size5"
+        }
+      ]
+    }
+  },
   "naga": "29.0.2",
   "wgsl": {
     "path": "packages/python/hog-noise/src/hog_noise/wgsl/noise.wgsl",

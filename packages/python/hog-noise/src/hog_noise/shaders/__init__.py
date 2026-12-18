@@ -1,5 +1,6 @@
 """
-HogNoise: the emitted shaders, naga's HLSL, GLSL and SPIR-V of ``noise.wgsl``, and the tables a host binds.
+HogNoise: the emitted shaders, naga's HLSL, GLSL and SPIR-V and the MSL emitter's Metal of ``noise.wgsl``, and the
+tables a host binds.
 Package: hog_noise.shaders
 
 Every file here except this module and ``README.md`` is written by ``make shaders`` (the app's ``emit_shaders.py``) and
@@ -22,14 +23,14 @@ __version__ = "0.1.0"
 __updated__ = "2026-11-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
-LANGUAGES = ("wgsl", "hlsl", "glsl", "spirv")
+LANGUAGES = ("wgsl", "hlsl", "glsl", "spirv", "metal")
 #: The compute entry points of noise.wgsl; ``gpu.ENTRY_POINTS`` holds the same, and a test holds them level.
 ENTRY_POINTS = ("sample_points_3d", "sample_points_2d", "sample_grid", "warp_points_3d", "warp_points_2d")
 TABLES_FILE = "tables.f32"
 TABLES_BYTES = 2048 * 4
 MANIFEST_FILE = "manifest.json"
 #: The whole-module files; GLSL is one file per entry point, ``noise.<entry_point>.comp``.
-_WHOLE = {"hlsl": "noise.hlsl", "spirv": "noise.spv"}
+_WHOLE = {"hlsl": "noise.hlsl", "spirv": "noise.spv", "metal": "noise.metal"}
 
 
 def file_name(language: str, entry_point: str | None = None) -> str:
