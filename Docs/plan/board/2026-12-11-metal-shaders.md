@@ -20,8 +20,8 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 
 ## Where it stopped
 
-- **Line:** `docs/metal-plan-1`, not pushed
-- **Half-built:** nothing: increment 1's plan is written, Proposed, its builder check run
+- **Line:** `docs/metal-plan-1`, pushed; [#125](https://github.com/HogJonny-AMZN/HogNoise/pull/125)
+- **Half-built:** nothing: increment 1's plan is written, Proposed, its builder check's findings fixed
 - **Next:** the owner's acceptance of the plan (the merge of its pull request); then the builder session builds increment 1
 
 ## Activity log
@@ -31,3 +31,4 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 - 2026-12-17 23:14 | @HogJonny-AMZN | In progress | The owner merged the design and the ADR in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), the lock; the spec, S1 to S11 in two increments, is written, Proposed.
 - 2026-12-17 23:48 | @HogJonny-AMZN | In progress | The spec's builder check found four wrong statements and eleven guesses, all fixed; the spec opened as [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124), waiting for the owner's acceptance.
 - 2026-12-18 02:45 | @HogJonny-AMZN | In progress | The owner merged the spec in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124), its acceptance; increment 1's plan, nine tasks with P1 to P7, is written, Proposed.
+- 2026-12-18 03:10 | @HogJonny-AMZN | In progress | The plan's builder check found seven wrong statements and six guesses, all fixed; the plan opened as [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), waiting for the owner's acceptance.
