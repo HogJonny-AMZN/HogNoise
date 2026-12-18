@@ -1,6 +1,6 @@
 # ADR-2026-12-17: The shader move waits for the Rust GPU host
 
-**Status:** Proposed 2026-12-17. The owner chose it in the session, asked whether the shader move comes with Metal:
+**Status:** Accepted 2026-12-17 by the owner's merge of [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123) (`0936824`, 23:09 UTC). Proposed the same day. The owner chose it in the session, asked whether the shader move comes with Metal:
 *"Defer the move (Recommended)"*. Supersedes the trigger of
 [ADR-2026-12-11](ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)'s L2, and nothing else in it.
 
