@@ -4,8 +4,8 @@
 preference worth carrying forward.
 
 **Last updated:** 2026-12-18 (UTC): **Metal's increment 1 is built**, the MSL emitter and `noise.metal`, on
-`feat/metal-emitter`, not pushed: its deliberate review and full gate passed, main merged in, waiting for the owner's go to
-push and open the pull request; increment 2, the Metal host, has its plan Accepted in
+`feat/metal-emitter`: its deliberate review and full gate passed, in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), waiting for the
+owner's review; increment 2, the Metal host, has its plan Accepted in
 [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126) and is built after increment 1 lands. ai-first-template 0.17.0 was taken in [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120),
 and the C interface landed in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119). The story is in
 [../journal/](../journal/README.md) and `git log`.
@@ -35,7 +35,7 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   ([PR #58](https://github.com/HogJonny-AMZN/HogNoise/pull/58)); the buffer limit refused in the caller's terms
   ([PR #61](https://github.com/HogJonny-AMZN/HogNoise/pull/61)). Metal, `noise.metal`, written by the MSL emitter
   `packages/rust/hog-noise-msl` and compiled in Apple's `metal` on every push, is built on
-  `feat/metal-emitter`, not yet pushed; no Metal host runs it yet (increment 2, its plan Accepted).
+  `feat/metal-emitter`, in review in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127); no Metal host runs it yet (increment 2, its plan Accepted).
 - **The DCC hosts:** [the matrix](../standards/compatibility-matrix-project.md) ([PR #57](https://github.com/HogJonny-AMZN/HogNoise/pull/57)).
 - **Derivatives:** the gradient call ([PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71)) and the slope-damped
   fractal ([PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78)).

@@ -459,7 +459,7 @@ clang++ -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror -o "$here/metal_host" "$
 
 ### What the build found
 
-Increment 1's build (on `feat/metal-emitter`) held to S1 to S7 but for these,
+Increment 1's build ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127)) held to S1 to S7 but for these,
 each recorded where it was found:
 
 - **`check_translation` takes the entry point names** (the plan's P2), `&[&str]`, not a count: `Refusal::EntryPoint`
