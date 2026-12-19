@@ -1,0 +1,107 @@
+"""
+HogNoise tools: the Metal host's own paths, beside test_hosts' acceptance: what is a skip (not macOS, no harness, no
+Metal toolchain) and what is an error (Apple's compiler or Metal refusing the program), which must never be a skip.
+Package: apps/hog-noise-tools/tests/hosts/test_metal
+"""
+
+import os
+import subprocess
+
+import pytest
+
+from hog_noise import shaders
+from hog_noise_tools.hosts import HostUnavailable, harness, metal, verified, verified_tables
+
+
+def test_off_macos_the_host_is_unavailable(monkeypatch):
+    monkeypatch.setattr(metal.sys, "platform", "linux")
+    with pytest.raises(HostUnavailable, match="Metal needs macOS"):
+        metal.harness()
+
+
+def test_a_harness_never_built_is_unavailable_naming_the_build_script(monkeypatch, tmp_path):
+    monkeypatch.setattr(metal.sys, "platform", "darwin")
+    monkeypatch.setattr(metal, "EXE", tmp_path / "metal_host")
+    with pytest.raises(HostUnavailable, match=r"not built: run .*build\.sh"):
+        metal.harness()
+
+
+@pytest.mark.parametrize("stale", ["SOURCE", "FRAMES"])
+def test_a_harness_older_than_its_source_or_frames_h_is_unavailable(monkeypatch, tmp_path, stale):
+    exe = tmp_path / "metal_host"
+    sources = {"SOURCE": tmp_path / "metal_host.mm", "FRAMES": tmp_path / "frames.h"}
+    for source in sources.values():
+        source.write_text("// a source")
+        os.utime(source, (1_000_000, 1_000_000))
+    exe.write_bytes(b"")
+    os.utime(exe, (2_000_000, 2_000_000))
+    os.utime(sources[stale], (3_000_000, 3_000_000))
+    monkeypatch.setattr(metal.sys, "platform", "darwin")
+    monkeypatch.setattr(metal, "EXE", exe)
+    for name, path in sources.items():
+        monkeypatch.setattr(metal, name, path)
+    with pytest.raises(HostUnavailable, match=rf"older than {sources[stale].name}: run .*build\.sh"):
+        metal.harness()
+
+
+def test_no_metal_toolchain_is_unavailable(monkeypatch):
+    monkeypatch.setattr(metal.compile_shaders, "metal_tool", lambda: None)
+    with pytest.raises(HostUnavailable, match="MetalToolchain"):
+        metal.compile_metallib("kernel void k() {}")
+
+
+def test_a_compile_that_fails_is_an_error_not_a_skip(monkeypatch):
+    monkeypatch.setattr(metal.compile_shaders, "metal_tool", lambda: "/bin/xcrun")
+
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "error: expected ';'")
+
+    monkeypatch.setattr(metal.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="error: expected ';'") as caught:
+        metal.compile_metallib("kernel void k() {")
+    assert not isinstance(caught.value, HostUnavailable)
+
+
+@pytest.fixture
+def built():
+    try:
+        return metal.harness()
+    except HostUnavailable as e:
+        pytest.skip(f"metal: {e}")
+
+
+def _harness(exe, programs, api="metal"):
+    return harness.Harness(metal.NAME, [str(exe), "--api", api], programs, verified_tables())
+
+
+def test_bytes_that_are_not_a_metallib_are_an_error_not_a_skip(built):
+    with pytest.raises(RuntimeError, match=r"newLibraryWithData \(sample_points_3d\) failed") as caught:
+        _harness(built, [b"abc"] * len(shaders.ENTRY_POINTS))
+    assert not isinstance(caught.value, HostUnavailable)
+
+
+def test_a_library_without_the_named_function_is_an_error_naming_it(built):
+    """P5: noise.metal with its sample_grid kernel renamed, compiled whole, so the library is valid but lacks it."""
+    source = verified("metal")
+    assert source.count("kernel void sample_grid(") == 1, "noise.metal has no one sample_grid kernel to rename"
+    try:
+        lib = metal.compile_metallib(source.replace("kernel void sample_grid(", "kernel void sample_gri_("))
+    except HostUnavailable as e:
+        pytest.skip(f"metal: {e}")
+    with pytest.raises(RuntimeError, match=r"newFunctionWithName \(sample_grid\): no such function"):
+        _harness(built, [lib] * len(shaders.ENTRY_POINTS))
+
+
+def test_an_unknown_api_is_refused_by_the_harness(built):
+    with pytest.raises(RuntimeError, match="unknown --api vulkan: metal"):
+        _harness(built, [b""] * len(shaders.ENTRY_POINTS), api="vulkan")
+
+
+def test_the_harness_ends_when_its_input_closes(built):
+    try:
+        host = metal.open_host()
+    except HostUnavailable as e:
+        pytest.skip(f"metal: {e}")
+    process = host.process
+    host.close()
+    assert process.returncode == 0

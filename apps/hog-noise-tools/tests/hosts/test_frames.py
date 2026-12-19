@@ -13,12 +13,12 @@ import pytest
 
 from hog_noise import NoiseParams, shaders
 from hog_noise.gpu import pack_grid, pack_params
-from hog_noise_tools.hosts import HostUnavailable, hlsl, vulkan
+from hog_noise_tools.hosts import HostUnavailable, hlsl, metal, vulkan
 
 #: Per harness: its module and the --api a raw frame is sent with.
-HARNESSES = {"hlsl": (hlsl, "d3d12"), "vulkan": (vulkan, "vulkan")}
+HARNESSES = {"hlsl": (hlsl, "d3d12"), "metal": (metal, "metal"), "vulkan": (vulkan, "vulkan")}
 #: Per harness: what opens a host on it, with its device.
-OPENERS = {"hlsl": hlsl.open_d3d12, "vulkan": vulkan.open_host}
+OPENERS = {"hlsl": hlsl.open_d3d12, "metal": metal.open_host, "vulkan": vulkan.open_host}
 
 
 @pytest.fixture(params=sorted(HARNESSES))
