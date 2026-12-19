@@ -24,3 +24,7 @@ stream_rules_from = "2026-12-15"
 
 [layers]
 order = ["hog_noise", "hog_noise_tools"]
+
+[[overrides]]
+target = "tests/test_boundaries.py"
+reason = "The live-layers test leaves cargo's target/ out of its copy, so a cargo build running beside it cannot delete a file mid-copy; filed upstream as HogJonny-AMZN/ai-first-template#649, and the override goes when a release carries the fix"
