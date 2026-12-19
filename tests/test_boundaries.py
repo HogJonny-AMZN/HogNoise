@@ -522,7 +522,7 @@ def test_the_repositorys_own_layers_catch_the_lowest_package_importing_the_highe
     if layers is None or len(layers.order) < 2 or not {layers.order[0], layers.order[-1]} <= members:
         pytest.skip("no two-package [layers] order over the members to break; members with no table fail already")
     copied = tmp_path / "copy"
-    # target is cargo's output: a cargo build running beside this test can delete a file mid-copy
+    # any folder named target is left out, for cargo's: a build running beside this test can delete a file mid-copy
     shutil.copytree(
         ROOT,
         copied,
