@@ -4,7 +4,7 @@ Package: hog_noise_tools.compile_shaders
 
     uv run hog-noise-compile-shaders hlsl            # fxc cs_5_0 and dxc cs_6_0, every entry point (Windows)
     uv run hog-noise-compile-shaders glsl spirv      # glslangValidator per file, spirv-val (Ubuntu)
-    uv run hog-noise-compile-shaders metal           # Apple's metal -Werror, then metallib (macOS, through xcrun)
+    uv run hog-noise-compile-shaders metal           # metal -Werror -Wno-unused-const-variable, metallib (macOS)
 
 A compiler is found on PATH, or for fxc and dxc in the newest Windows SDK's x64 folder. Exit 0 when every file compiles,
 1 when one does not (its output printed), 2 when a compiler is missing.
@@ -33,6 +33,10 @@ TIMEOUT = 300
 NEEDS = {"hlsl": ("fxc", "dxc"), "glsl": ("glslangValidator",), "spirv": ("spirv-val",), "metal": ("xcrun",)}
 #: Apple's Metal standard, the one the MSL emitter's ``LANG_VERSION`` writes; a test holds it to the manifest's.
 METAL_STD = "macos-metal2.1"
+#: Warnings as errors, but for module constants no kernel reads, which naga writes all of.
+METAL_WARNINGS = ("-Werror", "-Wno-unused-const-variable")
+#: The languages whose calls are a chain, each reading what the one before wrote: a failure skips the rest.
+CHAINED = frozenset({"metal"})
 #: What a missing Metal toolchain says: since Xcode 26 it is a component Xcode downloads apart.
 METAL_TOOLCHAIN = "the Metal toolchain is not installed: xcodebuild -downloadComponent MetalToolchain"
 
@@ -57,9 +61,13 @@ def metal_tool() -> str | None:
 
 
 def metal_commands(xcrun: str, source: str, air: str, lib: str) -> list[list[str]]:
-    """Apple's two calls for ``source``, in order: compile to ``air`` with warnings as errors, then link ``lib``."""
+    """Apple's two calls for ``source``, in order: compile to ``air`` with warnings as errors, then link ``lib``.
+
+    One warning is let through: naga writes every WGSL module constant, and those no kernel reads are
+    ``-Wunused-const-variable`` (PR #127's first ``metal`` job); every other warning still fails the compile (S5).
+    """
     return [
-        [xcrun, "-sdk", "macosx", "metal", f"-std={METAL_STD}", "-Werror", "-c", source, "-o", air],
+        [xcrun, "-sdk", "macosx", "metal", f"-std={METAL_STD}", *METAL_WARNINGS, "-c", source, "-o", air],
         [xcrun, "-sdk", "macosx", "metallib", air, "-o", lib],
     ]
 
@@ -127,9 +135,13 @@ def main(argv: list[str] | None = None) -> int:
     failed = total = 0
     with tempfile.TemporaryDirectory() as tmp:
         for lang in args.languages:
+            broken = False
             for cmd in commands(lang, tool, Path(tmp) / "out.bin"):
-                total += 1
                 shown = " ".join([Path(cmd[0]).name, *cmd[1:]])
+                if broken:
+                    _LOGGER.info(f"skip {shown}: the call before it failed")
+                    continue
+                total += 1
                 try:
                     done = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=TIMEOUT)
                     output, ok = f"{done.stdout}{done.stderr}", done.returncode == 0
@@ -140,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                 else:
                     failed += 1
                     _LOGGER.error(f"FAIL {shown}\n{output}")
+                    broken = lang in CHAINED
     print(f"compile-shaders: {failed} of {total} failed" if failed else f"compile-shaders: {total} of {total} compiled")
     return 1 if failed else 0
 

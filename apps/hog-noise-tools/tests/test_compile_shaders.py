@@ -83,9 +83,44 @@ def test_metal_compiles_the_shipped_file_then_links_it(calls):
     air, lib = compiled[0][-1], compiled[1][-1]
     assert air.endswith("out.air") and lib.endswith("out.metallib")
     assert compiled == [
-        ["/bin/xcrun", "-sdk", "macosx", "metal", f"-std={c.METAL_STD}", "-Werror", "-c", source, "-o", air],
+        [
+            "/bin/xcrun",
+            "-sdk",
+            "macosx",
+            "metal",
+            f"-std={c.METAL_STD}",
+            "-Werror",
+            "-Wno-unused-const-variable",
+            "-c",
+            source,
+            "-o",
+            air,
+        ],
         ["/bin/xcrun", "-sdk", "macosx", "metallib", air, "-o", lib],
     ]
+
+
+def test_a_failed_metal_compile_stops_the_chain_before_metallib(monkeypatch, calls, caplog, capsys):
+    # metallib reads the .air the compile writes: run after a failed compile it fails again on a missing file, and the
+    # one failure is counted twice (PR #127's first metal job: "2 of 2 failed")
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(list(argv))
+        if "--version" in argv:
+            return subprocess.CompletedProcess(argv, 0, "Apple metal version 1\n", "")
+        if "metal" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "error: unused variable [-Werror]")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(c.subprocess, "run", run)
+    with caplog.at_level("INFO", logger=c._MODULE_NAME):
+        assert c.main(["metal"]) == 1
+    assert not any("metallib" in argv for argv in seen)
+    lines = [r.getMessage() for r in caplog.records]
+    assert sum(m.startswith("FAIL") for m in lines) == 1
+    assert any(m.startswith("skip") and "metallib" in m for m in lines)
+    assert "1 of 1 failed" in capsys.readouterr().out
 
 
 def test_a_metal_version_call_that_fails_is_a_missing_toolchain(monkeypatch, calls, capsys):

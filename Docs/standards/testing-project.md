@@ -42,8 +42,9 @@ comparison sheet under `vectors/reports/` and waits for a human verdict in `acce
   hand together with its hash.
 - **The compile jobs** (`shaders.yml`, `hlsl`, `glsl-spirv` and `metal`): `hog-noise-compile-shaders` runs FXC
   (`cs_5_0`) and DXC (`cs_6_0`) on every entry point on Windows, `glslangValidator` on each GLSL file and `spirv-val` on
-  the SPIR-V on Ubuntu, and Apple's `metal` (`-std=macos-metal2.1 -Werror`) then `metallib` on `noise.metal` on macOS,
-  downloading Xcode's Metal toolchain first when it is not installed.
+  the SPIR-V on Ubuntu, and Apple's `metal` (`-std=macos-metal2.1 -Werror -Wno-unused-const-variable`) then
+  `metallib` on `noise.metal` on macOS, downloading Xcode's Metal toolchain first when it is not installed; a failed
+  `metal` skips `metallib`.
 
 Regenerating locally needs the pinned naga-cli, the version in `apps/hog-noise-tools/naga-version.txt`; the emitter
 refuses any other, with nothing written. **`HOG_NOISE_NAGA`** points at it when the `naga` on `PATH` is another version:

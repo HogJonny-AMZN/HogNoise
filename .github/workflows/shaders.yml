@@ -76,6 +76,8 @@ jobs:
   metal:
     name: Metal in Apple's metal and metallib (macOS)
     runs-on: macos-latest
+    # The run takes under a minute; the limit is for a stalled toolchain download, not to hold a macOS runner 6 hours
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7

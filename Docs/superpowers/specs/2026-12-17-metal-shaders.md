@@ -480,7 +480,16 @@ each recorded where it was found:
   `check_msl` refuses a `--version` call that exits non-zero, which the fake emitter cannot reach.
 - **The runner's toolchain.** `macos-latest` is the macOS 26 arm64 image (`20261207.0551.1`), with Xcode 26.6 its
   default; its readme lists no Metal toolchain, so the `metal` job's download step may run. The job's first run, on
-  the pull request, says which.
+  the pull request, found it installed: Apple metal 32023.883 (`metalfe-32023.883`). The job has a 15-minute limit,
+  so a stalled download cannot hold a macOS runner.
+- **`-Werror` met naga's unused module constants**, as the fourth open risk foresaw. The first `metal` job failed on
+  five `-Wunused-const-variable` errors (`FRACTAL_PING_PONG`, `CELL_DIST_EUCLIDEAN_SQ`, `TRANSFORM_NONE`,
+  `WARP_BASIC_GRID`, `WARP_INDEPENDENT`): naga writes every WGSL module constant, read by a kernel or not, and no S1
+  option reaches that. S5's `-Werror` stands; the compile adds `-Wno-unused-const-variable`, so only that one warning
+  passes (the coordinator's decision, a two-way door). No standard was deprecated.
+- **Apple's two calls are a chain.** After the failed compile, `metallib` ran on the `.air` that was never written and
+  failed too, and one failure was counted twice ("2 of 2 failed"). A failed call in Metal's chain now skips the rest,
+  each skip logged; HLSL's twenty calls are independent and each still runs.
 - **The README's *What is proven*** said "All three also run"; with `noise.metal` beside them, it says naga's three.
 
 ## Acceptance
