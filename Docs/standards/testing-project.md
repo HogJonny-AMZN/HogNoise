@@ -31,23 +31,28 @@ comparison sheet under `vectors/reports/` and waits for a human verdict in `acce
 
 ## The emitted shaders
 
-`noise.wgsl` is the source; naga's HLSL, GLSL and SPIR-V of it, `tables.f32` and `manifest.json` are generated. Three
-things hold them:
+`noise.wgsl` is the source; naga's HLSL, GLSL and SPIR-V of it, the MSL emitter's Metal, `tables.f32` and
+`manifest.json` are generated. Three things hold them:
 
 - **The drift tests** (`packages/python/hog-noise/tests/test_shaders.py`, every `tests.yml` leg): the manifest names the
   current WGSL's hash, every file matches its manifest entry, and `tables.f32` is `tables.binding_table()`. Each was seen
   to fail on a one-character change. They fail with "make shaders".
-- **The regeneration job** (`shaders.yml`, `regenerate`): on every push it builds the pinned naga-cli, emits, and fails on
-  any difference or new file. It catches what the drift tests cannot: a shader edited by hand together with its hash.
-- **The compile jobs** (`shaders.yml`, `hlsl` and `glsl-spirv`): `hog-noise-compile-shaders` runs FXC (`cs_5_0`) and DXC
-  (`cs_6_0`) on every entry point on Windows, and `glslangValidator` on each GLSL file and `spirv-val` on the SPIR-V on
-  Ubuntu.
+- **The regeneration job** (`shaders.yml`, `regenerate`): on every push it builds the pinned naga-cli and the MSL
+  emitter, emits, and fails on any difference or new file. It catches what the drift tests cannot: a shader edited by
+  hand together with its hash.
+- **The compile jobs** (`shaders.yml`, `hlsl`, `glsl-spirv` and `metal`): `hog-noise-compile-shaders` runs FXC
+  (`cs_5_0`) and DXC (`cs_6_0`) on every entry point on Windows, `glslangValidator` on each GLSL file and `spirv-val` on
+  the SPIR-V on Ubuntu, and Apple's `metal` (`-std=macos-metal2.1 -Werror -Wno-unused-const-variable`) then
+  `metallib` on `noise.metal` on macOS, downloading Xcode's Metal toolchain first when it is not installed; a failed
+  `metal` skips `metallib`.
 
 Regenerating locally needs the pinned naga-cli, the version in `apps/hog-noise-tools/naga-version.txt`; the emitter
 refuses any other, with nothing written. **`HOG_NOISE_NAGA`** points at it when the `naga` on `PATH` is another version:
 `cargo install naga-cli --version 29.0.2 --locked --root <folder>`, then `HOG_NOISE_NAGA=<folder>/bin/naga make shaders`.
+It needs Rust's `cargo` too, for the MSL emitter, which `make shaders` builds and runs with
+`cargo run --release -p hog-noise-msl` (about 35 s cold, then cached); **`HOG_NOISE_MSL`** names a built one instead.
 A second run changes nothing. The emitter's own tests (`apps/hog-noise-tools/tests/test_emit_shaders.py`) drive it with
-a fake naga, so they need none.
+a fake naga and a fake MSL emitter, so they need neither.
 
 ## The environments that must pass
 
@@ -104,9 +109,10 @@ What the GPU tests do not show, found while building the rung
 
 ## The Rust crate
 
-`tests/test_rust_crate.py` runs the workspace's two crates, `packages/rust/hog-noise` and its C interface
-`packages/rust/hog-noise-c` (`cargo fmt --check`, `clippy -D warnings`, and `cargo test` in both profiles) from the tests
-stage, so `make check` runs them ([the Rust spec](../superpowers/specs/2026-12-12-rust-port.md), R5; [the C interface's
+`tests/test_rust_crate.py` runs the workspace's three crates, `packages/rust/hog-noise`, its C interface
+`packages/rust/hog-noise-c` and the MSL emitter `packages/rust/hog-noise-msl` (`cargo fmt --check`, `clippy -D
+warnings`, and `cargo test` in both profiles) from the tests stage, so `make check` runs them ([the Rust
+spec](../superpowers/specs/2026-12-12-rust-port.md), R5; [the C interface's
 spec](../superpowers/specs/2026-12-16-a-c-interface.md), S9).
 
 - **`HOG_NOISE_REQUIRE_CARGO=1`** makes a missing `cargo` a failure. Only `ci.yml`'s `check` job sets it, after

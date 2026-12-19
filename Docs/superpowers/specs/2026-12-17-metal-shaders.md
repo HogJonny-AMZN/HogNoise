@@ -457,6 +457,41 @@ clang++ -std=c++17 -fobjc-arc -O2 -Wall -Wextra -Werror -o "$here/metal_host" "$
 - The glossary's *Host harness* row lists `metal` among the built hosts.
 - The ticket lands with this increment.
 
+### What the build found
+
+Increment 1's build ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127)) held to S1 to S7 but for these,
+each recorded where it was found:
+
+- **`check_translation` takes the entry point names** (the plan's P2), `&[&str]`, not a count: `Refusal::EntryPoint`
+  names the entry point, and naga's `Err` holds none. `Count`'s `expected` is the slice's length.
+- **S1's `u8::try_from` sentence is wrong.** That conversion accepts 31, so it cannot refuse binding 31. The explicit
+  `binding > MAX_SLOT` check refuses (`MAX_SLOT = 30`), and the conversion stays after it, so no `as` cast truncates; its
+  error path cannot be reached.
+- **The sizes order follows naga's rule, not S1's words.** naga gives a sizes field to a global that is a runtime-sized
+  array, and also to a struct whose last member is one (`needs_array_length`, `back/msl/writer.rs` 603). The check
+  uses the same rule, so `size<n>` holds binding `n`'s length for both. `noise.wgsl` has only the first kind.
+- **naga renames an entry point that Metal reserves**: a WGSL `fn main` is written as another name. The shipped entry
+  points keep their names, which `msl.entry_points` records and the S4 test holds; the crate's tests name theirs `run`.
+- **`.gitattributes` gains `*.metal text eol=lf`** (the plan's P5), which this spec missed.
+- **The `regenerate` job's cache has its own key** (the plan's P6), `cargo-emit-<os>-<hash>`, so the check job and it
+  do not save one another's `target`.
+- **The binary's error paths** (the plan's P7): beyond S2.8's three, a missing input, an input that is not UTF-8 and an
+  output in a missing folder each exit 1 naming the path, with nothing created. S3 gains one test beyond its thirteen:
+  `check_msl` refuses a `--version` call that exits non-zero, which the fake emitter cannot reach.
+- **The runner's toolchain.** `macos-latest` is the macOS 26 arm64 image (`20261207.0551.1`), with Xcode 26.6 its
+  default; its readme lists no Metal toolchain, so the `metal` job's download step may run. The job's first run, on
+  the pull request, found it installed: Apple metal 32023.883 (`metalfe-32023.883`). The job has a 15-minute limit,
+  so a stalled download cannot hold a macOS runner.
+- **`-Werror` met naga's unused module constants**, as the fourth open risk foresaw. The first `metal` job failed on
+  five `-Wunused-const-variable` errors (`FRACTAL_PING_PONG`, `CELL_DIST_EUCLIDEAN_SQ`, `TRANSFORM_NONE`,
+  `WARP_BASIC_GRID`, `WARP_INDEPENDENT`): naga writes every WGSL module constant, read by a kernel or not, and no S1
+  option reaches that. S5's `-Werror` stands; the compile adds `-Wno-unused-const-variable`, so only that one warning
+  passes (the coordinator's decision, a two-way door). No standard was deprecated.
+- **Apple's two calls are a chain.** After the failed compile, `metallib` ran on the `.air` that was never written and
+  failed too, and one failure was counted twice ("2 of 2 failed"). A failed call in Metal's chain now skips the rest,
+  each skip logged; HLSL's twenty calls are independent and each still runs.
+- **The README's *What is proven*** said "All three also run"; with `noise.metal` beside them, it says naga's three.
+
 ## Acceptance
 
 Increment 1 is done when all of the following hold:

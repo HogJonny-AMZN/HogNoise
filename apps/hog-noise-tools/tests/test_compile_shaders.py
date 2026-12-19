@@ -75,6 +75,82 @@ def test_a_compiler_that_cannot_start_is_missing_not_a_crash(monkeypatch, calls,
     assert "spirv-val at /bin/spirv-val cannot run" in capsys.readouterr().err
 
 
+def test_metal_compiles_the_shipped_file_then_links_it(calls):
+    assert c.main(["metal"]) == 0
+    assert calls[0] == ["/bin/xcrun", "-sdk", "macosx", "metal", "--version"]
+    compiled = [a for a in calls if "--version" not in a]
+    source = str(shaders.path("metal"))
+    air, lib = compiled[0][-1], compiled[1][-1]
+    assert air.endswith("out.air") and lib.endswith("out.metallib")
+    assert compiled == [
+        [
+            "/bin/xcrun",
+            "-sdk",
+            "macosx",
+            "metal",
+            f"-std={c.METAL_STD}",
+            "-Werror",
+            "-Wno-unused-const-variable",
+            "-c",
+            source,
+            "-o",
+            air,
+        ],
+        ["/bin/xcrun", "-sdk", "macosx", "metallib", air, "-o", lib],
+    ]
+
+
+def test_a_failed_metal_compile_stops_the_chain_before_metallib(monkeypatch, calls, caplog, capsys):
+    # metallib reads the .air the compile writes: run after a failed compile it fails again on a missing file, and the
+    # one failure is counted twice (PR #127's first metal job: "2 of 2 failed")
+    seen = []
+
+    def run(argv, **kwargs):
+        seen.append(list(argv))
+        if "--version" in argv:
+            return subprocess.CompletedProcess(argv, 0, "Apple metal version 1\n", "")
+        if "metal" in argv:
+            return subprocess.CompletedProcess(argv, 1, "", "error: unused variable [-Werror]")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    monkeypatch.setattr(c.subprocess, "run", run)
+    with caplog.at_level("INFO", logger=c._MODULE_NAME):
+        assert c.main(["metal"]) == 1
+    assert not any("metallib" in argv for argv in seen)
+    lines = [r.getMessage() for r in caplog.records]
+    assert sum(m.startswith("FAIL") for m in lines) == 1
+    assert any(m.startswith("skip") and "metallib" in m for m in lines)
+    assert "1 of 1 failed" in capsys.readouterr().out
+
+
+def test_a_metal_version_call_that_fails_is_a_missing_toolchain(monkeypatch, calls, capsys):
+    def run(argv, **kwargs):
+        return subprocess.CompletedProcess(argv, 1, "", "error: cannot execute tool 'metal'")
+
+    monkeypatch.setattr(c.subprocess, "run", run)
+    assert c.main(["metal"]) == 2
+    assert "xcodebuild -downloadComponent MetalToolchain" in capsys.readouterr().err
+
+
+def test_metal_tool_is_none_without_xcrun_and_when_its_version_call_fails(monkeypatch, calls):
+    assert c.metal_tool() == "/bin/xcrun"
+    monkeypatch.setattr(c, "find", lambda name: None)
+    assert c.metal_tool() is None
+    monkeypatch.setattr(c, "find", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(c.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", ""))
+    assert c.metal_tool() is None
+
+    def cannot_start(argv, **kwargs):
+        raise OSError("no such file")
+
+    monkeypatch.setattr(c.subprocess, "run", cannot_start)
+    assert c.metal_tool() is None
+
+
+def test_the_metal_standard_is_the_manifests_language_version():
+    assert f"macos-metal{shaders.manifest()['msl']['lang_version']}" == c.METAL_STD
+
+
 def test_a_hung_compile_is_a_failure(monkeypatch, calls, caplog):
     def run(argv, **kwargs):
         if "--version" in argv:

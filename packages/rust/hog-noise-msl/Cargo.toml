@@ -1,0 +1,32 @@
+[package]
+name = "hog-noise-msl"
+version = "0.1.0"
+edition = "2024"
+description = "Writes noise.wgsl as Metal Shading Language with a binding map, through naga's library"
+license = "MIT"
+publish = false
+
+[dependencies]
+# The Metal design's MS1: naga's library, at the shaders' pin (apps/hog-noise-tools/naga-version.txt)
+naga = { version = "=29.0.2", default-features = false, features = ["wgsl-in", "msl-out"] }
+
+# Docs/standards/rust.md, "The lints". The gate runs clippy with -D warnings, so each "warn" fails it.
+# Never enable clippy::suboptimal_flops or clippy::imprecise_flops: their mul_add and hypot change the bits a
+# port is held to.
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+unwrap_used = "warn"
+expect_used = "warn"
+print_stdout = "warn"
+print_stderr = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
+uninlined_format_args = "warn"
+allow_attributes_without_reason = "warn"
+allow_attributes = "warn"

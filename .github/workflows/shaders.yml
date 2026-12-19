@@ -1,7 +1,8 @@
 name: shaders
 
 # The emitted shaders (stage 3): they are what the pinned naga writes from noise.wgsl, and each compiles in its own
-# language's tools. The drift tests in tests.yml hold every file to its manifest; this holds the manifest to naga.
+# language's tools. The drift tests in tests.yml hold every file to its manifest; this holds the manifest to naga and
+# the MSL emitter.
 
 on:
   push:
@@ -15,6 +16,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The MSL emitter runs through cargo run --release (the Metal spec's S7). Its own key (the plan's P6): both jobs
+      # run on Linux, and this one builds one crate in release, which the check job's cache would not hold.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-emit-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+          restore-keys: cargo-emit-${{ runner.os }}-
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install
+          cargo --version
       - name: The naga pin
         run: echo "NAGA=$(cat apps/hog-noise-tools/naga-version.txt)" >> "$GITHUB_ENV"
       - uses: actions/cache@v6
@@ -58,3 +73,22 @@ jobs:
       - run: uv python install
       - run: uv sync --group dev
       - run: uv run hog-noise-compile-shaders glsl spirv
+  metal:
+    name: Metal in Apple's metal and metallib (macOS)
+    runs-on: macos-latest
+    # The run takes under a minute; the limit is for a stalled toolchain download, not to hold a macOS runner 6 hours
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - run: uv python install
+      - run: uv sync --group dev
+      - name: The Metal toolchain
+        # Since Xcode 26 the Metal toolchain is a component Xcode downloads apart; a toolchain that still fails stops
+        # the job here, not in the compile (the Metal spec's S5)
+        run: |
+          xcrun -sdk macosx metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun -sdk macosx metal --version
+      - run: uv run hog-noise-compile-shaders metal

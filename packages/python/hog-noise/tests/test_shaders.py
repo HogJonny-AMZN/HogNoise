@@ -4,6 +4,7 @@ Package: packages/python/hog-noise/tests/test_shaders
 """
 
 import ast
+import re
 import subprocess
 import sys
 
@@ -36,9 +37,9 @@ def test_text_hashes_ignore_line_endings_and_binary_hashes_do_not():
     assert shaders.sha256(b"a\r\nb\n", text=False) != shaders.sha256(b"a\nb\n", text=False)
 
 
-@pytest.mark.parametrize("call", [lambda: shaders.path("metal"), lambda: shaders.source("cuda")])
+@pytest.mark.parametrize("call", [lambda: shaders.path("cuda"), lambda: shaders.source("cuda")])
 def test_an_unknown_language_names_the_known_ones(call):
-    with pytest.raises(ValueError, match=r"wgsl, hlsl, glsl, spirv"):
+    with pytest.raises(ValueError, match=r"wgsl, hlsl, glsl, spirv, metal"):
         call()
 
 
@@ -70,7 +71,9 @@ def test_every_emitted_file_matches_its_manifest_entry():
     folder = shaders.path("hlsl").parent
     files = shaders.manifest()["files"]
     # Every file, named: a manifest with an entry removed would otherwise pass with that file unchecked.
-    expected = {"noise.hlsl", "noise.spv", shaders.TABLES_FILE} | {f"noise.{ep}.comp" for ep in shaders.ENTRY_POINTS}
+    expected = {"noise.hlsl", "noise.spv", "noise.metal", shaders.TABLES_FILE} | {
+        f"noise.{ep}.comp" for ep in shaders.ENTRY_POINTS
+    }
     assert set(files) == expected, "the manifest does not list every emitted file: make shaders"
     for name, entry in files.items():
         data = (folder / name).read_bytes()
@@ -100,6 +103,30 @@ def test_the_bindings_name_each_languages_slot():
         using = {ep for ep in shaders.ENTRY_POINTS if var in shaders.source("glsl", ep)}
         assert using and set(r["glsl"]["blocks"]) == using, (r["binding"], using)
         assert r["spirv"] == {"set": 0, "binding": r["binding"]}
+        assert r["msl"] == {"buffer": r["binding"]}
+
+
+def test_the_msl_block_names_the_language_the_sizes_buffer_and_each_kernel():
+    assert shaders.manifest()["msl"] == {
+        "lang_version": "2.1",
+        "sizes_buffer": {"buffer": 7, "fields": [{"field": f"size{n}", "binding": n} for n in (2, 3, 4, 5)]},
+        "entry_points": {ep: ep for ep in shaders.ENTRY_POINTS},
+    }
+
+
+def test_the_shipped_metal_binds_each_kernel_at_distinct_slots_with_the_sizes_buffer_at_7():
+    # The parameter list as the emitter bounds it (the Metal spec's S3): `kernel void <name>(` to the first `) {`.
+    # Written here, since hog_noise's tests do not import hog_noise_tools.
+    text = shaders.source("metal")
+    assert "[[user(" not in text
+    for ep in shaders.ENTRY_POINTS:
+        found = re.search(rf"\bkernel\s+void\s+{ep}\s*\(", text)
+        assert found, f"no kernel {ep} in noise.metal"
+        params = text[found.end() : text.index(") {", found.end())]
+        slots = [int(n) for n in re.findall(r"\[\[buffer\((\d+)\)\]\]", params)]
+        twice = sorted({n for n in slots if slots.count(n) > 1})
+        assert not twice, f"{ep}: slot {twice} twice in noise.metal"
+        assert re.findall(r"\b_buffer_sizes\s*\[\[buffer\((\d+)\)\]\]", params) == ["7"], ep
 
 
 def test_the_shaders_need_no_wgpu(tmp_path):

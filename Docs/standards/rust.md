@@ -97,7 +97,9 @@ The workspace is the root `Cargo.toml`; each crate is a member under `packages/r
 
 - A crate's public interface is what `lib.rs` declares `pub` or re-exports. Everything else is private or `pub(crate)`.
 - A runtime dependency is a decision, not a convenience: the noise crate has none, and
-  `tests/test_rust_crate.py` holds its `Cargo.toml` to that. A dev-dependency is a reviewed change, since `Cargo.lock`
+  `tests/test_rust_crate.py` holds its `Cargo.toml` to that. `hog-noise-msl`, the *MSL emitter*, is a tool and not a
+  port: its one runtime dependency, naga at the shaders' pin, is the Metal design's MS1
+  ([the design](../design/2026-12-17-metal-shaders.md)). A dev-dependency is a reviewed change, since `Cargo.lock`
   is committed.
 - A crate never reaches into another member's files. What crosses is the vectors and `spec/`, read through their own
   manifests.

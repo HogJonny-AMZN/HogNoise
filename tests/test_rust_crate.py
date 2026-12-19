@@ -72,7 +72,7 @@ def test_the_rust_crate_passes_fmt_clippy_and_its_tests_in_both_profiles() -> No
 RUST = ROOT / "packages" / "rust"
 CRATE = RUST / "hog-noise"
 # The crates the gate holds: the Rust crate, and the C interface over it (the C interface's spec, S9)
-CRATES = ("hog-noise", "hog-noise-c")
+CRATES = ("hog-noise", "hog-noise-c", "hog-noise-msl")
 
 
 @pytest.mark.parametrize("crate", CRATES)
@@ -109,6 +109,22 @@ def test_the_crate_has_no_runtime_dependency() -> None:
     assert runtime_dependency_tables(manifest) == [], (
         "the crate has no runtime dependency (the Rust port's design, RP4)"
     )
+
+
+# The MSL emitter's naga is the shaders' pin (the Metal spec, S7): with the crate's S2.7 test, its NAGA_VERSION too
+NAGA_PIN = ROOT / "apps" / "hog-noise-tools" / "naga-version.txt"
+
+
+def locked_version(lock: str, name: str) -> str | None:
+    """The version of the package ``name`` in a ``Cargo.lock``'s text, or None when it is not locked."""
+    versions = [p["version"] for p in tomllib.loads(lock).get("package", []) if p.get("name") == name]
+    return versions[0] if versions else None
+
+
+def test_the_msl_emitters_naga_is_the_pin() -> None:
+    lock = (ROOT / "Cargo.lock").read_text(encoding="utf-8")
+    pin = NAGA_PIN.read_text(encoding="utf-8").strip()
+    assert locked_version(lock, "naga") == pin, f"Cargo.lock's naga is not {NAGA_PIN.name}'s {pin}"
 
 
 # The C interface's one runtime dependency: the Rust crate, by path (the C interface's design, CI5)
@@ -204,6 +220,7 @@ C_ABSENT_RUST_LINTS = ("unsafe_code",)
 LINT_TABLES: dict[str, tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]] = {
     "hog-noise": (RUST_LINTS, CLIPPY_LINTS, ()),
     "hog-noise-c": (C_RUST_LINTS, C_CLIPPY_LINTS, C_ABSENT_RUST_LINTS),
+    "hog-noise-msl": (RUST_LINTS, CLIPPY_LINTS, ()),
 }
 
 
