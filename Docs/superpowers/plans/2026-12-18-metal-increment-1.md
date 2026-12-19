@@ -1,8 +1,6 @@
 # Metal, increment 1: the MSL emitter and `noise.metal`: the plan
 
-**Status:** Accepted 2026-12-18 by the owner's merge of [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125)
-(`1765c62`), P1 to P7 as written; built on `feat/metal-emitter`, its full gate and pull request owed.
-Proposed 2026-12-18. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
+**Status:** Accepted 2026-12-18 by the owner's merge of [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125) (`1765c62`, 03:54 UTC), P1 to P7 as written; built by the builder session on `feat/metal-emitter`. Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
 the owner's merge of [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`, 02:18 UTC), S1 to S11.
 Its increment 1 is S1 to S7. The spec rests on [the design](../../design/2026-12-17-metal-shaders.md), Accepted
 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), MS1 to MS12. P1 to P7 below are

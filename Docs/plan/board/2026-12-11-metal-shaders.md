@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In progress: [the design](../../design/2026-12-17-metal-shaders.md) Accepted 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), option A, with the shader move deferred; [the spec](../../superpowers/specs/2026-12-17-metal-shaders.md) Accepted 2026-12-18 in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124); [increment 1's plan](../../superpowers/plans/2026-12-18-metal-increment-1.md) Accepted 2026-12-18 in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125); increment 1, the MSL emitter and `noise.metal`, built on `feat/metal-emitter`, not pushed
+**State:** In progress: [the design](../../design/2026-12-17-metal-shaders.md) Accepted 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), option A, with the shader move deferred; [the spec](../../superpowers/specs/2026-12-17-metal-shaders.md) Accepted 2026-12-18 in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124); [increment 1's plan](../../superpowers/plans/2026-12-18-metal-increment-1.md) Accepted 2026-12-18 in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125); increment 1, the MSL emitter and `noise.metal`, built on `feat/metal-emitter`, not pushed; [increment 2's plan](../../superpowers/plans/2026-12-18-metal-increment-2.md) Accepted 2026-12-18 in [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126)
 **Cost:** 2 to 2.5 d: the MSL emitter over naga's library with `noise.metal` and Apple's compiler in CI, then a Metal host on the macOS runner; the shader move no longer comes with it
 **Verdict:** Good: the last of the north star's four shader languages, and the GPU fast track's stretch
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
@@ -21,10 +21,10 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 ## Where it stopped
 
 - **Line:** `feat/metal-emitter`, not pushed
-- **Half-built:** increment 1's nine tasks are built, and the deliberate review's first round answered; the full gate
-  waits for the machine's slot, then the push and the pull request, whose `metal` job is the first run on Apple's
+- **Half-built:** increment 1's nine tasks are built, the deliberate review passed in its third round, and the full
+  gate passed; main merged in, then the push and the pull request, whose `metal` job is the first run on Apple's
   compiler
-- **Next:** the owner's review and merge of increment 1; then increment 2's plan, the Metal host (S8 to S11)
+- **Next:** the owner's review and merge of increment 1; then increment 2's build, the Metal host (S8 to S11)
 
 ## Activity log
 
@@ -34,4 +34,7 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 - 2026-12-17 23:48 | @HogJonny-AMZN | In progress | The spec's builder check found four wrong statements and eleven guesses, all fixed; the spec opened as [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124), waiting for the owner's acceptance.
 - 2026-12-18 02:45 | @HogJonny-AMZN | In progress | The owner merged the spec in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124), its acceptance; increment 1's plan, nine tasks with P1 to P7, is written, Proposed.
 - 2026-12-18 03:10 | @HogJonny-AMZN | In progress | The plan's builder check found seven wrong statements and six guesses, all fixed; the plan opened as [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), waiting for the owner's acceptance.
-- 2026-12-18 04:21 | @HogJonny-AMZN | In progress | The owner merged the plan in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), its acceptance; the builder built increment 1's nine tasks test-first on `feat/metal-emitter`; its full gate and pull request follow.
+- 2026-12-18 04:20 | @HogJonny-AMZN | In progress | The owner merged increment 1's plan in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125), and the builder session was briefed to build it; increment 2's plan, six tasks with P1 to P7, is written, Proposed.
+- 2026-12-18 04:21 | @HogJonny-AMZN | In progress | The builder built increment 1's nine tasks test-first on `feat/metal-emitter`; its full gate and pull request follow.
+- 2026-12-18 06:55 | @HogJonny-AMZN | In progress | Increment 2's plan opened as [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126), its builder check's three wrong statements fixed, waiting for the owner's acceptance.
+- 2026-12-19 06:48 | @HogJonny-AMZN | In progress | The owner merged increment 2's plan in [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126), its acceptance; increment 1's deliberate review passed in its third round, the full gate passed, and main is merged into `feat/metal-emitter`, waiting for the owner's go to push.
