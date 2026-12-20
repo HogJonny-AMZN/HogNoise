@@ -10,6 +10,7 @@ import subprocess
 import pytest
 
 from hog_noise import shaders
+from hog_noise_tools import hosts
 from hog_noise_tools.hosts import HostUnavailable, harness, metal, verified, verified_tables
 
 
@@ -96,12 +97,38 @@ def test_a_compiler_past_its_timeout_is_an_error_naming_it(monkeypatch):
     assert not isinstance(caught.value, HostUnavailable)
 
 
+def _unavailable(e: HostUnavailable):
+    """A skip naming why Metal is not here, or a failure when HOG_NOISE_REQUIRE_HOST names metal (as test_hosts)."""
+    required = {h.strip() for h in os.environ.get(hosts.REQUIRE_ENV, "").split(",")}
+    if metal.NAME in required:
+        pytest.fail(f"{hosts.REQUIRE_ENV} names {metal.NAME}, but {e}")
+    pytest.skip(f"{metal.NAME}: {e}")
+
+
+def test_a_required_metal_that_is_not_here_fails_rather_than_skips(monkeypatch):
+    """P-37: under HOG_NOISE_REQUIRE_HOST naming metal, these tests' skips are failures, as test_hosts' are."""
+    monkeypatch.setenv(hosts.REQUIRE_ENV, "glsl,metal")
+    # BaseException, so a skip is caught here and seen as the wrong outcome, not reported as this test's own skip
+    with pytest.raises(BaseException) as caught:
+        _unavailable(HostUnavailable("no Mac"))
+    assert caught.type is pytest.fail.Exception, caught.type
+    assert str(caught.value) == "HOG_NOISE_REQUIRE_HOST names metal, but no Mac"
+
+
+def test_metal_not_required_is_a_skip(monkeypatch):
+    monkeypatch.setenv(hosts.REQUIRE_ENV, "spirv-naga")
+    with pytest.raises(BaseException) as caught:
+        _unavailable(HostUnavailable("no Mac"))
+    assert caught.type is pytest.skip.Exception, caught.type
+    assert str(caught.value) == "metal: no Mac"
+
+
 @pytest.fixture
 def built():
     try:
         return metal.harness()
     except HostUnavailable as e:
-        pytest.skip(f"metal: {e}")
+        _unavailable(e)
 
 
 def _harness(exe, programs, api="metal"):
@@ -121,7 +148,7 @@ def test_a_library_without_the_named_function_is_an_error_naming_it(built):
     try:
         lib = metal.compile_metallib(source.replace("kernel void sample_grid(", "kernel void sample_gri_("))
     except HostUnavailable as e:
-        pytest.skip(f"metal: {e}")
+        _unavailable(e)
     with pytest.raises(RuntimeError, match=r"newFunctionWithName \(sample_grid\): no such function"):
         _harness(built, [lib] * len(shaders.ENTRY_POINTS))
 
@@ -134,7 +161,7 @@ def test_a_pipeline_that_allows_fewer_than_64_threads_is_refused_naming_it(built
     try:
         lib = metal.compile_metallib(source.replace(kernel, "[[max_total_threads_per_threadgroup(32)]] " + kernel))
     except HostUnavailable as e:
-        pytest.skip(f"metal: {e}")
+        _unavailable(e)
     with pytest.raises(RuntimeError, match=r"sample_points_3d allows \d+ threads per threadgroup, not 64"):
         _harness(built, [lib] * len(shaders.ENTRY_POINTS))
 
@@ -148,7 +175,7 @@ def test_the_harness_ends_when_its_input_closes(built):
     try:
         host = metal.open_host()
     except HostUnavailable as e:
-        pytest.skip(f"metal: {e}")
+        _unavailable(e)
     process = host.process
     host.close()
     assert process.returncode == 0

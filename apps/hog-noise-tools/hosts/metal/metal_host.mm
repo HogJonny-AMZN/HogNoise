@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -59,7 +60,8 @@ struct Metal : frames::Backend {
     id<MTLBuffer> buffer(const frames::Bytes& bytes) { return buffer(bytes.data(), bytes.size()); }
 
     void load(const frames::Bytes& table_bytes, const std::vector<frames::Bytes>& programs) override {
-        std::string failed;
+        // set by any exception, its what() empty or not, so none is swallowed
+        std::optional<std::string> failed;
         @autoreleasepool {
             try {
                 tables = buffer(table_bytes);
@@ -93,13 +95,14 @@ struct Metal : frames::Backend {
                 failed = e.what();
             }
         }
-        if (!failed.empty()) throw std::runtime_error(failed);
+        if (failed) throw std::runtime_error(*failed);
     }
 
     std::vector<float> run(const frames::Request& r) override {
         const size_t out_bytes = size_t(r.n) * r.width * 4;
         std::vector<float> values(out_bytes / 4);
-        std::string failed;
+        // set by any exception, its what() empty or not, so none is swallowed
+        std::optional<std::string> failed;
         @autoreleasepool {
             try {
                 // every buffer before the encoder: an encoder released without endEncoding is Metal's own fault,
@@ -144,7 +147,7 @@ struct Metal : frames::Backend {
                 failed = e.what();
             }
         }
-        if (!failed.empty()) throw std::runtime_error(failed);
+        if (failed) throw std::runtime_error(*failed);
         return values;
     }
 };

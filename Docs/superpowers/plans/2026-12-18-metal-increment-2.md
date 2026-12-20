@@ -137,7 +137,9 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
     - the Grid at 6 when the request has one;
     - at 7, four `uint32_t`: the byte lengths of the buffers at 2, 3, 4 and 5, with 0 for one not bound.
     It then dispatches `dispatchThreadgroups:MTLSizeMake(r.gx, r.gy, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)`,
-    commits and waits, checks `status == MTLCommandBufferStatusError`, and copies `OUT` into the reply's vector.
+    commits and waits, refuses any `status` but `MTLCommandBufferStatusCompleted` (written here as
+    `status == MTLCommandBufferStatusError`; the build refuses every other ending too), and copies `OUT` into the
+    reply's vector.
   - What the kernels read was read from the trial output for the plan: `sample_points_2d` and `warp_points_2d` bind
     2 and 3, `sample_grid` binds neither the axes nor anything at 2 to 4, and every kernel has `_buffer_sizes` at 7.
 - [x] `build.sh` with S8's line, and `.gitignore` gains `apps/hog-noise-tools/hosts/metal/metal_host` beside
@@ -211,9 +213,9 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
 
 - [x] Tick this plan's steps with what each ran. Add to the spec's *What the build found*: the CI round trips, the
   runner's macOS and Xcode, and anything else the build changed.
-- [x] The ticket lands with this increment: its `State` is Done once the pull request merges. The ticket's *Where it
+- [x] The ticket lands with this increment: its `State` is Landed once the pull request merges. The ticket's *Where it
   stopped*, the handoff's *What is built next* and the journal are updated.
-- [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
+- [x] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
   `tools/review_policy.py tier`. Message the coordinator with its link and anything the spec got wrong. Never merge.
   After the merge, clean up: the worktree, the local and remote branch, and a prune.
 

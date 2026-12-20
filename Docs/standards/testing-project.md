@@ -151,7 +151,10 @@ The emitted shaders run in `hog_noise_tools.hosts` (`apps/hog-noise-tools/README
 - **The `metal` job builds the Metal harness** (`apps/hog-noise-tools/hosts/metal/build.sh`, clang++ with `-Werror`
   against the Metal framework) on macOS, downloads Xcode's Metal toolchain if `metal` is missing, and requires `metal`
   on `Apple Paravirtual device`. The harness opens the default Metal device alone, which on the runner is Apple's
-  paravirtual GPU. It runs `-n 0` and `-rA`, so `metal` and `metallib` build `noise.metal` once.
+  paravirtual GPU. It runs `-n 0` and `-rA`. `metal` and `metallib` build `noise.metal` on every `open_host`, so
+  about six times a job: once for `test_hosts.py`'s host, twice in `test_frames.py` (its `opened` and `fresh`
+  fixtures), once in `test_metal.py`'s close test, and once for each of P3's and P5's altered sources. Each compile
+  takes seconds.
 - **The `glsl` job installs the `gpu` extra too.** It is the one job with moderngl and wgpu together, so
   `test_a_gl_host_builds_after_wgpu_has_enumerated_its_adapters` runs there, and fails rather than skips if wgpu goes
   missing. It reports every test by name (`-rA`).
