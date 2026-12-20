@@ -33,6 +33,7 @@
 | [standards/python-project.md](standards/python-project.md), [testing-project.md](standards/testing-project.md), [definition-of-done-project.md](standards/definition-of-done-project.md) | HogNoise's additions to the template's standards: the package boundary, the vectors as the oracle, claims that follow the vectors |
 | [plan/board/README.md](plan/board/README.md) | how a ticket is written |
 | [standards/rust.md](standards/rust.md) | writing Rust (the crate at `packages/rust/hog-noise/`): `python.md` translated, its lints, and HogNoise's port rules |
+| [standards/csharp.md](standards/csharp.md) | writing C# (the port at `packages/csharp/HogNoise/`): `python.md` translated, its analyzers, and HogNoise's port rules |
 | [standards/wgsl.md](standards/wgsl.md) | writing WGSL (`noise.wgsl`, the one shader written by hand): its comments, names, arithmetic and layout, the host's checks, the checks that hold it, and what a change to the shader must also do |
 | [standards/layout.md](standards/layout.md) | adding an app or a library, or asking where code lives: the workspace members (the library is `packages/python/hog-noise/`) |
 | [standards/workflow.md](standards/workflow.md), *How to ask* | asking for something you have not thought through yet: say it is just the gist, and the answer is the options, their pros and cons and a recommendation, not a build |

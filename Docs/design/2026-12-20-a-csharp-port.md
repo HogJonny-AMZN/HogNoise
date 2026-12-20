@@ -1,6 +1,6 @@
 # A C# port: the noise as a pure C# library, held to the hog set bit for bit
 
-**Status:** Proposed 2026-12-20. The owner chose its shape in the session (2026-12-20): *"A go with the pure C# hand
+**Status:** Accepted 2026-12-20 by the owner's merge of [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131) (`c5a4ab8`, 07:13 UTC), CS1 to CS13 as written. Proposed the same day. The owner chose its shape in the session (2026-12-20): *"A go with the pure C# hand
 port"*, over a wrapper on the C interface (B) and the wrapper first with the port later (C). The decisions below (CS1
 to CS13) are the coordinator's recommendations for the rest, accepted as written by the owner's lock unless the owner
 says otherwise; where a line says *the author's call*, it is a detail the coordinator decided, open to correction.
