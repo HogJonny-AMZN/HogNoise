@@ -36,8 +36,6 @@ HARNESS_DIR = APP_ROOT / "hosts" / "metal"
 SOURCE = HARNESS_DIR / "metal_host.mm"
 EXE = HARNESS_DIR / "metal_host"
 NAME = "metal"
-#: What a missing toolchain says: since Xcode 26 it is a component Xcode downloads apart.
-NO_TOOLCHAIN = "Xcode's Metal toolchain is not here: xcodebuild -downloadComponent MetalToolchain"
 
 
 def harness() -> Path:
@@ -62,7 +60,7 @@ def compile_metallib(source: str) -> bytes:
     """
     xcrun = compile_shaders.metal_tool()
     if xcrun is None:
-        raise HostUnavailable(NO_TOOLCHAIN)
+        raise HostUnavailable(compile_shaders.METAL_TOOLCHAIN)
     with tempfile.TemporaryDirectory(prefix="hog-noise-metal-") as tmp:
         src = Path(tmp) / shaders.file_name("metal")
         src.write_text(source, encoding="utf-8", newline="\n")

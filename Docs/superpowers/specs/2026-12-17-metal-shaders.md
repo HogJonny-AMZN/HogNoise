@@ -513,6 +513,10 @@ Increment 2's build ([PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/12
   a macOS runner.
 - **`test_metal.py`'s four macOS tests landed with the first five**, in the module's commit, skipping off macOS, where
   the plan put them with the harness.
+- **The deliberate review added four tests beyond S10's nine.** On every system: `compile_metallib`'s timeout, its exit 0
+  with no output, and the chain that skips `metallib` after a failed `metal`. On macOS: P3's negative control,
+  `sample_points_3d` capped by `[[max_total_threads_per_threadgroup(32)]]` and refused naming it, which passed on the
+  runner. The module's missing-toolchain message is the compile gate's own `METAL_TOOLCHAIN`.
 
 ## Acceptance
 
