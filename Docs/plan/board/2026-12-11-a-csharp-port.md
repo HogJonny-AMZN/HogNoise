@@ -17,9 +17,10 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 ## Where it stopped
 
 - **Line:** `docs/csharp-design`, not pushed
-- **Half-built:** nothing: the design is written, Proposed; the builder session's toolchain trial and the design's builder check are running
-- **Next:** the trial's findings and the check's fixes into the design, then the owner's lock
+- **Half-built:** nothing: the design is written, Proposed, with the builder check's findings and the toolchain trial's in it
+- **Next:** the owner's lock, then the spec and `csharp.md`
 
 ## Activity log
 
 - 2026-12-20 06:30 | @HogJonny-AMZN | In progress | The owner chose option A, *"A go with the pure C# hand port, write the design"*; the design is written, Proposed, and the builder session runs a toolchain trial.
+- 2026-12-20 07:20 | @HogJonny-AMZN | In progress | The builder check found wrong statements and gaps, and the builder session's toolchain trial found five things (the restore switch, `bin/` and `obj/` ignored by nothing, the live-layers race with `dotnet`, line endings); all are in the design, now CS1 to CS13, waiting for the owner's lock.
