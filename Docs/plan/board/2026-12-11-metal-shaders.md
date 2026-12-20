@@ -2,7 +2,8 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In review: [the design](../../design/2026-12-17-metal-shaders.md) Accepted 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), option A, with the shader move deferred; [the spec](../../superpowers/specs/2026-12-17-metal-shaders.md) Accepted 2026-12-18 in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124); [increment 1's plan](../../superpowers/plans/2026-12-18-metal-increment-1.md) Accepted 2026-12-18 in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125); increment 1, the MSL emitter and `noise.metal`, merged in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127); increment 2, the Metal host, in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129), its CI green on Apple's paravirtual GPU; [increment 2's plan](../../superpowers/plans/2026-12-18-metal-increment-2.md) Accepted 2026-12-18 in [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126)
+**State:** Landed 2026-12-20 in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129) (`f5c92a7`): `noise.metal` emitted, compiled in Apple's `metal` and run on Apple's paravirtual GPU against every noise and warp hog case within the wgpu rung's tolerance. [The design](../../design/2026-12-17-metal-shaders.md) Accepted 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), option A, with the shader move deferred; [the spec](../../superpowers/specs/2026-12-17-metal-shaders.md) Accepted 2026-12-18 in [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124); [increment 1's plan](../../superpowers/plans/2026-12-18-metal-increment-1.md) Accepted 2026-12-18 in [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125); increment 1, the MSL emitter and `noise.metal`, merged in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127) (`937b887`); [increment 2's plan](../../superpowers/plans/2026-12-18-metal-increment-2.md) Accepted 2026-12-18 in [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126); increment 2, the Metal host, merged in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)
+**Proof:** the `metal` job of `hosts.yml`, run 50571536025 at `c675348`: the six `test_hosts.py` checks pass for `metal`, none skipped; the `r.gy - 1` mutation (`1eb76a6`) failed only the dispatch past 65,535 workgroups and was reverted; `tools/check.py` 9 of 9 at `c675348`, 5,287 passed
 **Cost:** 2 to 2.5 d: the MSL emitter over naga's library with `noise.metal` and Apple's compiler in CI, then a Metal host on the macOS runner; the shader move no longer comes with it
 **Verdict:** Good: the last of the north star's four shader languages, and the GPU fast track's stretch
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
@@ -17,13 +18,6 @@ the Rust GPU host, it pays for the shader move (the layout ADR's L2).
 (option A). The shader move is deferred to the Rust GPU host by
 [ADR-2026-12-17](../../decisions/ADR-2026-12-17-the-shader-move-waits-for-the-rust-gpu-host.md): nothing in Metal
 needs it, and `uv_build` cannot copy files from outside the package into the wheel.
-
-## Where it stopped
-
-- **Line:** `feat/metal-host`, pushed
-- **Half-built:** nothing: increment 2's six tasks are built, in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129); the real harness passed every host check on CI, and the
-  `r.gy - 1` mutation failed the dispatch past 65,535 workgroups and was reverted
-- **Next:** the deliberate review and the owner's merge; on the merge, `State` is Landed and the ticket leaves *Now*
 
 ## Activity log
 
@@ -40,3 +34,4 @@ needs it, and `uv_build` cannot copy files from outside the package into the whe
 - 2026-12-19 07:16 | @HogJonny-AMZN | In progress | The full gate passed on the merge (`2d7e43e`); with the owner's go, `feat/metal-emitter` was pushed and [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127) opened as a draft, for Copilot's review and then the owner's.
 - 2026-12-19 23:24 | @HogJonny-AMZN | In progress | The owner merged increment 1 in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127); the builder started increment 2 on `feat/metal-host`: the module and its tests, the stub harness and the hosts job, its full gate passed.
 - 2026-12-20 01:42 | @HogJonny-AMZN | In review | Increment 2 built: the stub failed the plan's four on CI, the real harness passed all six host checks on Apple's paravirtual GPU, and the mutation failed as planned; [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129) waits for its review and the owner's merge.
+- 2026-12-20 05:45 | @HogJonny-AMZN | Landed | The owner merged increment 2 in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129) (`f5c92a7`), after the builder's deliberate review and the coordinator's; the Metal shaders are done.

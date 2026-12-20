@@ -90,7 +90,7 @@ What it claims: it is float32, so it is close to the CPU's numbers, not equal to
 
 ### The same shader in another host
 
-For a host that does not run WGSL, the package also ships the shader as naga translates it: HLSL (Shader Model 5.0 and 6.0), GLSL 4.30 (one file per entry point) and SPIR-V, with the lookup tables as raw float32 and a manifest of every binding. `hog_noise.shaders` reads them with no `wgpu` and no GPU, only numpy, the package's one dependency:
+For a host that does not run WGSL, the package also ships the shader as naga translates it: HLSL (Shader Model 5.0 and 6.0), GLSL 4.30 (one file per entry point), SPIR-V and Metal Shading Language 2.1, with the lookup tables as raw float32 and a manifest of every binding. `hog_noise.shaders` reads them with no `wgpu` and no GPU, only numpy, the package's one dependency:
 
 ```python
 from hog_noise import shaders
@@ -100,7 +100,7 @@ glsl = shaders.source("glsl", "sample_points_3d")
 table = shaders.tables()  # what binding 1 holds
 ```
 
-What is proven on every push: each file is what the pinned naga writes from the current WGSL, and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val). All three also run, in hosts written from the shaders' README alone, and pass every noise and warp hog case within the wgpu rung's tolerance, but the slope-damped ones, which wait for the GPU to have the fractal: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back. Metal is not shipped. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
+What is proven on every push: each file is what the pinned naga writes from the current WGSL (the Metal through HogNoise's MSL emitter over naga's library, since naga's command line cannot bind it), and each compiles or validates in its own language's tools (FXC and DXC, glslang, spirv-val, Apple's `metal`). All four also run, in hosts written from the shaders' README alone, and pass every noise and warp hog case within the wgpu rung's tolerance, but the slope-damped ones, which wait for the GPU to have the fractal: the SPIR-V through wgpu on WARP, llvmpipe and Metal, the GLSL in OpenGL on llvmpipe, the HLSL on WARP through Direct3D 11 (FXC) and Direct3D 12 (DXC), and the SPIR-V in a Vulkan driver, Mesa's lavapipe, which consumes the shipped bytes where wgpu has naga read them back; and the Metal on the macOS runner's Apple Paravirtual device, through Apple's own compiler. The bindings, the dispatch and how to fill the uniforms are in [the shaders' README](packages/python/hog-noise/src/hog_noise/shaders/README.md).
 
 ## What's in it
 
@@ -131,7 +131,7 @@ So I ported it, with AI, in days to weeks rather than the weeks to months it wou
 ## Limits
 
 - 2D and 3D only: no 4D and no tileable noise yet. Gradients cover the smooth noises on the CPU only: not yet through a domain warp or a perturb, for cellular noise, PingPong, RigidMulti or the slope-damped fractal, or on the GPU. The slope-damped fractal itself is on the CPU only, and not under a domain warp, a perturb or over cellular noise.
-- The GPU rung is float32 and measured only at frequency 0.01 out to 4,096 units; far from the origin it drifts further, and that is a later stage of the roadmap. It is not benchmarked. One call takes at most what the device binds in one buffer (2 GiB on the RTX 5090 and WARP), and a larger one is refused, not split. The HLSL, GLSL and SPIR-V files run against the vectors only on CI's software adapters; there is no Metal file.
+- The GPU rung is float32 and measured only at frequency 0.01 out to 4,096 units; far from the origin it drifts further, and that is a later stage of the roadmap. It is not benchmarked. One call takes at most what the device binds in one buffer (2 GiB on the RTX 5090 and WARP), and a larger one is refused, not split. The HLSL, GLSL, SPIR-V and Metal files run against the vectors only on CI's software and virtual adapters, not on a hardware GPU.
 - Close to, not byte-identical with, the originals: the maths is float64 after the frequency multiply.
 - For now, if you need 4D, a node editor or raw C++ speed, [FastNoise2](https://github.com/Auburn/FastNoise2) is the one to use.
 

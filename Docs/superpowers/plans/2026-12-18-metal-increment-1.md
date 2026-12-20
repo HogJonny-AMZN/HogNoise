@@ -1,6 +1,6 @@
 # Metal, increment 1: the MSL emitter and `noise.metal`: the plan
 
-**Status:** Accepted 2026-12-18 by the owner's merge of [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125) (`1765c62`, 03:54 UTC), P1 to P7 as written; built by the builder session on `feat/metal-emitter`. Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
+**Status:** Accepted 2026-12-18 by the owner's merge of [PR #125](https://github.com/HogJonny-AMZN/HogNoise/pull/125) (`1765c62`, 03:54 UTC), P1 to P7 as written; built by the builder session and landed in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127) (`937b887`). Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
 the owner's merge of [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`, 02:18 UTC), S1 to S11.
 Its increment 1 is S1 to S7. The spec rests on [the design](../../design/2026-12-17-metal-shaders.md), Accepted
 2026-12-17 in [PR #123](https://github.com/HogJonny-AMZN/HogNoise/pull/123), MS1 to MS12. P1 to P7 below are
@@ -289,9 +289,13 @@ toolchain listed; the four tests failed on the stubs.
 
 ### Task 9: close-out
 
-- [ ] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
-  than skips. Record the tests stage's time.
-- [ ] Push only with the owner's go in your own session (P-35). Then check CI:
+- [x] Read the GPU holds file. Run `make check`, unpiped: every stage passes, and `test_rust_crate.py` passes rather
+  than skips. Record the tests stage's time. *(the full gate passed on the merge of main, `2d7e43e`; its times are in
+  [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127))*
+- [x] Push only with the owner's go in your own session (P-35). Then check CI: *(pushed with the owner's go in the
+  builder's session; the first `metal` run failed on `-Wunused-const-variable` for five constants no kernel reads,
+  and `metallib` then ran on the missing `.air`; `-Werror` stays with that one warning let through, and the chain stops
+  at its first failure; the next run passed in 29 s)*
   - `regenerate` passes with `noise.metal` in it, and its *Emit* log shows `check_msl`'s line naming naga 29.0.2.
     `cargo run -q` prints no build lines, so quote the step's time instead;
   - the `metal` job compiles and links all five entry points. Quote its toolchain step's two lines in the pull
@@ -300,10 +304,11 @@ toolchain listed; the four tests failed on the stubs.
   If the `metal` job warns under `-Werror`, read the warning before anything else. Then follow the spec's fourth open
   risk: naga's options, or `LANG_VERSION` and `METAL_STD` raised together. Dropping `-Werror` is a spec change, and
   goes to the coordinator.
-- [ ] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*: P2's signature,
+- [x] Tick this plan's steps with what each ran. Add the spec's new section *What the build found*: P2's signature,
   P5, P6, S1's `u8::try_from` sentence (Task 2), the toolchain the runner had, and anything else the build changed. Update the ticket's `State` and
-  *Where it stopped*, the handoff and the journal.
-- [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
+  *Where it stopped*, the handoff and the journal. *(this task's four were ticked when the ticket landed, on
+  2026-12-20)*
+- [x] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
   `tools/review_policy.py tier`. Message the coordinator with its link and anything the spec got wrong. Never merge.
   After the merge, clean up: the worktree, the local and remote branch, and a prune.
 
