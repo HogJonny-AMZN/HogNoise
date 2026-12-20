@@ -117,8 +117,10 @@ Ports go to the builder once the coordinator session has written their spec and 
 
 ## Open, and waiting on a person
 
-- **What is built next:** the ports and surveys Ready on the board, [Metal](../plan/board/2026-12-11-metal-shaders.md)
-  and [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) on *Now*,
+- **Metal's last increment**, the Metal host, waits for its review and the owner's merge in
+  [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129); its CI is green on Apple's paravirtual GPU, and the
+  merge lands [the Metal ticket](../plan/board/2026-12-11-metal-shaders.md).
+- **What is built next:** the ports and surveys Ready on the board, [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) on *Now*,
   [C#](../plan/board/2026-12-11-a-csharp-port.md) and [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next*; and
   whether to pull forward the Iceboxed [PyO3 rung](../plan/board/2026-12-11-rust-port-pyo3-rung.md) or
   [Rust GPU host](../plan/board/2026-12-11-rust-gpu-host.md).

@@ -1,6 +1,6 @@
 # Metal, increment 2: the Metal host: the plan
 
-**Status:** Proposed 2026-12-18. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
+**Status:** Accepted 2026-12-18 by the owner's merge of [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126) (`65c79b7`, 16:11 UTC), P1 to P7 as written; built by the builder session on `feat/metal-host`, [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129). Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
 the owner's merge of [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`), S1 to S11. Its
 increment 2 is S8 to S11. The spec rests on [the design](../../design/2026-12-17-metal-shaders.md), MS8 and MS9.
 [Increment 1's plan](2026-12-18-metal-increment-1.md) was accepted by
@@ -73,7 +73,9 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
 
 ### Task 1: `hog_noise_tools.hosts.metal` and its tests on every system (S9, S10's first five)
 
-- [ ] `tests/hosts/test_metal.py` first, the five tests S10 lists for every system:
+**Built** in `ded3741`: the five failed on the module's absence, then passed; the unknown-host test failed once `metal` joined `HOSTS` and passed on `no-such-host`. `test_metal.py`'s four macOS tests landed in the same commit, skipping here.
+
+- [x] `tests/hosts/test_metal.py` first, the five tests S10 lists for every system:
   1. With `metal.sys.platform` set to `"linux"`, `harness()` raises `HostUnavailable` matching `Metal needs macOS`.
   2. With the platform `"darwin"` and `EXE` in an empty `tmp_path`, it raises matching `not built: run .*build\.sh`.
   3. With the platform `"darwin"`, a harness older than `SOURCE` or `FRAMES` raises matching
@@ -85,7 +87,7 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
      and `error: expected ';'` on stderr, `compile_metallib` raises `RuntimeError` carrying that text, and not
      `HostUnavailable`.
   - Against a stub `metal.py` whose functions return without raising, all five must fail on their `pytest.raises`.
-- [ ] `metal.py` as S9 says:
+- [x] `metal.py` as S9 says:
   - `harness()` checks `sys.platform != "darwin"` first, then calls `built(EXE, (SOURCE, FRAMES), HARNESS_DIR /
     "build.sh")`.
   - `compile_metallib` writes `source` LF to `noise.metal` in a `tempfile.TemporaryDirectory(prefix="hog-noise-metal-")`,
@@ -94,20 +96,22 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
     and an exit 0 with no output file, each a `RuntimeError`.
   - `open_host()` calls `harness()` first, so a missing harness skips before the compile. Then it logs, compiles
     `verified("metal")` and returns the `Harness` S9 gives.
-- [ ] `HOSTS` gains `"metal": "hog_noise_tools.hosts.metal"`. `verified` needs no change: it returns text for
+- [x] `HOSTS` gains `"metal": "hog_noise_tools.hosts.metal"`. `verified` needs no change: it returns text for
   every language but `spirv`.
-- [ ] `test_shared.py`'s `test_an_unknown_host_is_refused_naming_the_known_ones` (73) uses `"metal"` as its unknown
+- [x] `test_shared.py`'s `test_an_unknown_host_is_refused_naming_the_known_ones` (73) uses `"metal"` as its unknown
   host, so it breaks when `metal` joins `HOSTS`. It takes `"no-such-host"`, and its match becomes
   `glsl, hlsl-d3d11, hlsl-d3d12, metal, spirv-naga, spirv-vulkan`, the sorted list `open_host` names
   (`hosts/__init__.py` 155). Seen to fail once `HOSTS` has `metal`, then pass.
-- [ ] `test_frames.py`'s `HARNESSES` gains `"metal": (metal, "metal")` and `OPENERS` gains `"metal": metal.open_host`
+- [x] `test_frames.py`'s `HARNESSES` gains `"metal": (metal, "metal")` and `OPENERS` gains `"metal": metal.open_host`
   (P7). Here they skip with the harness unavailable.
-- [ ] `uv run pytest apps/hog-noise-tools/tests/hosts -q`: the five pass, and `test_hosts.py`'s and `test_frames.py`'s
+- [x] `uv run pytest apps/hog-noise-tools/tests/hosts -q`: the five pass, and `test_hosts.py`'s and `test_frames.py`'s
   `metal` cases skip here with `metal: Metal needs macOS`, and do not fail.
 
 ### Task 2: the harness and its macOS tests (S8, S10's macOS four, P2 to P5)
 
-- [ ] `test_metal.py` gains the four macOS tests S10 lists, each with the `built` fixture, which skips where the
+**Built** in `ab7ae70` (the stub, `build.sh`, `.gitignore`) and `f869a08` (the real harness). The harness makes every buffer before the command buffer and its encoder, so a failed allocation never leaves an encoder open, and throws only after its autorelease pool has drained.
+
+- [x] `test_metal.py` gains the four macOS tests S10 lists, each with the `built` fixture, which skips where the
   harness is unavailable:
   1. `[b"abc"] * 5` as the programs raises `RuntimeError` matching `newLibraryWithData \(sample_points_3d\) failed`.
   2. P5's library, five times, raises `RuntimeError` matching
@@ -116,7 +120,7 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
   4. `open_host()`, then `close()`: the process's `returncode` is 0.
   - Here they skip, which proves nothing. Each is seen to fail on the macOS job, against the stub harness of the next
     step, before it passes (Task 4).
-- [ ] `metal_host.mm` as S8 says, under ARC, written from the README and `frames.h` alone. Each item is S8's:
+- [x] `metal_host.mm` as S8 says, under ARC, written from the README and `frames.h` alone. Each item is S8's:
   - `open_backend` refuses any API but `metal`.
   - The constructor takes `MTLCreateSystemDefaultDevice()`, throws `frames::Unavailable("no Metal device")` when it
     is nil, and sets `target` to `<device.name> (Metal)`.
@@ -136,9 +140,9 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
     commits and waits, checks `status == MTLCommandBufferStatusError`, and copies `OUT` into the reply's vector.
   - What the kernels read was read from the trial output for the plan: `sample_points_2d` and `warp_points_2d` bind
     2 and 3, `sample_grid` binds neither the axes nor anything at 2 to 4, and every kernel has `_buffer_sizes` at 7.
-- [ ] `build.sh` with S8's line, and `.gitignore` gains `apps/hog-noise-tools/hosts/metal/metal_host` beside
+- [x] `build.sh` with S8's line, and `.gitignore` gains `apps/hog-noise-tools/hosts/metal/metal_host` beside
   `vulkan_host`.
-- [ ] **The stub, for the first CI run.** For the macOS tests to be seen to fail, the first push carries a
+- [x] **The stub, for the first CI run.** For the macOS tests to be seen to fail, the first push carries a
   `metal_host.mm` that opens the device and sets `target` as the real one does, and whose `load` checks nothing and
   whose `run` returns `n * width` zeros. Their parameters are left unnamed, since `-Wextra -Werror` refuses an unused
   one. Against it, on the `metal` job:
@@ -150,7 +154,9 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
 
 ### Task 3: the hosts workflow's `metal` job (S10)
 
-- [ ] `hosts.yml` gains a `metal` job, `name: Metal on Apple's paravirtual GPU (macOS)`, `runs-on: macos-latest`,
+**Built** in `ab7ae70`, with `timeout-minutes: 20` on the job.
+
+- [x] `hosts.yml` gains a `metal` job, `name: Metal on Apple's paravirtual GPU (macOS)`, `runs-on: macos-latest`,
   with S10's five steps:
   1. checkout, and `actions/setup-python@v7` with `python-version: "3.13"`;
   2. the same three-line `pip install` as `spirv-vulkan`'s *Install*;
@@ -158,27 +164,29 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
   4. *Build the harness*, `sh apps/hog-noise-tools/hosts/metal/build.sh`;
   5. *Test*, with `HOG_NOISE_REQUIRE_HOST: metal` and `HOG_NOISE_HOST_TARGET: Apple Paravirtual device`, running
      `pytest apps/hog-noise-tools/tests/hosts -rA -n 0`.
-- [ ] The header comment names Metal among the hosts only this file builds (P6). `tests.yml` does not change: its
+- [x] The header comment names Metal among the hosts only this file builds (P6). `tests.yml` does not change: its
   macOS leg requires `spirv-naga` alone, and `metal` skips there, unbuilt.
 
 ### Task 4: the CI runs
 
-- [ ] Read the GPU holds file. Run `make check`, unpiped: every stage passes, `test_metal.py`'s first five pass, and
+**Ran** on [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129): the stub at `e4cfaf5` (hosts run 50560682539: 4 failed, 89 passed, 84 skipped, the plan's four, with `test_frames.py`'s 18 `metal` cases passing on zeros), the real harness at `f869a08` (run 50564847123: 93 passed, 84 skipped, on `Apple Paravirtual device (Metal)`), and the mutation at `1eb76a6` (run 50565979173: 1 failed, the dispatch past 65,535 workgroups, `AssertionError: np.float64(0.3584766685962677)` at `test_hosts.py:114`), reverted in `cce6ac9`. `newLibraryWithData` loaded the offline `metallib` at once, so the fallback step did not arise.
+
+- [x] Read the GPU holds file. Run `make check`, unpiped: every stage passes, `test_metal.py`'s first five pass, and
   the macOS tests and `metal` host cases skip here with their reasons.
-- [ ] With the owner's go, push with the stub harness (Task 2). On the `metal` job the harness builds, exactly the
+- [x] With the owner's go, push with the stub harness (Task 2). On the `metal` job the harness builds, exactly the
   tests Task 2's stub step lists fail, and the rest pass. Quote the failures in the pull request.
-- [ ] Push the real harness. The `metal` job passes, and `-rA` shows the six `test_hosts.py` checks for `metal`
+- [x] Push the real harness. The `metal` job passes, and `-rA` shows the six `test_hosts.py` checks for `metal`
   passed, none skipped: the hog set within `vectors/tolerance/wgpu.json`, the seed and 0.9 rules, the target, the
   power-of-two grid, and the dispatch past 65,535 workgroups. `test_spirv_naga_is_the_wgpu_rung_bit_for_bit[metal]`
   skips, as it does for every host but `spirv-naga`. `test_frames.py`'s `metal` cases and every `test_metal.py` case passes.
   Quote the job's target line and its pass count.
-- [ ] **If `newLibraryWithData` fails on the real `metallib`** (the spec's second open risk): read Metal's message
+- [x] **If `newLibraryWithData` fails on the real `metallib`** (the spec's second open risk): read Metal's message
   first.
   - If it names the library's deployment target or OS version, the fix is a `-mmacosx-version-min` on increment 1's
     `metal_commands`, set to the runner's macOS. That changes S5, so tell the coordinator before making it.
   - Otherwise, `newLibraryWithSource` is the spec's fallback, and that is a change to the spec too. Tell the
     coordinator before making it.
-- [ ] **The mutation.** On the macOS job, once it passes: in `run`, dispatch `r.gy - 1` rows of threadgroups when
+- [x] **The mutation.** On the macOS job, once it passes: in `run`, dispatch `r.gy - 1` rows of threadgroups when
   `r.gy > 1`. `test_a_dispatch_past_65535_workgroups_reaches_its_last_points` must fail, since the 64 points it reads
   are the second row's, and so does any other request past 65,535 workgroups. (`r.gx - 1` would not do: in that
   test it leaves row 0's last 64 points unwritten, which the test does not read.) Quote the count, revert by editing the line back, and
@@ -188,20 +196,22 @@ As the spec's *The files* says, increment 2's rows, with these names fixed here 
 
 ### Task 5: the documents (S11, P6)
 
-- [ ] The shaders' README, as S11 says: *What is proven* gains the `noise.metal` row, and its last paragraph says that
+**Built** in `4b496b6`; the docs stage passes.
+
+- [x] The shaders' README, as S11 says: *What is proven* gains the `noise.metal` row, and its last paragraph says that
   the Metal harness opens the runner's paravirtual device alone.
-- [ ] The glossary's *Host harness* row lists `metal` among the built hosts, and drops "is designed".
-- [ ] The tools' `README.md` host table gains `metal`: `noise.metal`, compiled by Apple's `metal` and `metallib`, in
+- [x] The glossary's *Host harness* row lists `metal` among the built hosts, and drops "is designed".
+- [x] The tools' `README.md` host table gains `metal`: `noise.metal`, compiled by Apple's `metal` and `metallib`, in
   `hosts/metal/metal_host` on the default Metal device. It needs macOS, Xcode's Metal toolchain, and the harness built:
   `sh apps/hog-noise-tools/hosts/metal/build.sh` (clang++).
-- [ ] `testing-project.md` gains the `metal` job's bullet beside `spirv-vulkan`'s (P6).
-- [ ] `uv run python tools/check.py --only docs` passes.
+- [x] `testing-project.md` gains the `metal` job's bullet beside `spirv-vulkan`'s (P6).
+- [x] `uv run python tools/check.py --only docs` passes.
 
 ### Task 6: close-out
 
-- [ ] Tick this plan's steps with what each ran. Add to the spec's *What the build found*: the CI round trips, the
+- [x] Tick this plan's steps with what each ran. Add to the spec's *What the build found*: the CI round trips, the
   runner's macOS and Xcode, and anything else the build changed.
-- [ ] The ticket lands with this increment: its `State` is Done once the pull request merges. The ticket's *Where it
+- [x] The ticket lands with this increment: its `State` is Done once the pull request merges. The ticket's *Where it
   stopped*, the handoff's *What is built next* and the journal are updated.
 - [ ] Open the pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md), its tier from
   `tools/review_policy.py tier`. Message the coordinator with its link and anything the spec got wrong. Never merge.
