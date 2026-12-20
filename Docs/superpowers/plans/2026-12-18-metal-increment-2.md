@@ -1,6 +1,6 @@
 # Metal, increment 2: the Metal host: the plan
 
-**Status:** Accepted 2026-12-18 by the owner's merge of [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126) (`65c79b7`, 16:11 UTC), P1 to P7 as written; built by the builder session on `feat/metal-host`, [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129). Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
+**Status:** Accepted 2026-12-18 by the owner's merge of [PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126) (`65c79b7`, 16:11 UTC), P1 to P7 as written; built by the builder session and landed in [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129) (`f5c92a7`). Proposed the same day. Written from [the spec](../specs/2026-12-17-metal-shaders.md), Accepted 2026-12-18 by
 the owner's merge of [PR #124](https://github.com/HogJonny-AMZN/HogNoise/pull/124) (`4fe2522`), S1 to S11. Its
 increment 2 is S8 to S11. The spec rests on [the design](../../design/2026-12-17-metal-shaders.md), MS8 and MS9.
 [Increment 1's plan](2026-12-18-metal-increment-1.md) was accepted by

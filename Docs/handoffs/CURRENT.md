@@ -3,11 +3,11 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-12-18 (UTC): **Metal's increment 1 is built**, the MSL emitter and `noise.metal`, on
-`feat/metal-emitter`: its deliberate review and full gate passed, in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), waiting for the
-owner's review; increment 2, the Metal host, has its plan Accepted in
-[PR #126](https://github.com/HogJonny-AMZN/HogNoise/pull/126) and is built after increment 1 lands. ai-first-template 0.17.0 was taken in [PR #120](https://github.com/HogJonny-AMZN/HogNoise/pull/120),
-and the C interface landed in [PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119). The story is in
+**Last updated:** 2026-12-20 (UTC): **Metal has landed**: the MSL emitter and `noise.metal` in
+[PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), and the Metal host on Apple's paravirtual GPU in
+[PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129). Nothing is in flight; what is built next is the owner's
+call. The repository carries its first template override, on the live-layers test
+([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
 [../journal/](../journal/README.md) and `git log`.
 
 A new session reads this, then [../plan/BOARD.md](../plan/BOARD.md) (gates first), then the newest file in
@@ -25,8 +25,10 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   numpy. [README.md](../../README.md) is the public story; [PROVENANCE.md](../../PROVENANCE.md) is where it came from.
 - **Published** at [https://github.com/HogJonny-AMZN/HogNoise](https://github.com/HogJonny-AMZN/HogNoise), a fresh
   public history; the filtered history stays on the private local branches `main`, `stage2/stand-alone` and
-  `stage3/publish-ready`, never pushed. On `ai-first-template` 0.17.0 with no overrides
-  ([ADR-001](../decisions/ADR-001-adopt-the-framework.md)). Gate G2 is closed: the
+  `stage3/publish-ready`, never pushed. On `ai-first-template` 0.17.0
+  ([ADR-001](../decisions/ADR-001-adopt-the-framework.md)) with one override in `framework.toml`: the live-layers test in
+  `tests/test_boundaries.py` leaves cargo's `target/` out of its copy, until a release carries
+  [ai-first-template#649](https://github.com/HogJonny-AMZN/ai-first-template/issues/649). Gate G2 is closed: the
   [north-star roadmap](../design/2026-11-01-north-star-roadmap.md) is Accepted.
 - **The GPU rung:** every feature on wgpu in WGSL ([PR #22](https://github.com/HogJonny-AMZN/HogNoise/pull/22)); HLSL,
   GLSL and SPIR-V emitted by naga ([PR #34](https://github.com/HogJonny-AMZN/HogNoise/pull/34)) and run against the
@@ -34,8 +36,9 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   [PR #65](https://github.com/HogJonny-AMZN/HogNoise/pull/65)); tolerances from fresh samples
   ([PR #58](https://github.com/HogJonny-AMZN/HogNoise/pull/58)); the buffer limit refused in the caller's terms
   ([PR #61](https://github.com/HogJonny-AMZN/HogNoise/pull/61)). Metal, `noise.metal`, written by the MSL emitter
-  `packages/rust/hog-noise-msl` and compiled in Apple's `metal` on every push, is built on
-  `feat/metal-emitter`, in review in [PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127); no Metal host runs it yet (increment 2, its plan Accepted).
+  `packages/rust/hog-noise-msl` and compiled in Apple's `metal` on every push
+  ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127)), runs against the vectors on Apple's paravirtual GPU
+  in an Objective-C++ host ([PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 - **The DCC hosts:** [the matrix](../standards/compatibility-matrix-project.md) ([PR #57](https://github.com/HogJonny-AMZN/HogNoise/pull/57)).
 - **Derivatives:** the gradient call ([PR #71](https://github.com/HogJonny-AMZN/HogNoise/pull/71)) and the slope-damped
   fractal ([PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78)).
@@ -117,9 +120,6 @@ Ports go to the builder once the coordinator session has written their spec and 
 
 ## Open, and waiting on a person
 
-- **Metal's last increment**, the Metal host, waits for its review and the owner's merge in
-  [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129); its CI is green on Apple's paravirtual GPU, and the
-  merge lands [the Metal ticket](../plan/board/2026-12-11-metal-shaders.md).
 - **What is built next:** the ports and surveys Ready on the board, [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) on *Now*,
   [C#](../plan/board/2026-12-11-a-csharp-port.md) and [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next*; and
   whether to pull forward the Iceboxed [PyO3 rung](../plan/board/2026-12-11-rust-port-pyo3-rung.md) or
