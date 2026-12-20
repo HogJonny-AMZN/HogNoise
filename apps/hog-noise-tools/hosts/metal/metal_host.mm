@@ -4,8 +4,10 @@
 //
 // The frames, the refusals and the loop are frames.h's, shared with the HLSL and Vulkan harnesses; this file is the
 // one back end. Each init frame's program is the metallib itself, once per entry point, and the pipeline names its
-// function. Every buffer is shared storage. Binding 7 is the MSL emitter's sizes buffer: four uint32, the byte lengths
-// of the buffers at 2, 3, 4 and 5, 0 for one not bound. Built by build.sh (clang++, ARC); the binary is gitignored.
+// function by the entry point's own name: the README takes the names from manifest.json's msl.entry_points, which
+// hog-noise's test_shaders.py holds to the identity map, so a renamed kernel fails there first. Every buffer is
+// shared storage. Binding 7 is the MSL emitter's sizes buffer: four uint32, the byte lengths of the buffers at 2, 3, 4
+// and 5, 0 for one not bound. Built by build.sh (clang++, ARC); the binary is gitignored.
 //
 // load and run each hold an autorelease pool, since frames::serve's loop is C++ with none and the command buffer and
 // its encoder are autoreleased with their buffers. A C++ exception thrown through @autoreleasepool skips its pop, so

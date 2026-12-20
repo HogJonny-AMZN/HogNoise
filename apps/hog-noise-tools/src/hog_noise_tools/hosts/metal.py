@@ -67,19 +67,18 @@ def compile_metallib(source: str) -> bytes:
         src = Path(tmp) / shaders.file_name("metal")
         src.write_text(source, encoding="utf-8", newline="\n")
         air, lib = Path(tmp) / "noise.air", Path(tmp) / "noise.metallib"
-        for cmd, out in zip(
-            compile_shaders.metal_commands(xcrun, str(src), str(air), str(lib)), (air, lib), strict=True
-        ):
-            tool = cmd[3]
+        commands = compile_shaders.metal_commands(xcrun, str(src), str(air), str(lib))
+        for cmd, out, tool in zip(commands, (air, lib), ("metal", "metallib"), strict=True):
             try:
                 done = subprocess.run(cmd, capture_output=True, text=True, timeout=compile_shaders.TIMEOUT)
             except subprocess.TimeoutExpired as e:
                 raise RuntimeError(f"{tool} did not finish within {compile_shaders.TIMEOUT} s") from e
             said = (done.stdout + done.stderr).strip()
+            tail = f": {said}" if said else ""
             if done.returncode != 0:
-                raise RuntimeError(f"{tool} refused {src.name}: {said}")
+                raise RuntimeError(f"{tool} refused {src.name}{tail}")
             if not out.is_file():
-                raise RuntimeError(f"{tool} exited 0 and wrote no {out.name}: {said}")
+                raise RuntimeError(f"{tool} exited 0 and wrote no {out.name}{tail}")
         program = lib.read_bytes()
     _LOGGER.info(f"metal: {xcrun} compiled and linked {len(program)} bytes")
     return program

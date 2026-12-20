@@ -62,6 +62,40 @@ def test_a_compile_that_fails_is_an_error_not_a_skip(monkeypatch):
     assert not isinstance(caught.value, HostUnavailable)
 
 
+def test_a_failed_metal_call_skips_metallib(monkeypatch):
+    """Apple's two calls are a chain: metallib on an .air never written would fail a second time for one fault."""
+    monkeypatch.setattr(metal.compile_shaders, "metal_tool", lambda: "/bin/xcrun")
+    ran = []
+
+    def run(argv, **kwargs):
+        ran.append(argv[3])
+        return subprocess.CompletedProcess(argv, 1, "", "error: expected ';'")
+
+    monkeypatch.setattr(metal.subprocess, "run", run)
+    with pytest.raises(RuntimeError, match="metal refused"):
+        metal.compile_metallib("kernel void k() {")
+    assert ran == ["metal"]
+
+
+def test_a_compiler_that_exits_0_and_writes_nothing_is_an_error(monkeypatch):
+    monkeypatch.setattr(metal.compile_shaders, "metal_tool", lambda: "/bin/xcrun")
+    monkeypatch.setattr(metal.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, "", ""))
+    with pytest.raises(RuntimeError, match=r"metal exited 0 and wrote no noise\.air$") as caught:
+        metal.compile_metallib("kernel void k() {}")
+    assert not isinstance(caught.value, HostUnavailable)
+
+
+def test_a_compiler_past_its_timeout_is_an_error_naming_it(monkeypatch):
+    def too_slow(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+
+    monkeypatch.setattr(metal.compile_shaders, "metal_tool", lambda: "/bin/xcrun")
+    monkeypatch.setattr(metal.subprocess, "run", too_slow)
+    with pytest.raises(RuntimeError, match=f"metal did not finish within {metal.compile_shaders.TIMEOUT} s") as caught:
+        metal.compile_metallib("kernel void k() {}")
+    assert not isinstance(caught.value, HostUnavailable)
+
+
 @pytest.fixture
 def built():
     try:
@@ -89,6 +123,19 @@ def test_a_library_without_the_named_function_is_an_error_naming_it(built):
     except HostUnavailable as e:
         pytest.skip(f"metal: {e}")
     with pytest.raises(RuntimeError, match=r"newFunctionWithName \(sample_grid\): no such function"):
+        _harness(built, [lib] * len(shaders.ENTRY_POINTS))
+
+
+def test_a_pipeline_that_allows_fewer_than_64_threads_is_refused_naming_it(built):
+    """P3's negative control: sample_points_3d capped at 32 threads per threadgroup, below the README's 64."""
+    source = verified("metal")
+    kernel = "kernel void sample_points_3d("
+    assert source.count(kernel) == 1, "noise.metal has no one sample_points_3d kernel to cap"
+    try:
+        lib = metal.compile_metallib(source.replace(kernel, "[[max_total_threads_per_threadgroup(32)]] " + kernel))
+    except HostUnavailable as e:
+        pytest.skip(f"metal: {e}")
+    with pytest.raises(RuntimeError, match=r"sample_points_3d allows \d+ threads per threadgroup, not 64"):
         _harness(built, [lib] * len(shaders.ENTRY_POINTS))
 
 
