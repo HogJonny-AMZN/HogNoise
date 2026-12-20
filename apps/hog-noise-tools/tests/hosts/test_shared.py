@@ -71,8 +71,8 @@ def test_with_no_target_named_the_host_is_not_checked():
 
 
 def test_an_unknown_host_is_refused_naming_the_known_ones():
-    with pytest.raises(ValueError, match="glsl, hlsl-d3d11, hlsl-d3d12, spirv-naga"):
-        hosts.open_host("metal")
+    with pytest.raises(ValueError, match="glsl, hlsl-d3d11, hlsl-d3d12, metal, spirv-naga, spirv-vulkan"):
+        hosts.open_host("no-such-host")
 
 
 def test_the_sampler_packs_the_uniforms_and_runs_each_entry_point():

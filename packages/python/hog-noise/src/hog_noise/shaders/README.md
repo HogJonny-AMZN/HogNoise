@@ -123,7 +123,7 @@ because the shaders' fractal loops end in a bare `else` that runs it. The numba 
 ## What is proven, and what is not
 
 Proven on every push: each file is what the pinned naga, or the MSL emitter built from it, writes from the current
-`noise.wgsl`, and each compiles or validates in its own language's tools. naga's three also run, each in a host
+`noise.wgsl`, and each compiles or validates in its own language's tools. naga's three and `noise.metal` also run, each in a host
 written from this page alone (`hog_noise_tools.hosts` in `apps/hog-noise-tools`), and pass every hog case of the
 [reference vectors](https://github.com/HogJonny-AMZN/HogNoise/tree/main/vectors) within the wgpu rung's tolerance,
 `vectors/tolerance/wgpu.json`, unmodified, but the slope-damped cases, which every GPU run leaves out until stage 5
@@ -135,8 +135,7 @@ written from this page alone (`hog_noise_tools.hosts` in `apps/hog-noise-tools`)
 | `noise.spv` | a Vulkan driver, given the bytes: `vkCreateShaderModule`, one compute pipeline per entry point, in a C++ harness | Mesa lavapipe, Vulkan's CPU device |
 | `noise.<entry_point>.comp` | moderngl, OpenGL 4.3 | Mesa llvmpipe through EGL |
 | `noise.hlsl` | FXC `cs_5_0` on D3D11, and DXC `cs_6_0` on D3D12, in a C++ harness | WARP |
-
-`noise.metal` compiles in Apple's `metal` and links in `metallib` on every push.
+| `noise.metal` | Apple's `metal` and `metallib`, loaded with `newLibraryWithData`, in an Objective-C++ harness | Apple's paravirtual GPU |
 
 On D3D12, Vulkan and OpenGL, `noise.spv` through naga gives the wgpu rung's output bit for bit. On Metal it does not:
 `sample_points_3d` differs by up to 3.58e-7 (2026-11-23), within the tolerance.
@@ -146,5 +145,6 @@ range exactly the output (the shader bounds every invocation by `arrayLength` on
 uses `SPV_KHR_storage_buffer_storage_class`, core in Vulkan 1.1. Between the dispatch and reading binding 5 on the
 host, a pipeline barrier from the shader's writes to the host's read makes them visible.
 
-Not proven on a hardware GPU: the HLSL harness opens WARP alone, the Vulkan harness a CPU device alone, and the hosts'
+Not proven on a hardware GPU: the HLSL harness opens WARP alone, the Vulkan harness a CPU device alone, the Metal
+harness the runner's paravirtual device alone, and the hosts'
 claims rest on CI's software adapters.

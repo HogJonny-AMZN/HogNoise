@@ -40,6 +40,7 @@ HOSTS = {
     "glsl": "hog_noise_tools.hosts.glsl",
     "hlsl-d3d11": "hog_noise_tools.hosts.hlsl:open_d3d11",
     "hlsl-d3d12": "hog_noise_tools.hosts.hlsl:open_d3d12",
+    "metal": "hog_noise_tools.hosts.metal",
     "spirv-naga": "hog_noise_tools.hosts.spirv_naga",
     "spirv-vulkan": "hog_noise_tools.hosts.vulkan",
 }

@@ -28,10 +28,11 @@ the domain-warp vectors the FastNoiseLite binding does not expose.
 | `glsl` | the five `noise.<entry_point>.comp` in moderngl | the `hosts` group and an OpenGL 4.3 context |
 | `hlsl-d3d11`, `hlsl-d3d12` | `noise.hlsl`, compiled by FXC `cs_5_0` or DXC `cs_6_0`, in `hosts/hlsl/hlsl_host.exe` on WARP | Windows, the Windows SDK, and the harness built: `cmd /c apps\hog-noise-tools\hosts\hlsl\build.bat` (Visual Studio's C++ tools) |
 | `spirv-vulkan` | `noise.spv`, given to a Vulkan driver, in `hosts/vulkan/vulkan_host` on the first CPU device (lavapipe) | Linux, `libvulkan-dev` and `mesa-vulkan-drivers`, and the harness built: `sh apps/hog-noise-tools/hosts/vulkan/build.sh` (g++) |
+| `metal` | `noise.metal`, compiled by Apple's `metal` and `metallib`, in `hosts/metal/metal_host` on the default Metal device | macOS, Xcode's Metal toolchain, and the harness built: `sh apps/hog-noise-tools/hosts/metal/build.sh` (clang++) |
 
-`uv run --group gpu --group hosts pytest apps/hog-noise-tools/tests/hosts` runs them all. The two C++ harnesses share
-their frames, refusals and loop (`hosts/frames.h`), and Python drives both the same way (`hosts.harness`). Neither is
-built by the tests: unbuilt, or older than its source or `frames.h`, its hosts skip naming its build script. A host that is missing skips
+`uv run --group gpu --group hosts pytest apps/hog-noise-tools/tests/hosts` runs them all. The three compiled harnesses (C++ for HLSL
+and Vulkan, Objective-C++ for Metal) share their frames, refusals and loop (`hosts/frames.h`), and Python drives them
+the same way (`hosts.harness`). None is built by the tests: unbuilt, or older than its source or `frames.h`, its hosts skip naming its build script. A host that is missing skips
 with the reason, unless `HOG_NOISE_REQUIRE_HOST` names it (a comma-separated list), which makes the skip a failure.
 `HOG_NOISE_HOST_TARGET` is part of the adapter or renderer a host must run on; unset, the target is logged and not
 asserted. `HOG_NOISE_GL_BACKEND` names moderngl's context back end; unset, it is `egl` on Linux and the default

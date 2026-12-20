@@ -492,6 +492,32 @@ each recorded where it was found:
   each skip logged; HLSL's twenty calls are independent and each still runs.
 - **The README's *What is proven*** said "All three also run"; with `noise.metal` beside them, it says naga's three.
 
+Increment 2's build ([PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)) held to S8 to S11 but for these:
+
+- **Three CI round trips, each planned:** the stub, the real harness, and the mutation with its revert. The real
+  harness passed on its first run. The runner was `macos-26-arm64` (`20261215.0569.1`), with Apple metal 32023.883,
+  and its device `Apple Paravirtual device`.
+- **Neither Metal risk bit.** `newLibraryWithData` loaded the offline `metallib` with no deployment-target trouble, so
+  `newLibraryWithSource` was not needed; and `metal`'s default fast math kept every hog case within
+  `vectors/tolerance/wgpu.json`. The harness compiled clean under `-Werror`.
+- **The plan's list of stub outcomes left out `test_frames.py`'s `metal` cases**, which pass on the stub: they check
+  refusals and shapes, not values. The stub's run failed the plan's four and nothing else.
+- **`test_spirv_naga_is_the_wgpu_rung_bit_for_bit` has no `metal` row.** It is `spirv-naga`'s alone, not parametrized
+  over the hosts, so the plan's "skips" was wrong.
+- **A finished command buffer is the success test.** The harness refuses any status but `Completed` after
+  `waitUntilCompleted`, not only `Error`, so a buffer that ends some other way is never read as output.
+- **Every buffer is made before the command buffer and its encoder.** A failed allocation then never leaves an
+  encoder open without `endEncoding`. Each `@autoreleasepool` catches inside and throws after the pool drains, so no
+  exception crosses it.
+- **The `metal` job's limit is 20 minutes**, where S10 set none: the toolchain download and a stalled device cannot hold
+  a macOS runner.
+- **`test_metal.py`'s four macOS tests landed with the first five**, in the module's commit, skipping off macOS, where
+  the plan put them with the harness.
+- **The deliberate review added four tests beyond S10's nine.** On every system: `compile_metallib`'s timeout, its exit 0
+  with no output, and the chain that skips `metallib` after a failed `metal`. On macOS: P3's negative control,
+  `sample_points_3d` capped by `[[max_total_threads_per_threadgroup(32)]]` and refused naming it, which passed on the
+  runner. The module's missing-toolchain message is the compile gate's own `METAL_TOOLCHAIN`.
+
 ## Acceptance
 
 Increment 1 is done when all of the following hold:
