@@ -16,9 +16,9 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `docs/csharp-design`, not pushed
+- **Line:** `docs/csharp-design`, pushed
 - **Half-built:** nothing: the design is written, Proposed, with the builder check's findings and the toolchain trial's in it
-- **Next:** the owner's lock, then the spec and `csharp.md`
+- **Next:** the owner's lock in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131), then the spec and `csharp.md`
 
 ## Activity log
 
