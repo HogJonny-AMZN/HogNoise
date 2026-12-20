@@ -129,7 +129,7 @@ struct Metal : frames::Backend {
                 [enc setBuffer:out offset:0 atIndex:5];
                 if (grid != nil) [enc setBuffer:grid offset:0 atIndex:6];
                 [enc setBuffer:lengths offset:0 atIndex:7];
-                [enc dispatchThreadgroups:MTLSizeMake(r.gx, r.gy > 1 ? r.gy - 1 : r.gy, 1)
+                [enc dispatchThreadgroups:MTLSizeMake(r.gx, r.gy, 1)
                     threadsPerThreadgroup:MTLSizeMake(kWorkgroup, 1, 1)];
                 [enc endEncoding];
                 [cmd commit];
