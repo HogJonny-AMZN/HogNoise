@@ -41,3 +41,7 @@ packages/python/hog-noise/src/hog_noise/.emit-*/
 
 # The Rust workspace's build output (the Rust port's spec)
 /target/
+
+# The C# port's build output: dotnet's bin/ and obj/ hold a person's local paths (the C# port's spec, S7)
+packages/csharp/**/bin/
+packages/csharp/**/obj/

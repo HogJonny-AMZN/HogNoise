@@ -106,9 +106,20 @@ jobs:
           rustup toolchain install
           cargo --version
 
+      # The C# port's tests run inside the tests stage too (tests/test_csharp_port.py); HOG_NOISE_REQUIRE_DOTNET makes a
+      # missing dotnet fail here, and tests.yml's legs skip them. setup-dotnet installs global.json's SDK and caches
+      # NuGet's packages by the lock files (the C# port's spec, S6).
+      - name: .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+          cache: true
+          cache-dependency-path: packages/csharp/**/packages.lock.json
+
       - name: Tests
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"
+          HOG_NOISE_REQUIRE_DOTNET: "1"
         run: uv run pytest -q
 
       # How much of timeout-minutes the leg used, as a warning from 80% of it; it never fails the leg. The limit

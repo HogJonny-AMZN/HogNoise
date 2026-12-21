@@ -1,6 +1,7 @@
 # The C# port, increment 1: the library, its proof, and the smooth noises
 
-**Status:** Proposed 2026-12-21. Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md), Accepted 2026-12-21
+**Status:** Accepted 2026-12-21 by the owner's merge of [PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133)
+(`4e0c4a4`, 05:26 UTC). Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md), Accepted 2026-12-21
 by the owner's merge of [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132) (`09ff79d`, 04:22 UTC), S1 to S10
 as written. Its trial was probes, the decisive one a line-for-line C# `value2` matching its hog case bit for bit in Debug
 and Release (*The trial*). The build ticks each step as it lands.
@@ -78,7 +79,7 @@ The spec's *The library and its tests* lists every file and its job. This increm
 
 Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, S7 and S10; acceptance 1, 4 and 6.
 
-- [ ] Test first, `tests/test_csharp_port.py`, as `tests/test_rust_crate.py` is built (`REQUIRE_DOTNET`, a
+- [x] *(The 17 error-path tests failed on a stub returning nothing, `17 failed`; then 16 passed and the real run failed for the right reason, `dotnet restore HogNoise.sln --locked-mode exited 1`, no solution yet.)* Test first, `tests/test_csharp_port.py`, as `tests/test_rust_crate.py` is built (`REQUIRE_DOTNET`, a
   `run_the_library(root)` and a fake `subprocess.run`): the error paths the spec's *The gate* lists, each its own test
   and each seen to fail on a stub, `uv run pytest tests/test_csharp_port.py`:
   - a nonzero exit fails naming the command and its output;
@@ -88,19 +89,19 @@ Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, 
     job, unset with no `dotnet` skips, any other value (`yes`) fails naming the value;
   - a restore failing with `NU1301` skips with NuGet's message where `dotnet` is not required, and fails where it is;
     a restore failing otherwise fails.
-- [ ] The structure tests in the same file, each seen to fail on a mutation of what it reads: the README; `LICENSE`
+- [x] *(Each helper with parametrised mutations; each real-file test seen to fail on its file mutated (the README moved, a byte on `NOTICE`, the BOM back on the solution, the switch `"0"`, a `Math.Min` in `src/`, `AnalysisLevel` lowered), each reverted by editing. The overflow check is the element form, `Condition` on `CheckForOverflowUnderflow` itself; the banned-math scan leaves `bin/` and `obj/` out, whose generated sources first made it pass.)* The structure tests in the same file, each seen to fail on a mutation of what it reads: the README; `LICENSE`
   and `NOTICE` equal the root's byte for byte; each property of `src/HogNoise.csproj` the spec's *The gate* names;
   no `AllowUnsafeBlocks`; `HogNoise.sln` with no BOM and LF; `ci.yml`'s `check` job's `setup-dotnet` step reading
   `global.json` and its tests step setting `HOG_NOISE_REQUIRE_DOTNET` to `"1"`. And the pattern: a function
   `banned_math(text) -> list[str]` over every `src/*.cs`, with its own parametrised test that it finds each of
   `Math.Min`, `Math.Max`, `Math.Clamp`, `Math.Pow` and `MathF` and nothing in a line that has none.
-- [ ] The files: `global.json`, `.editorconfig`, `HogNoise.sln` (written by `dotnet new sln` and `dotnet sln add`, then
+- [x] *(The one NUnit test is `Repository.Root`, seen to fail on a stub returning its start (`2 failed`). `dotnet sln add` wrote the BOM and CRLF, stripped by a script; `git ls-files --eol` shows every C# file `i/lf attr/text eol=lf`.)* The files: `global.json`, `.editorconfig`, `HogNoise.sln` (written by `dotnet new sln` and `dotnet sln add`, then
   saved without its BOM and with LF), `src/HogNoise.csproj` and `tests/HogNoise.Tests.csproj` with the spec's
   properties and versions, both `packages.lock.json` (from `dotnet restore`), `README.md` (a stub), `LICENSE` and
   `NOTICE` copied byte for byte; one NUnit test that passes. `.gitattributes`, `.gitignore`, `tests/test_boundaries.py`
   and `framework.toml`'s override reason as the spec's *The repository* says. The comment on ai-first-template#649 is
   not posted by the build: Task 10 hands its text to the coordinator.
-- [ ] `uv run pytest tests/test_csharp_port.py` passes with `dotnet` on `PATH`. Then prove the path bites: add an
+- [x] *(`59 passed in 11.40s`. Planted: `Failed: dotnet test HogNoise.sln -c Debug --no-build exited 1:` ... `Failed PlantedFailure` ... `planted failure`; removed, `1 passed`.)* `uv run pytest tests/test_csharp_port.py` passes with `dotnet` on `PATH`. Then prove the path bites: add an
   `Assert.Fail("planted failure")` test, see the gate test fail with `dotnet test` naming it, and remove it.
 - [ ] `ci.yml`: the spec's *CI* step and env. `make check` passes; note the tests stage's time against the last full
   gate's (the spec's risk about time).
