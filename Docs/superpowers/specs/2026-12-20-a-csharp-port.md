@@ -315,6 +315,32 @@ when the one before it has landed.
 3. **HogNoise's own**: the gradients (`SamplePointsWithGradient(2D)`) and the slope-damped fractal. **88 hog cases.**
    `tests/Pending.cs` is empty after it, and the not-ported refusal is removed from `new Sampler`.
 
+### What increment 1's build found
+
+*Amended by the build (2026-12-21, on `feat/csharp-port-1`), for increments 2 and 3 to plan from:*
+
+- **The arithmetic held as written.** Each noise matched bit for bit at its first real run, in Debug and Release:
+  `85 pass, 0 fail, 87 advisory, 610 unsupported`, the Rust increment's count. *The arithmetic*'s rules are enough as
+  they stand.
+- **The layout is a little coarser than *The library and its tests* draws it.** `Noise.cs` is a `partial class
+  Noise` holding the dispatch, Value, Perlin and ValueCubic; `Simplex.cs` holds the four simplex noises in the same
+  class; `Fractal.cs` holds a `Kernel` struct, the record's scalars the fractal and the noise read, made once by `new
+  Sampler`. Where cellular goes is increment 2's call; nothing outside the library sees it.
+- **`PyMax` has no caller yet**; it is written and tested, for increment 2's.
+- **The analyzers at `latest-recommended` meet tests hardest.** CA1861 flags every constant array passed as an
+  argument; the tests pass them through a `params` helper `V` rather than turning the rule off. CA1859 asks for
+  concrete return types on private helpers.
+- **A length refusal names the first argument that differs from `xs`'s**, as the Rust crate's `same_lengths` does:
+  `xs` alone wrong names `ys`. Increment 2's `WarpPoints(2D)` and increment 3's gradient call keep that rule.
+- **The harness checks the output before `new Sampler`**, and judges every name of both, `output:<name>` first:
+  increment 2 adds `"warp"` to `Compare.OutputsPorted` with its call, and increment 3 `"gradient"`.
+- **An extreme coordinate reaches different steps.** With an `unchecked` removed from `OpenSimplex2In3D`'s
+  `x_nsign * PRIME_X`, ±infinity and ±1e30 threw `OverflowException` in Debug and NaN did not: every comparison with
+  NaN is false, so it takes the z branch. Each extreme test keeps all five values.
+- **A recipe is one `uv` command, and a `make help` line has no `#`.** The tables have their own target, `make
+  csharp-tables`, after `make spec`; "C#" in a help line is a comment to `sh`. The fast stages do not run
+  `test_tooling.py`, so after a Makefile change it is run by hand.
+
 ## Acceptance
 
 Per increment, and all three at the end:

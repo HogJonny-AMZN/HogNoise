@@ -210,7 +210,7 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
 
 Answers *Lengths and refusals* (S3) and the spec's `SamplerTests`. The gradient refusal waits for increment 3's call.
 
-- [x] *(Before the checks, the 9 length and shape tests failed; the rest each failed on a mutation, reverted by editing: `Sample` rounding `z + 1e-3` (`SampleRounded...`), the 2D array form swapping its axes (`TheSpanAndArrayForms...`), `Params` returning its own record (`ParamsIsACopy...`), no `Validated()` (`ARecordSetOutOfRange...`), `ValueIn2D's `x0 * PrimeX` checked (12 Value configurations threw `OverflowException` in Debug), and a shared `_scratch` field (83 of 85 thread cases failed). The length rule is Rust's: `xs` sets it, and the first argument differing is named.)* Test first, `tests/SamplerTests.cs`, each seen to fail on a mutation of what it holds:
+- [x] *(Before the checks, the 9 length and shape tests failed; the rest each failed on a mutation, reverted by editing: `Sample` rounding `z + 1e-3` (`SampleRounded...`), the 2D array form swapping its axes (`TheSpanAndArrayForms...`), `Params` returning its own record (`ParamsIsACopy...`), no `Validated()` (`ARecordSetOutOfRange...`), `ValueIn2D`'s `x0 * PrimeX` checked (12 Value configurations threw `OverflowException` in Debug), and a shared `_scratch` field (83 of 85 thread cases failed). The length rule is Rust's: `xs` sets it, and the first argument differing is named.)* Test first, `tests/SamplerTests.cs`, each seen to fail on a mutation of what it holds:
   - each of S3's length and shape refusals throws its exception naming the argument, with the output pre-filled and
     checked unchanged: an input or output of the wrong length, for each call; a shape axis negative; a shape whose
     product passes `int.MaxValue`; a `start` whose last cell overflows `long`;
@@ -241,7 +241,7 @@ Answers acceptance 7 and *The documents*.
 - [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped. CI green on every leg; both `check` legs' logs show the C# tests ran. Write a *Time against the limit*
   line under *Built*: each `check` leg's minutes against `timeout-minutes` 25, which stays unless a leg passed 80%.
-- [ ] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists only
+- [x] *(Against `origin/main` at `4e0c4a4`: `packages/python/hog-noise/NOTICE | 3 ++-` and `spec/PORTING.md | 3 +++`, nothing else.)* Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists only
   documents: `spec/PORTING.md` and `packages/python/hog-noise/NOTICE`.
 - [ ] This plan's steps ticked with what each ran; *Built* filled in; the spec's *What increment 1's build found*
   written; the increment-2 plan named in the ticket as next.
@@ -253,7 +253,22 @@ Answers acceptance 7 and *The documents*.
 
 ## Built
 
-The build fills this in at Task 10.
+Built 2026-12-21 on `feat/csharp-port-1`, by the builder session:
+
+- **The library**, `packages/csharp/HogNoise/src`: `Enums.cs`, `NoiseParams.cs` and `NoiseParamsException.cs` (the
+  record whole), `Tables.g.cs` (generated), `Hash.cs`, `Transform.cs`, `Noise.cs` (the dispatch, Value, Perlin,
+  ValueCubic), `Simplex.cs` (OpenSimplex2 and OpenSimplex2S, 2D and 3D), `Fractal.cs` (none, FBm, Ridged, PingPong),
+  `Sampler.cs`. No `PackageReference`, no `unsafe`.
+- **The proof**: `vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, Debug and Release; all 56
+  record cases; the four tables bit for bit; `Pending.Entries` the twelve named in Task 7; 250 tests. The mutation
+  failed all 85 by name.
+- **Every noise matched at its first real run** after the stub that proved its cases could fail. No hog case missed
+  by a bit, so find-the-cause was never needed.
+- **The gate**: `tests/test_csharp_port.py` with `HOG_NOISE_REQUIRE_DOTNET`; `ci.yml`'s `check` job sets up the SDK
+  from `global.json` and requires it. The first full gate failed `test_tooling.py` twice, on the Makefile (Task 2's
+  note); the tables have their own target, `make csharp-tables`.
+- **Where the build differs from the spec**, recorded in its *What increment 1's build found*: a `partial class
+  Noise` over `Noise.cs` and `Simplex.cs`, a `Kernel` struct in `Fractal.cs`, and `make csharp-tables`.
 
 ## The trial
 
