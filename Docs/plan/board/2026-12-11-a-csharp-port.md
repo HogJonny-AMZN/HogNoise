@@ -16,9 +16,9 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `docs/csharp-plan-1`, not pushed
+- **Line:** `docs/csharp-plan-1`, pushed
 - **Half-built:** nothing: increment 1's plan is written, its trial run (a C# `value2` bit for bit in Debug and Release)
-- **Next:** the owner's acceptance of increment 1's plan, then the builder session builds it on `feat/csharp-port-1`
+- **Next:** the owner's acceptance of increment 1's plan in [PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133), then the builder session builds it on `feat/csharp-port-1`
 
 ## Activity log
 
