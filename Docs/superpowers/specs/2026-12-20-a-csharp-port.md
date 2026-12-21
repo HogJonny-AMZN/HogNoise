@@ -113,8 +113,10 @@ outside the library sees it.
   returns a copy.
 - **`NoiseParamsException : Exception`**: `ParamsErrorKind Kind` (`Invalid` or `Unsupported`), `string? Field`, and
   a message of the port's own (PORTING.md), naming the field and the reason. While the build is in increments, an
-  `internal string? Capability` names the not-ported capability a refusal is for (`noise:CELLULAR`), as the Rust
-  crate's refusal named it, so the harness can judge it (S8); increment 3 removes it.
+  `internal IReadOnlyList<string> Unported` names every not-ported capability a refusal is for (`noise:CELLULAR`), in
+  the order noise, fractal, `warp`, `perturb`, as the Rust crate's `unported` named them, so the harness can judge
+  them (S8); increment 3 removes it. *Amended 2026-12-21 by increment 1's plan (its Q9): this said one `string?
+  Capability`, and with one name every pending entry past the first is stale.*
 - **Derived values**, `internal` and seen by the tests: `FractalBounding()`, `NoiseTransform3D()` (Rust's
   `transform_3d`; `Transform3D()` would hide the enum's name inside the class, `CS0119`), `WarpTransform3D()`,
   `NoiseFractalType()`, `WarpFractal()`, and `KernelArgs()`, an `IReadOnlyList<object>` of the 28 in Python's order,
@@ -196,9 +198,9 @@ beside it and replaced, as `gen_spec` writes. `make spec` runs it after `hog-noi
   - An **original** case is judged by its compare rule, as `hog_noise.conformance` judges it: `points` by its bound
     (`scale`, `coordinate_scaled` per point, `within`, `min_correlation`), `shape` by its checks, `advisory` reported
     and never failed.
-  - A case refused as `Unsupported` passes only when the refusal's `Capability` is on the pending list (S8) **and**
-    is one the case needs by the harness's own `Capabilities`, as the Rust harness judges (`tests/common/mod.rs`); a
-    refusal with no `Capability`, or one the case does not need, fails the case.
+  - A case refused as `Unsupported` passes only when every name the refusal's `Unported` gives is on the pending list
+    (S8) **and** is one the case needs by the harness's own `Capabilities`, as the Rust harness judges
+    (`tests/common/mod.rs`); a refusal naming none, or one the case does not need, fails the case.
   - It writes one line per failure and a count per verdict, and fails if any case failed.
 - **Reading the port spec's JSON**: `spec/params.schema.json` and `spec/params.cases.json` are checked against
   `spec/manifest.json`'s sha256 before they are read. A JSON number is an integer (`long`) when its text has no `.`,

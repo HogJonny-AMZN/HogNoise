@@ -27,7 +27,12 @@ spec's 85 increment-1 hog cases bit for bit in Debug and Release.
   `scatter_y.f32`; the trial lost its first run to that.
 - Test first in every task: write the test, see it fail for the reason it names, then the code. A test that fails only
   because it does not compile has not been seen to fail: give the member a stub that returns a wrong value, and see the
-  test fail on the value. No `NotImplementedException` is committed (csharp.md).
+  test fail on the value. No `NotImplementedException` is committed (csharp.md). A stub of an instance member must
+  read a field: one returning a constant fails the build with `CA1822` ("can be marked as static").
+- **Both projects build at `AnalysisLevel` `latest-recommended`** (Q8), so the tests write `CultureInfo.InvariantCulture`
+  for every number parsed or formatted (`CA1305`) and `StringComparison.Ordinal` for every `StartsWith` and `EndsWith`
+  (`CA1310`); the library's messages format numbers with `InvariantCulture` too, though no analyzer asks. `dotnet
+  format --verify-no-changes` fails on a fixable analyzer diagnostic as well as on whitespace.
 - Before any full gate (`make check`), read the GPU holds file and honour a hold, and ask `HogShade Main` for a slot on
   the machine's schedule, telling it the result when the gate ends. `dotnet` alone uses no GPU.
 - Revert a mutation by editing the file, not by copying an old one back: a build tool that sees an old time stamp can
@@ -45,6 +50,8 @@ The spec's *The library and its tests* lists every file and its job. This increm
 - In `src/Hash.cs`, `internal static class Hash`: `long Wrap32(long v)`, `long FastFloor(double f)`,
   `long FastRound(double f)`, `double PingPong(double t)`, `double PyMin(double a, double b)`,
   `double PyMax(double a, double b)`, and the constants of `scalar.py` in PascalCase (`PrimeX`, `PrimeY`, `HashMul`).
+  Every other helper is its `scalar.py` name in PascalCase without the leading underscore: `Hash2`, `Hash3`,
+  `ValCoord2`, `ValCoord3`, `GradCoord2`, `GradCoord3`, `Lerp`, `InterpHermite`, `InterpQuintic`, `CubicLerp`.
 - The noises, each `internal static double`, named `<Noise>In2D` and `<Noise>In3D` so no name has an underscore:
   `ValueIn2D` (`value2`), `PerlinIn2D`, `ValueCubicIn2D`, `OpenSimplex2In2D` (`simplex2`), `OpenSimplex2SIn2D`
   (`simplex2s`), and the `In3D` five (`value3`, `perlin3`, `value_cubic3`, `opensimplex2_3`, `opensimplex2s_3`); the
@@ -55,9 +62,13 @@ The spec's *The library and its tests* lists every file and its job. This increm
   Entries`, entries `noise:<NAME>`, `fractal:<NAME>`, `warp`, `perturb` and `output:<name>`, names as the schema's
   (`EnumNames.Name`); `Capabilities.Of(Case c)` in `tests/Common/Capabilities.cs`, in the order noise, fractal (when not
   `NONE`), `warp`, `perturb`, output (when not `noise`), as the Rust harness's `capabilities`.
-- The refusal: `new Sampler` checks the same order and throws `NoiseParamsException` with `Kind` `Unsupported` and
-  `Capability` the first capability it has not got. An output's capability (`output:warp`, `output:gradient`) is
-  refused by the harness, since its call does not exist until its increment (Q2).
+- The refusal: `new Sampler` throws `NoiseParamsException` with `Kind` `Unsupported` and `internal
+  IReadOnlyList<string> Unported`, **every** capability of the record it has not got, in the order noise, fractal,
+  `warp`, `perturb`, as the Rust crate's `unported` returned them (the spec's *The interface*, amended by this plan:
+  one name would leave every later entry stale). An output's capability (`output:warp`, `output:gradient`) is refused
+  by the harness, since its call does not exist until its increment (Q2): the harness checks the output first, before
+  `new Sampler`, and the names it judges are `output:<name>` (when not ported) followed by the refusal's `Unported`.
+  Each must be on `Pending.Entries` and in `Capabilities.Of`; an entry no case is refused for is stale.
 - `Verdict` in `tests/Common/Compare.cs`: `Kind` (`Pass`, `Fail`, `Advisory`, `Unsupported`) and `Message`.
 - `Repository.Root` in `tests/Common/Repository.cs` (the spec's walk up to `global.json` and `vectors/manifest.json`).
 
@@ -91,16 +102,19 @@ Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, 
   not posted by the build: Task 10 hands its text to the coordinator.
 - [ ] `uv run pytest tests/test_csharp_port.py` passes with `dotnet` on `PATH`. Then prove the path bites: add an
   `Assert.Fail("planted failure")` test, see the gate test fail with `dotnet test` naming it, and remove it.
-- [ ] `ci.yml`: the spec's *CI* step and env. Push the branch as a draft pull request now: both `ubuntu-latest` and
-  `windows-latest` must show `setup-dotnet` installing 8.0.417 and `test_csharp_port.py` run, not skipped, and the
-  NuGet cache saved. This settles the spec's risk about `setup-dotnet` before any noise.
-- [ ] `make check` passes; note the tests stage's time against the last full gate's (the spec's risk about time).
+- [ ] `ci.yml`: the spec's *CI* step and env. `make check` passes; note the tests stage's time against the last full
+  gate's (the spec's risk about time).
+- [ ] With the owner's go typed in the builder's session, push the branch as a draft pull request: both
+  `ubuntu-latest` and `windows-latest` must show `setup-dotnet` installing 8.0.417 and `test_csharp_port.py` run, not
+  skipped, and the NuGet cache saved. This settles the spec's risk about `setup-dotnet` before any noise.
 
 ### Task 2: the tables and their command
 
 Answers *The tables* and S4; acceptance 5.
 
-- [ ] Test first, `apps/hog-noise-tools/tests/test_gen_csharp_tables.py`, on a temporary copy of `spec/`: the
+- [ ] Test first, `apps/hog-noise-tools/tests/test_gen_csharp_tables.py`, on a temporary copy of `spec/` reached by
+  monkeypatching the module's `SPEC_DIR` and `OUT_FILE`, as `test_gen_spec.py` reaches `gen_spec`'s (the command
+  takes only `--check`, as `hog-noise-spec` does): the
   command writes `Tables.g.cs`, and a second run writes the same bytes; `--check` passes on it and exits 1 naming the
   file when it is missing or one byte differs; each refusal the spec lists exits 1 with its message and writes nothing
   (a table file missing; one unreadable; a length not four bytes times 256, 256, 512 or 1,024; a sha256 not the
@@ -143,8 +157,11 @@ Answers *The proof* and S8.
 - [ ] `tests/Common/Manifest.cs`'s vectors reader, `Compare.cs`, `Capabilities.cs`, `tests/Pending.cs`, and
   `tests/VectorsTests.cs` choosing the call as the spec says and writing a count per verdict with
   `TestContext.WriteLine`.
-- [ ] `src/Sampler.cs` with every call of the spec's interface in this increment, `new Sampler` refusing every
-  capability, and `Pending.Entries` listing them all. `dotnet test` passes in Debug and Release with
+- [ ] `src/Sampler.cs` with `new Sampler` refusing every capability, and `Pending.Entries` listing them all. Its
+  calls (`Sample`, `SamplePoints(2D)`, `SampleGrid`) are written whole, down to the 2D and 3D fractal's `NONE` arm
+  and `Noise.SingleIn2D/3D`, whose `switch` has an arm per ported noise (none yet) and a default throwing
+  `InvalidOperationException` naming the noise: an invariant `new Sampler` keeps, not a placeholder. Nothing reaches
+  it while every case is refused. `dotnet test` passes in Debug and Release with
   `vectors: 782 cases: 0 pass, 0 fail, 0 advisory, 782 unsupported` and no entry stale.
 
 ### Task 5: the hash, Value and Perlin, the transforms, `SampleGrid`: the first bits
@@ -155,11 +172,11 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
   `FastFloor(-1.0)` is `-2`, `FastFloor(-0.5)` `-1`, `FastFloor(0.0)` `0`, `FastFloor(1.5)` `1`; `FastRound` at
   `±0.5` and `±1.5`; `PingPong` at 0.5, 1.5 and 2.5; `PyMin` and `PyMax` against Python's `min` and `max` with NaN
   first and second (Python keeps the first argument: `min(nan, 1.0)` is `nan`, `min(1.0, nan)` is `1.0`).
-- [ ] `ValueIn2D` and `ValueIn3D` first, alone: remove `noise:VALUE` from `Pending.Entries`, see the Value hog cases
-  with fractal `NONE` fail on the value with the noise a stub returning 0.0, then pass. The grid cases (`grid_y0`) need
-  `SampleGrid`, so it lands here, with `Sample`, on the one 3D point path (the Rust build's Task 5).
-- [ ] `PerlinIn2D`, `PerlinIn3D`, `src/Transform.cs` (`Transforms.Apply2D`, `Transforms.Apply3D`) and
-  `SamplePoints(2D)`; remove `noise:PERLIN`. Every hog case with Value or Perlin and fractal `NONE` passes bit for bit
+- [ ] `ValueIn2D`, `ValueIn3D` and `src/Transform.cs` (`Transforms.Apply2D`, `Transforms.Apply3D`) first, alone:
+  remove `noise:VALUE` from `Pending.Entries`, see the six Value hog cases with fractal `NONE` (two `grid_y0`, two
+  `scatter_2d`, two `scatter_3d`) fail on the value with the noise a stub returning 0.0, then pass, through Task 4's
+  `SampleGrid` and `SamplePoints(2D)` (Q6).
+- [ ] `PerlinIn2D` and `PerlinIn3D`; remove `noise:PERLIN`. Every hog case with Value or Perlin and fractal `NONE` passes bit for bit
   in Debug and Release, the `IMPROVE_XY` and `IMPROVE_XZ` rotations among them.
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S
@@ -167,6 +184,9 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
 - [ ] `OpenSimplex2In2D`, `OpenSimplex2In3D` (its second lattice at `~seed`), `OpenSimplex2SIn2D`,
   `OpenSimplex2SIn3D`; remove `noise:OPEN_SIMPLEX2` and `noise:OPEN_SIMPLEX2S`. Their fractal-`NONE` hog cases pass
   bit for bit in both configurations, each seen to fail first with its noise dispatched as 0.0.
+- [ ] `OpenSimplex2In3D` at ±infinity, NaN and 1e30 throws nothing in Debug, as it lands: its `x_nsign * PRIME_X` is
+  where the Rust debug build's overflow check fired. Seen to throw `OverflowException` first with that `unchecked`
+  removed. Task 8 covers every other noise.
 
 ### Task 7: ValueCubic and the three fractals
 
@@ -208,15 +228,16 @@ Answers acceptance 7 and *The documents*.
 - [ ] The library's `README.md` in full, as the spec's *The documents* says, its example run as a throwaway test and
   deleted; `spec/PORTING.md`'s *The ports*, `Docs/README.md`, the glossary's **Pending list** row, and every `NOTICE`
   (the root's and each copy the byte-for-byte tests hold) naming `Tables.g.cs`'s tables as FastNoiseLite's.
-  `uv run python tools/check.py --only docs` passes, and `uv run pytest tests/test_csharp_port.py tests/test_rust_crate.py`
-  holds the copies equal.
+  `uv run python tools/check.py --only docs` passes, and `uv run pytest tests/test_csharp_port.py tests/test_rust_crate.py
+  packages/python/hog-noise/tests/test_member_files.py` holds the copies equal.
 
 ### Task 10: close-out
 
 - [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped. CI green on every leg; both `check` legs' logs show the C# tests ran. Write a *Time against the limit*
   line under *Built*: each `check` leg's minutes against `timeout-minutes` 25, which stays unless a leg passed 80%.
-- [ ] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists only `spec/PORTING.md`.
+- [ ] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists only
+  documents: `spec/PORTING.md` and `packages/python/hog-noise/NOTICE`.
 - [ ] This plan's steps ticked with what each ran; *Built* filled in; the spec's *What increment 1's build found*
   written; the increment-2 plan named in the ticket as next.
 - [ ] The ticket's `State` and *Where it stopped*; the handoff's ports row; the journal.
@@ -264,7 +285,9 @@ Run on 2026-12-21 against `09ff79d`, as probes, as the Rust increment 1's was (i
 | Q3 | The first noise | Value, alone, before anything else | The shortest path through the hash, the floor quirk and the frequency multiply, and the trial matched it | OpenSimplex2, the default noise, with more to get wrong |
 | Q4 | CI first | A draft pull request after Task 1, proving `setup-dotnet` and the NuGet cache on both runners | The one thing the trial could not run, and it gates every later task's CI | Find out at the end |
 | Q5 | Method names | `<Noise>In2D` and `<Noise>In3D`, the `scalar.py` name in each remark; `Transforms.Apply2D/3D` | No underscores (`opensimplex2_3`), no class or method meeting the enum `Transform3D` | `scalar.py`'s names in PascalCase with underscores |
-| Q6 | `SampleGrid`'s task | Task 5, with the first noise | The Rust build found the grid cases need it from the first noise | Task 7, as the Rust plan first had it |
+| Q6 | The calls' task | Task 4 writes `Sample`, `SamplePoints(2D)` and `SampleGrid` whole, so the first noise is proven through them | The Rust build found the grid cases need `sample_grid` from the first noise; Value's six cases use all three calls | Each call with the noise that first needs it. Splits the first noise's proof |
+| Q8 | The tests' analyzers | `latest-recommended`, as the library's, with `InvariantCulture` and `Ordinal` written | Reading JSON numbers wants the invariant culture anyway; one standard for both projects | The default level. Builds clean, and leaves culture-dependent parsing unflagged |
+| Q9 | The refusal's names | `Unported`, every missing capability, amending the spec's single `Capability` | With one name, every pending entry past the first is stale and Task 4 cannot pass (the builder check) | One name. The stale rule fails |
 | Q7 | The sampler's contract | Its own task (8), after the bits | A reviewer can refuse the contract and accept the bits; the threads test needs every noise | Spread over Tasks 4 to 7 |
 
 ## Not covered
