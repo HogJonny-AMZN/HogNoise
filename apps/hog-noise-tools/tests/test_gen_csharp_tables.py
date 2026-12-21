@@ -102,7 +102,7 @@ def test_each_tables_bits_in_the_file_are_its_f32_files(spec: Path) -> None:
 
 
 def test_the_repositorys_tables_file_is_current() -> None:
-    assert g.check(g.SPEC_DIR, g.OUT_FILE) == [], "Tables.g.cs is out of date: run `make spec` and commit it"
+    assert g.check(g.SPEC_DIR, g.OUT_FILE) == [], "Tables.g.cs is out of date: run `make csharp-tables` and commit it"
 
 
 # --- each refusal exits 1 with its message and writes nothing ---------------------------------------------------------
