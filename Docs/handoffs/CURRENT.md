@@ -3,10 +3,13 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-12-20 (UTC): **Metal has landed**: the MSL emitter and `noise.metal` in
-[PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), and the Metal host on Apple's paravirtual GPU in
-[PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129). Nothing is in flight; what is built next is the owner's
-call. The repository carries its first template override, on the live-layers test
+**Last updated:** 2026-12-21 (UTC): **the C# port is in flight**: its
+[design](../design/2026-12-20-a-csharp-port.md) Accepted in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131),
+its [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and [csharp.md](../standards/csharp.md) in
+[PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), and
+[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md) Proposed. Metal landed on 2026-12-20
+([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
+The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
 [../journal/](../journal/README.md) and `git log`.
 
@@ -121,7 +124,8 @@ Ports go to the builder once the coordinator session has written their spec and 
 ## Open, and waiting on a person
 
 - **What is built next:** the ports and surveys Ready on the board, [Noise in MaterialX](../plan/board/2026-11-22-noise-in-materialx.md) on *Now*,
-  [C#](../plan/board/2026-12-11-a-csharp-port.md) and [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next*; and
+  [OSL](../plan/board/2026-12-11-an-osl-port.md) on *Next* ([C#](../plan/board/2026-12-11-a-csharp-port.md) is in
+  progress on *Now*); and
   whether to pull forward the Iceboxed [PyO3 rung](../plan/board/2026-12-11-rust-port-pyo3-rung.md) or
   [Rust GPU host](../plan/board/2026-12-11-rust-gpu-host.md).
 - **The GPU fast track's [account](../design/2026-11-20-gpu-fast-track-account.md)**: a verdict on its gaps not yet

@@ -1,6 +1,8 @@
 # Spec: the C# port, a pure C# library held to the hog set bit for bit
 
-**Status:** Proposed 2026-12-20. Written from [the C# port's design](../../design/2026-12-20-a-csharp-port.md),
+**Status:** Accepted 2026-12-21 by the owner's merge of [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132)
+(`09ff79d`, 04:22 UTC), S1 to S10 as written; increment 1's plan is
+[`2026-12-21-csharp-port-increment-1`](../plans/2026-12-21-csharp-port-increment-1.md). Written from [the C# port's design](../../design/2026-12-20-a-csharp-port.md),
 Accepted 2026-12-20 by the owner's merge of [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131) (`c5a4ab8`,
 07:13 UTC) with CS1 to CS13, and from [the Rust port's spec](2026-12-12-rust-port.md), whose shape it follows; it reads
 [the port spec](../../../spec/PORTING.md). S1 to S10 are recommendations; a merge of this spec's pull request accepts
