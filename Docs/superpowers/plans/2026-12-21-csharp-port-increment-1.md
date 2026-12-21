@@ -103,7 +103,7 @@ Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, 
   not posted by the build: Task 10 hands its text to the coordinator.
 - [x] *(`59 passed in 11.40s`. Planted: `Failed: dotnet test HogNoise.sln -c Debug --no-build exited 1:` ... `Failed PlantedFailure` ... `planted failure`; removed, `1 passed`.)* `uv run pytest tests/test_csharp_port.py` passes with `dotnet` on `PATH`. Then prove the path bites: add an
   `Assert.Fail("planted failure")` test, see the gate test fail with `dotnet test` naming it, and remove it.
-- [ ] `ci.yml`: the spec's *CI* step and env. `make check` passes; note the tests stage's time against the last full
+- [x] *(At `090fa10`: all 9 stages passed, 5365 passed, 2599 skipped; the tests stage 82.7s against 163.0s at `815a243` (that gate failed two Makefile tests, Task 2's note), so no cost to see from the C# tests on this machine. `test_csharp_port.py` alone with `HOG_NOISE_REQUIRE_DOTNET`: 59 passed.)* `ci.yml`: the spec's *CI* step and env. `make check` passes; note the tests stage's time against the last full
   gate's (the spec's risk about time).
 - [ ] With the owner's go typed in the builder's session, push the branch as a draft pull request: both
   `ubuntu-latest` and `windows-latest` must show `setup-dotnet` installing 8.0.417 and `test_csharp_port.py` run, not
