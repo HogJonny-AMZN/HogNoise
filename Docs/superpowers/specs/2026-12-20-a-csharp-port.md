@@ -179,8 +179,8 @@ writes the same bytes. `--check` writes nothing and exits 1 naming the file when
 refusals, each exiting 1 with a message and writing nothing: a table file missing or unreadable; a file whose length
 is not four bytes times the table's count (256, 256, 512, 1,024); a file whose sha256 is not `spec/manifest.json`'s;
 and `spec/manifest.json` missing or not listing the table. The file is built in memory, written to a temporary name
-beside it and replaced, as `gen_spec` writes. `make spec` runs it after `hog-noise-spec`, since the tables come from
-`spec/`.
+beside it and replaced, as `gen_spec` writes. `make csharp-tables` runs it, after `make spec`, since the tables come
+from `spec/` (*What increment 1's build found*: a recipe is one `uv` command, so it has its own target).
 
 *A refinement of CS6:* the design put the command's drift test in `tests/test_csharp_port.py`;
 `apps/hog-noise-tools/tests/test_gen_csharp_tables.py` holds it instead, with `--check`, as `test_gen_spec.py` holds

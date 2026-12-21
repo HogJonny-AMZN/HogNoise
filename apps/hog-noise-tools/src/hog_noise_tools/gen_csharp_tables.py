@@ -19,7 +19,6 @@ import hashlib
 import json
 import logging as _logging
 import os
-import re
 import struct
 import sys
 from pathlib import Path
@@ -62,12 +61,21 @@ def _read(path: Path, name: str) -> bytes:
         raise TablesError(f"{name}: unreadable ({type(exc).__name__}: {exc.strerror or exc})") from exc
 
 
+#: Windows' device names, upper case, which no part of a table path may be (the C# harness's ``Devices``).
+_DEVICES = frozenset(
+    ["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"]
+    + [f"{port}{n}" for port in ("COM", "LPT") for n in [*"123456789", "\u00b9", "\u00b2", "\u00b3"]]
+)
+
+
 def _inside(spec_dir: Path, file: str) -> Path:
-    """The manifest's ``file`` under ``spec_dir``, refused before it is read when it is empty, uses ``\\``, is absolute
-    or has a drive, has a ``..``, or resolves through a link to outside ``spec_dir`` (as the C# harness's ``Inside``
-    does for ``vectors/``)."""
+    """The manifest's ``file`` under ``spec_dir``, refused before it is read when it is empty, uses ``\\``, is absolute,
+    has a ``:`` (a drive, or a stream), has a ``..``, names a device, or resolves through a link to outside
+    ``spec_dir`` (as the C# harness's ``Inside`` does for ``vectors/``)."""
     parts = file.split("/")
-    if not file or "\\" in file or file.startswith("/") or re.match(r"[A-Za-z]:", file) or ".." in parts:
+    # ':' is a drive or an NTFS stream; a device name opens the device on Windows, whatever follows its first '.'
+    device = any(part.split(".")[0].rstrip(" ").upper() in _DEVICES for part in parts)
+    if not file or "\\" in file or ":" in file or file.startswith("/") or ".." in parts or device:
         raise TablesError(f"{MANIFEST}: {file!r}: a table path is relative, uses '/', and stays inside spec/")
     path = spec_dir / file
     try:

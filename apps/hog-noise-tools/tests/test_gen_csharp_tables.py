@@ -182,6 +182,44 @@ def test_a_table_path_through_a_link_inside_spec_is_read(spec: Path) -> None:
     assert g.main([]) == 0
 
 
+def test_a_table_path_through_a_dangling_link_is_missing(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _directory_link(spec / "gone", spec / "nothing-here")
+    _listing(spec, "gone/gradients_2d.f32")
+    _refused(capsys, "gone/gradients_2d.f32: missing")
+
+
+# A device name opens the device, not a file, on Windows, wherever it stands and whatever its extension, and ':' opens
+# an NTFS stream; a manifest path means the same on every system, so each is refused on every one, as the C# harness's
+# Inside refuses them for vectors/
+@pytest.mark.parametrize(
+    "file",
+    [
+        "tables/NUL",
+        "tables/con.f32",
+        "tables/Com1.f32",
+        "lpt9/x.f32",
+        "tables/aux .f32",
+        "tables/CONIN$",
+        "tables/conout$.f32",
+        "tables/COM\u00b9.f32",
+        "tables/lpt\u00b3",
+        "tables/gradients_2d.f32:s",
+    ],
+)
+def test_a_table_path_naming_a_device_or_a_stream_is_refused_before_it_is_read(
+    spec: Path, capsys: pytest.CaptureFixture[str], file: str
+) -> None:
+    _listing(spec, file)
+    _refused(capsys, "stays inside spec/")
+
+
+@pytest.mark.parametrize("name", ["console.f32", "com10.f32", "nulls.f32"])
+def test_a_table_name_that_only_starts_like_a_device_is_a_file(spec: Path, name: str) -> None:
+    shutil.copyfile(spec / "tables" / "gradients_2d.f32", spec / "tables" / name)
+    _listing(spec, f"tables/{name}")
+    assert g.main([]) == 0
+
+
 @pytest.mark.parametrize("name", list(COUNTS))
 def test_a_table_file_of_the_wrong_length_is_refused(spec: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
     path = spec / "tables" / f"{name}.f32"
