@@ -67,6 +67,9 @@ def _manifest(spec_dir: Path) -> dict:
         raise TablesError(f"{MANIFEST}: unreadable ({exc})") from exc
     if not isinstance(manifest, dict):
         raise TablesError(f"{MANIFEST}: unreadable (not a JSON object)")
+    for key in ("tables", "files"):
+        if not isinstance(manifest.get(key, {}), dict):
+            raise TablesError(f"{MANIFEST}: '{key}' is not an object")
     return manifest
 
 

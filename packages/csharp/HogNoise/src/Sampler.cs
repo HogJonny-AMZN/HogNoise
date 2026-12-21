@@ -107,8 +107,18 @@ namespace HogNoise
         }
 
         /// <summary>The noise at each 3D point, rounded to float32 into <paramref name="output"/>.</summary>
-        public void SamplePoints(float[] xs, float[] ys, float[] zs, float[] output) =>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null, before anything is
+        /// written.</exception>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, before
+        /// anything is written.</exception>
+        public void SamplePoints(float[] xs, float[] ys, float[] zs, float[] output)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            NotNull(zs, nameof(zs));
+            NotNull(output, nameof(output));
             SamplePoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan());
+        }
 
         /// <summary>The noise at each 2D point, rounded to float32 into <paramref name="output"/>.</summary>
         /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, before
@@ -124,8 +134,26 @@ namespace HogNoise
         }
 
         /// <summary>The noise at each 2D point, rounded to float32 into <paramref name="output"/>.</summary>
-        public void SamplePoints2D(float[] xs, float[] ys, float[] output) =>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null, before anything is
+        /// written.</exception>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, before
+        /// anything is written.</exception>
+        public void SamplePoints2D(float[] xs, float[] ys, float[] output)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            NotNull(output, nameof(output));
             SamplePoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan());
+        }
+
+        /// <summary>An array argument refused when null: <c>AsSpan</c> would read it as empty.</summary>
+        private static void NotNull(float[] array, string name)
+        {
+            if (array == null)
+            {
+                throw new ArgumentNullException(name);
+            }
+        }
 
         /// <summary>The noise on a grid into <paramref name="output"/>, C order (<c>x</c> outermost): cell
         /// <c>[ix, iy, iz]</c> at <c>(float)((start + i) * scale)</c> on each axis.</summary>

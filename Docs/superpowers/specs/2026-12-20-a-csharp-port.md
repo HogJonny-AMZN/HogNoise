@@ -340,6 +340,9 @@ when the one before it has landed.
 - **A recipe is one `uv` command, and a `make help` line has no `#`.** The tables have their own target, `make
   csharp-tables`, after `make spec`; "C#" in a help line is a comment to `sh`. The fast stages do not run
   `test_tooling.py`, so after a Makefile change it is run by hand.
+- **A null array is refused by name.** S3 did not say: `AsSpan` reads a null array as empty, so `SamplePoints` with
+  every argument null returned having done nothing. The array forms throw `ArgumentNullException` naming the first
+  null argument, before anything is written; increment 2's `WarpPoints(2D)` and increment 3's gradient calls do too.
 - **CI's SDK is the runner's newest 8.0.4xx, not 8.0.417.** S10's `latestPatch` let `setup-dotnet` take the 8.0.428
   that `ubuntu-latest` and `windows-latest` carry, and install nothing; the bits held on it. A runner image that
   moves the band's patch changes CI's compiler without a commit here: the hog cases are what would show it.

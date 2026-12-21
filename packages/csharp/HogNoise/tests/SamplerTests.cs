@@ -150,6 +150,30 @@ namespace HogNoise.Tests
             Assert.That(Bits(gridSpan), Is.EqualTo(Bits(grid)), "SampleGrid");
         }
 
+        // A null array is refused by name, never read as an empty one (AsSpan of null is empty) nor as a length mismatch
+        [TestCase("xs", "xs")]
+        [TestCase("ys", "ys")]
+        [TestCase("zs", "zs")]
+        [TestCase("output", "output")]
+        [TestCase("all", "xs")]
+        public void ANullArrayIsRefusedByName(string nulled, string named)
+        {
+            Sampler s = Fbm();
+            (float[] xs, float[] ys, float[] zs) = Points(4);
+            var output = new float[4];
+            float[]? Or(string name, float[] given) => nulled == name || nulled == "all" ? null : given;
+            var three = Assert.Throws<ArgumentNullException>(
+                () => s.SamplePoints(Or("xs", xs)!, Or("ys", ys)!, Or("zs", zs)!, Or("output", output)!));
+            Assert.That(three!.ParamName, Is.EqualTo(named), "SamplePoints");
+            if (nulled != "zs")
+            {
+                var two = Assert.Throws<ArgumentNullException>(
+                    () => s.SamplePoints2D(Or("xs", xs)!, Or("ys", ys)!, Or("output", output)!));
+                Assert.That(two!.ParamName, Is.EqualTo(named), "SamplePoints2D");
+            }
+            Assert.That(output, Is.All.EqualTo(0.0f), "nothing is written");
+        }
+
         [Test]
         public void ARecordSetOutOfRangeIsNormalisedOrRefusedByNewSampler()
         {

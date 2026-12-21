@@ -3,6 +3,7 @@
 // made-up data, and the pending list's two failures.
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -251,28 +252,134 @@ namespace HogNoise.Tests
                 Is.EqualTo(V(0.0f, 10.0f, 1.0f, 11.0f, 2.0f, 12.0f)));
         }
 
+        /// <summary>A directory link at <paramref name="link"/> to <paramref name="target"/>: a symbolic link, or on
+        /// Windows where one needs developer mode or an administrator, a junction, which needs neither. Every system
+        /// makes one, so no link test is ever skipped (csharp.md, *Tests*).</summary>
+        private static void DirectoryLink(string link, string target)
+        {
+            bool made = false;
+            try
+            {
+                Directory.CreateSymbolicLink(link, target);
+                made = true;
+            }
+            catch (IOException) when (OperatingSystem.IsWindows())
+            {
+                // Without the privilege: the junction below
+            }
+            catch (UnauthorizedAccessException) when (OperatingSystem.IsWindows())
+            {
+                // Without the privilege: the junction below
+            }
+            if (made)
+            {
+                return;
+            }
+            var start = new ProcessStartInfo("cmd.exe")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            foreach (string arg in V("/c", "mklink", "/J", link, target))
+            {
+                start.ArgumentList.Add(arg);
+            }
+            using Process mklink = Process.Start(start)!;
+            string said = mklink.StandardOutput.ReadToEnd() + mklink.StandardError.ReadToEnd();
+            mklink.WaitForExit();
+            Assert.That(mklink.ExitCode, Is.Zero, $"mklink /J {link} {target}: {said}");
+        }
+
+        /// <summary>The fixture with its case read from <paramref name="rel"/>, digest the same as <c>hog/a.f32</c>'s.</summary>
+        private static Folder FixtureReading(string name, string rel) => Fixture(name, m =>
+        {
+            FirstCase(m)["file"] = rel;
+            var files = (JsonObject)m["files"]!;
+            files[rel] = files["hog/a.f32"]!.GetValue<string>();
+        });
+
         [Test]
         public void ALinkOutOfTheFolderIsRefused()
         {
-            using Folder folder = Fixture("link", _ => { });
+            using Folder folder = FixtureReading("link", "hog/out/a.f32");
             using var outside = new Folder("link-target");
             File.WriteAllBytes(Path.Combine(outside.Root, "a.f32"), Bytes(0.25f, -0.5f));
-            string link = Path.Combine(folder.Root, "hog/a.f32");
-            File.Delete(link);
-            try
-            {
-                File.CreateSymbolicLink(link, Path.Combine(outside.Root, "a.f32"));
-            }
-            catch (IOException e)
-            {
-                // Windows makes a symbolic link only in developer mode or as an administrator; CI's Linux leg makes it
-                Assert.Ignore($"this system cannot make a symbolic link here ({e.Message})");
-            }
-            catch (UnauthorizedAccessException e)
-            {
-                Assert.Ignore($"this system cannot make a symbolic link here ({e.Message})");
-            }
-            Assert.That(Refusal(folder.Root), Does.Contain("stays inside the folder"));
+            DirectoryLink(Path.Combine(folder.Root, "hog", "out"), outside.Root);
+            Assert.That(Refusal(folder.Root), Does.Contain("resolves outside"));
+        }
+
+        [Test]
+        public void ALinkInsideTheFolderIsFollowed()
+        {
+            // The control for the test above: the same link, to a folder inside, is read
+            using Folder folder = FixtureReading("link-inside", "hog/in/a.f32");
+            Directory.CreateDirectory(Path.Combine(folder.Root, "real"));
+            File.WriteAllBytes(Path.Combine(folder.Root, "real", "a.f32"), Bytes(0.25f, -0.5f));
+            DirectoryLink(Path.Combine(folder.Root, "hog", "in"), Path.Combine(folder.Root, "real"));
+            Assert.That(Vectors.Load(folder.Root).Cases[0].Values, Is.EqualTo(V(0.25f, -0.5f)));
+        }
+
+        [Test]
+        public void ADanglingLinkIsMissing()
+        {
+            using Folder folder = FixtureReading("link-dangling", "hog/gone/a.f32");
+            DirectoryLink(Path.Combine(folder.Root, "hog", "gone"), Path.Combine(folder.Root, "nothing-here"));
+            Assert.That(Refusal(folder.Root), Is.EqualTo("hog/x/a/two: hog/gone/a.f32: missing"));
+        }
+
+        [Test]
+        public void ACyclicLinkIsRefusedNamingThePath()
+        {
+            using Folder folder = FixtureReading("link-cycle", "hog/one/a.f32");
+            DirectoryLink(Path.Combine(folder.Root, "hog", "one"), Path.Combine(folder.Root, "hog", "two"));
+            DirectoryLink(Path.Combine(folder.Root, "hog", "two"), Path.Combine(folder.Root, "hog", "one"));
+            Assert.That(Refusal(folder.Root), Does.StartWith("hog/x/a/two: \"hog/one/a.f32\": a link that cannot be resolved ("));
+        }
+
+        // A device name opens the device, not a file, on Windows, wherever it stands and whatever its extension; a
+        // manifest path means the same on every system, so it is refused on every one
+        [TestCase("hog/NUL")]
+        [TestCase("hog/con.f32")]
+        [TestCase("hog/Com1.f32")]
+        [TestCase("lpt9/a.f32")]
+        [TestCase("hog/aux .f32")]
+        public void ADeviceNameIsRefusedBeforeUse(string rel)
+        {
+            using Folder folder = FixtureReading("device", rel);
+            Assert.That(Refusal(folder.Root), Does.Contain("names a device"), rel);
+        }
+
+        [TestCase("hog/console.f32")]
+        [TestCase("hog/com10.f32")]
+        [TestCase("hog/nulls.f32")]
+        public void ANameThatOnlyStartsLikeADeviceIsAFile(string rel)
+        {
+            using Folder folder = FixtureReading("not-device", rel);
+            File.Copy(Path.Combine(folder.Root, "hog", "a.f32"), Path.Combine(folder.Root, rel.Replace('/', Path.DirectorySeparatorChar)));
+            Assert.That(Vectors.Load(folder.Root).Cases[0].Values, Is.EqualTo(V(0.25f, -0.5f)), rel);
+        }
+
+        [Test]
+        public void TheSpecGuardRefusesAFileWhoseSha256Differs()
+        {
+            using var folder = new Folder("spec-changed");
+            File.WriteAllText(Path.Combine(folder.Root, "manifest.json"), "{\"files\": {\"a.json\": \"" + PortSpec.Sha256(Bytes(1.0f)) + "\"}}");
+            File.WriteAllBytes(Path.Combine(folder.Root, "a.json"), Bytes(1.0f));
+            Assert.That(PortSpec.Verified(folder.Root, "a.json"), Is.EqualTo(Bytes(1.0f)), "the control: an unchanged file is read");
+            File.WriteAllBytes(Path.Combine(folder.Root, "a.json"), Bytes(2.0f));
+            var e = Assert.Throws<InvalidDataException>(() => PortSpec.Verified(folder.Root, "a.json"));
+            Assert.That(e!.Message, Does.StartWith("spec/a.json: sha256 ").And.Contain("is not spec/manifest.json's"));
+        }
+
+        [Test]
+        public void TheSpecGuardRefusesAFileTheManifestDoesNotList()
+        {
+            using var folder = new Folder("spec-unlisted");
+            File.WriteAllText(Path.Combine(folder.Root, "manifest.json"), "{\"files\": {}}");
+            File.WriteAllBytes(Path.Combine(folder.Root, "a.json"), Bytes(1.0f));
+            var e = Assert.Throws<InvalidDataException>(() => PortSpec.Verified(folder.Root, "a.json"));
+            Assert.That(e!.Message, Is.EqualTo("spec/a.json: spec/manifest.json lists no sha256 for it"));
         }
 
         private static Case CaseWith(string output, params (string Key, string Value)[] fields) => new Case

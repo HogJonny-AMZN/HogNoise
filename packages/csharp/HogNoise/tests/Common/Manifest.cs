@@ -65,22 +65,28 @@ namespace HogNoise.Tests.Common
         internal static string Folder => Path.Combine(Repository.Root, "spec");
 
         /// <summary>The parsed <c>spec/manifest.json</c>.</summary>
-        internal static JsonElement Manifest()
+        internal static JsonElement Manifest() => Manifest(Folder);
+
+        private static JsonElement Manifest(string folder)
         {
-            using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(Folder, "manifest.json")));
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(folder, "manifest.json")));
             return doc.RootElement.Clone();
         }
 
         /// <summary>The bytes of <paramref name="relative"/> under <c>spec/</c>, after their sha256 is the manifest's.</summary>
         /// <exception cref="InvalidDataException">When the manifest has no digest for it, or the digest differs.</exception>
-        internal static byte[] Verified(string relative)
+        internal static byte[] Verified(string relative) => Verified(Folder, relative);
+
+        /// <summary>As <see cref="Verified(string)"/>, under <paramref name="folder"/>: the guard's own tests give it a
+        /// copy to change.</summary>
+        internal static byte[] Verified(string folder, string relative)
         {
-            JsonElement files = Manifest().GetProperty("files");
+            JsonElement files = Manifest(folder).GetProperty("files");
             if (!files.TryGetProperty(relative, out JsonElement digest))
             {
                 throw new InvalidDataException($"spec/{relative}: spec/manifest.json lists no sha256 for it");
             }
-            byte[] data = File.ReadAllBytes(Path.Combine(Folder, relative));
+            byte[] data = File.ReadAllBytes(Path.Combine(folder, relative));
             string found = Sha256(data);
             if (!string.Equals(found, digest.GetString(), StringComparison.Ordinal))
             {
@@ -232,8 +238,15 @@ namespace HogNoise.Tests.Common
             return vectors;
         }
 
+        /// <summary>Windows' device names, which no part of a manifest path may be, ignoring case.</summary>
+        private static readonly HashSet<string> Devices = new HashSet<string>(
+            new[] { "CON", "PRN", "AUX", "NUL" }
+                .Concat(Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })),
+            StringComparer.OrdinalIgnoreCase);
+
         /// <summary>A manifest path, refused before use when it is empty, uses <c>\</c>, is absolute or has a drive, has
-        /// a <c>..</c>, or resolves through a link to outside the folder.</summary>
+        /// a <c>..</c>, names a device, resolves through a link to outside the folder, or through a link that cannot be
+        /// resolved.</summary>
         private static string Inside(string root, string rel)
         {
             string refusal = $"\"{rel}\": a manifest path is relative, uses '/', and stays inside the folder";
@@ -242,6 +255,15 @@ namespace HogNoise.Tests.Common
                 || rel.StartsWith('/') || drive || Array.IndexOf(rel.Split('/'), "..") >= 0)
             {
                 throw new InvalidDataException(refusal);
+            }
+            foreach (string part in rel.Split('/'))
+            {
+                // Windows opens a device for its name, whatever follows the first '.', and with trailing spaces or dots
+                string stem = part.Split('.')[0].TrimEnd(' ');
+                if (Devices.Contains(stem))
+                {
+                    throw new InvalidDataException($"\"{rel}\": {part} names a device, not a file, on Windows");
+                }
             }
             string baseFull = Path.GetFullPath(root);
             string path = Path.Combine(baseFull, rel);
@@ -256,7 +278,16 @@ namespace HogNoise.Tests.Common
                 {
                     continue;
                 }
-                FileSystemInfo? target = info.ResolveLinkTarget(returnFinalTarget: true);
+                FileSystemInfo? target;
+                try
+                {
+                    target = info.ResolveLinkTarget(returnFinalTarget: true);
+                }
+                catch (IOException e)
+                {
+                    // A cycle, or a chain too long to follow
+                    throw new InvalidDataException($"\"{rel}\": a link that cannot be resolved ({e.Message})", e);
+                }
                 string real = target == null ? "" : Path.GetFullPath(target.FullName);
                 string prefix = baseFull.EndsWith(Path.DirectorySeparatorChar) ? baseFull : baseFull + Path.DirectorySeparatorChar;
                 if (!real.StartsWith(prefix, StringComparison.Ordinal))

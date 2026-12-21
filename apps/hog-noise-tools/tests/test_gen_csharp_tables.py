@@ -158,6 +158,31 @@ def test_a_manifest_listing_a_table_with_no_digest_is_refused(spec: Path, capsys
     _refused(capsys, "manifest.json: has no sha256 for tables/gradients_3d.f32")
 
 
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        ("{not json", "manifest.json: unreadable (Expecting property name"),
+        ('["a", "list"]', "manifest.json: unreadable (not a JSON object)"),
+        ('{"tables": ["a"], "files": {}}', "manifest.json: 'tables' is not an object"),
+        ('{"tables": {}, "files": ["a"]}', "manifest.json: 'files' is not an object"),
+    ],
+    ids=["not-json", "a-list", "tables-a-list", "files-a-list"],
+)
+def test_a_malformed_manifest_is_refused_naming_what_is_wrong(
+    spec: Path, capsys: pytest.CaptureFixture[str], text: str, message: str
+) -> None:
+    (spec / "manifest.json").write_text(text, encoding="utf-8")
+    _refused(capsys, message)
+
+
+def test_check_reports_an_output_it_cannot_read(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    # A folder where the file should be: it exists, and reading it fails, so it is unreadable, not missing
+    _out().mkdir()
+    assert g.main(["--check"]) == 1
+    out = capsys.readouterr().out
+    assert "Tables.g.cs: unreadable (" in out, out
+
+
 def test_check_reports_a_refusal_and_exits_1(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
     (spec / "manifest.json").unlink()
     assert g.main(["--check"]) == 1
