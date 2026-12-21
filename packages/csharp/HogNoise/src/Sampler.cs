@@ -11,7 +11,7 @@ namespace HogNoise
     public sealed class Sampler
     {
         /// <summary>The noise types this build has ported.</summary>
-        private static readonly NoiseType[] NoisesPorted = { NoiseType.Perlin, NoiseType.Value };
+        private static readonly NoiseType[] NoisesPorted = { NoiseType.OpenSimplex2, NoiseType.OpenSimplex2S, NoiseType.Perlin, NoiseType.Value };
 
         /// <summary>The fractal types this build has ported, beside <c>None</c>.</summary>
         private static readonly FractalType[] FractalsPorted = Array.Empty<FractalType>();

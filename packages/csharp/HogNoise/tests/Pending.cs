@@ -7,8 +7,6 @@ namespace HogNoise.Tests
     {
         public static readonly string[] Entries =
         {
-            "noise:OPEN_SIMPLEX2",
-            "noise:OPEN_SIMPLEX2S",
             "noise:CELLULAR",
             "noise:VALUE_CUBIC",
             "noise:WHITE_NOISE",

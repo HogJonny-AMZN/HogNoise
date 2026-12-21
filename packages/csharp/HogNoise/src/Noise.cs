@@ -24,6 +24,10 @@ namespace HogNoise
         {
             switch (noiseType)
             {
+                case NoiseType.OpenSimplex2:
+                    return OpenSimplex2In2D(seed, x, y);
+                case NoiseType.OpenSimplex2S:
+                    return OpenSimplex2SIn2D(seed, x, y);
                 case NoiseType.Perlin:
                     return PerlinIn2D(seed, x, y);
                 case NoiseType.Value:
@@ -51,6 +55,10 @@ namespace HogNoise
         {
             switch (noiseType)
             {
+                case NoiseType.OpenSimplex2:
+                    return OpenSimplex2In3D(seed, x, y, z);
+                case NoiseType.OpenSimplex2S:
+                    return OpenSimplex2SIn3D(seed, x, y, z);
                 case NoiseType.Perlin:
                     return PerlinIn3D(seed, x, y, z);
                 case NoiseType.Value:

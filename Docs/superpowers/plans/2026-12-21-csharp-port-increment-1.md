@@ -186,10 +186,10 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S
 
-- [ ] `OpenSimplex2In2D`, `OpenSimplex2In3D` (its second lattice at `~seed`), `OpenSimplex2SIn2D`,
+- [x] *(With both off the list and the four noises stubs returning 0.0, exactly their twelve `NONE` cases failed (`simplex_none` with its two rotations, and `simplex_smooth_none`, on the three point sets), then passed: `30 pass, 0 fail, 28 advisory, 724 unsupported`, Debug and Release.)* `OpenSimplex2In2D`, `OpenSimplex2In3D` (its second lattice at `~seed`), `OpenSimplex2SIn2D`,
   `OpenSimplex2SIn3D`; remove `noise:OPEN_SIMPLEX2` and `noise:OPEN_SIMPLEX2S`. Their fractal-`NONE` hog cases pass
   bit for bit in both configurations, each seen to fail first with its noise dispatched as 0.0.
-- [ ] `OpenSimplex2In3D` at ±infinity, NaN and 1e30 throws nothing in Debug, as it lands: its `x_nsign * PRIME_X` is
+- [x] *(`SamplerTests.OpenSimplex2In3DAtAnExtremeCoordinateThrowsNothing`, five values on each axis and all three. With the `unchecked` on `i1 - (xNSign * PrimeX)` removed, four of five threw `OverflowException` in Debug (NaN takes the z branch, every comparison false); reverted by editing, 92 tests pass in Debug and Release.)* `OpenSimplex2In3D` at ±infinity, NaN and 1e30 throws nothing in Debug, as it lands: its `x_nsign * PRIME_X` is
   where the Rust debug build's overflow check fired. Seen to throw `OverflowException` first with that `unchecked`
   removed. Task 8 covers every other noise.
 
