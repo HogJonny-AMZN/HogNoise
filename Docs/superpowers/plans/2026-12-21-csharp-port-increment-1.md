@@ -105,7 +105,7 @@ Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, 
   `Assert.Fail("planted failure")` test, see the gate test fail with `dotnet test` naming it, and remove it.
 - [x] *(At `090fa10`: all 9 stages passed, 5365 passed, 2599 skipped; the tests stage 82.7s against 163.0s at `815a243` (that gate failed two Makefile tests, Task 2's note), so no cost to see from the C# tests on this machine. `test_csharp_port.py` alone with `HOG_NOISE_REQUIRE_DOTNET`: 59 passed.)* `ci.yml`: the spec's *CI* step and env. `make check` passes; note the tests stage's time against the last full
   gate's (the spec's risk about time).
-- [ ] With the owner's go typed in the builder's session, push the branch as a draft pull request: both
+- [x] *([PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136) at `aa15408`, the owner's go typed 2026-12-21. Both legs green. `setup-dotnet` installed nothing: global.json's `latestPatch` took the runner's 8.0.428 (same 4xx band, S10 allows it), so this step's "installing 8.0.417" was wrong; the bits held on it. `HOG_NOISE_REQUIRE_DOTNET: 1` on both, and the NuGet cache saved on both (`dotnet-cache-Linux-…`, `dotnet-cache-Windows-…`), so restore ran and nothing skipped.)* With the owner's go typed in the builder's session, push the branch as a draft pull request: both
   `ubuntu-latest` and `windows-latest` must show `setup-dotnet` installing 8.0.417 and `test_csharp_port.py` run, not
   skipped, and the NuGet cache saved. This settles the spec's risk about `setup-dotnet` before any noise.
 
@@ -238,14 +238,14 @@ Answers acceptance 7 and *The documents*.
 
 ### Task 10: close-out
 
-- [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
+- [x] *(`make check` at `090fa10` in HogShade's slot: 9 stages, 5365 passed; `test_csharp_port.py` 59 passed with `HOG_NOISE_REQUIRE_DOTNET`. CI on [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136) at `aa15408`: all 15 checks green; both `check` legs set `HOG_NOISE_REQUIRE_DOTNET: 1` and saved the NuGet cache. *Time against the limit* written under *Built*.)* `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped. CI green on every leg; both `check` legs' logs show the C# tests ran. Write a *Time against the limit*
   line under *Built*: each `check` leg's minutes against `timeout-minutes` 25, which stays unless a leg passed 80%.
 - [x] *(Against `origin/main` at `4e0c4a4`: `packages/python/hog-noise/NOTICE | 3 ++-` and `spec/PORTING.md | 3 +++`, nothing else.)* Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists only
   documents: `spec/PORTING.md` and `packages/python/hog-noise/NOTICE`.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the spec's *What increment 1's build found*
+- [x] *(Every step ticked; *Built* with *Time against the limit*; the spec's *What increment 1's build found*, nine points; the ticket names increment 2's plan as next.)* This plan's steps ticked with what each ran; *Built* filled in; the spec's *What increment 1's build found*
   written; the increment-2 plan named in the ticket as next.
-- [ ] The ticket's `State` and *Where it stopped*; the handoff's ports row; the journal.
+- [x] *(Ticket In review, *Where it stopped* and its log; the handoff's lead and *Ports* row; the journal's Task 10 section.)* The ticket's `State` and *Where it stopped*; the handoff's ports row; the journal.
 - [ ] The pull request out of draft, with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md). Message the
   coordinator with its link, anything the spec got wrong, and the text for the comment on ai-first-template#649 (the
   race with `dotnet`, 1 run in 12), which the coordinator posts with the owner's go. Never merge. After the merge,
@@ -253,7 +253,7 @@ Answers acceptance 7 and *The documents*.
 
 ## Built
 
-Built 2026-12-21 on `feat/csharp-port-1`, by the builder session:
+Built 2026-12-21 on `feat/csharp-port-1`, in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136), by the builder session:
 
 - **The library**, `packages/csharp/HogNoise/src`: `Enums.cs`, `NoiseParams.cs` and `NoiseParamsException.cs` (the
   record whole), `Tables.g.cs` (generated), `Hash.cs`, `Transform.cs`, `Noise.cs` (the dispatch, Value, Perlin,
@@ -269,6 +269,10 @@ Built 2026-12-21 on `feat/csharp-port-1`, by the builder session:
   note); the tables have their own target, `make csharp-tables`.
 - **Where the build differs from the spec**, recorded in its *What increment 1's build found*: a `partial class
   Noise` over `Noise.cs` and `Simplex.cs`, a `Kernel` struct in `Fractal.cs`, and `make csharp-tables`.
+- **The SDK on CI is the runner's, not the pin's.** `latestPatch` took the 8.0.428 both runners carry; the bits held
+  on it, as on this machine's 8.0.417.
+- **Time against the limit**: `ubuntu-latest` 3m49s and `windows-latest` 4m12s, of `timeout-minutes` 25 (17%), so
+  the limit stays.
 
 ## The trial
 

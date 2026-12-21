@@ -7,7 +7,9 @@ preference worth carrying forward.
 [design](../design/2026-12-20-a-csharp-port.md) Accepted in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131),
 its [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and [csharp.md](../standards/csharp.md) in
 [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), and
-[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md) Proposed. Metal landed on 2026-12-20
+[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md) in
+[PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133); increment 1, 85 hog cases bit for bit, is in review in
+[PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136). Metal landed on 2026-12-20
 ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
@@ -47,7 +49,8 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   fractal ([PR #78](https://github.com/HogJonny-AMZN/HogNoise/pull/78)).
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
   crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
-  the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119)).
+  the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119));
+  the C# library `packages/csharp/HogNoise`, increment 1 of 3, in review in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight

@@ -340,6 +340,9 @@ when the one before it has landed.
 - **A recipe is one `uv` command, and a `make help` line has no `#`.** The tables have their own target, `make
   csharp-tables`, after `make spec`; "C#" in a help line is a comment to `sh`. The fast stages do not run
   `test_tooling.py`, so after a Makefile change it is run by hand.
+- **CI's SDK is the runner's newest 8.0.4xx, not 8.0.417.** S10's `latestPatch` let `setup-dotnet` take the 8.0.428
+  that `ubuntu-latest` and `windows-latest` carry, and install nothing; the bits held on it. A runner image that
+  moves the band's patch changes CI's compiler without a commit here: the hog cases are what would show it.
 
 ## Acceptance
 
