@@ -169,15 +169,15 @@ Answers *The proof* and S8.
 
 Answers *The arithmetic* and S5. Q3: Value alone, first.
 
-- [ ] `src/Hash.cs`, with unit tests that fail on stubs and then pass: `Wrap32(1L << 31)` is `-(1L << 31)`;
+- [x] *(`tests/HashTests.cs`, 21 cases (the plan's, -0.0 against 0.0, and the hashes against scalar.py's formula): 18 failed on stubs (the 3 others are where a stub's 0 or identity is right), then 21 passed.)* `src/Hash.cs`, with unit tests that fail on stubs and then pass: `Wrap32(1L << 31)` is `-(1L << 31)`;
   `FastFloor(-1.0)` is `-2`, `FastFloor(-0.5)` `-1`, `FastFloor(0.0)` `0`, `FastFloor(1.5)` `1`; `FastRound` at
   `±0.5` and `±1.5`; `PingPong` at 0.5, 1.5 and 2.5; `PyMin` and `PyMax` against Python's `min` and `max` with NaN
   first and second (Python keeps the first argument: `min(nan, 1.0)` is `nan`, `min(1.0, nan)` is `1.0`).
-- [ ] `ValueIn2D`, `ValueIn3D` and `src/Transform.cs` (`Transforms.Apply2D`, `Transforms.Apply3D`) first, alone:
+- [x] *(With `noise:VALUE` off the list and the noise a stub returning 0.0, exactly the six failed (`value_none` on `grid_y0`, `scatter_2d`, `scatter_3d`, for `fnl` and `fns`), then passed: `6 pass, 0 fail, 5 advisory, 771 unsupported`, Debug and Release.)* `ValueIn2D`, `ValueIn3D` and `src/Transform.cs` (`Transforms.Apply2D`, `Transforms.Apply3D`) first, alone:
   remove `noise:VALUE` from `Pending.Entries`, see the six Value hog cases with fractal `NONE` (two `grid_y0`, two
   `scatter_2d`, two `scatter_3d`) fail on the value with the noise a stub returning 0.0, then pass, through Task 4's
   `SampleGrid` and `SamplePoints(2D)` (Q6).
-- [ ] `PerlinIn2D` and `PerlinIn3D`; remove `noise:PERLIN`. Every hog case with Value or Perlin and fractal `NONE` passes bit for bit
+- [x] *(Its twelve `NONE` cases failed with the noise a stub, then passed: `18 pass, 0 fail, 16 advisory, 748 unsupported`, Debug and Release, 87 tests; `dotnet format` exits 0.)* `PerlinIn2D` and `PerlinIn3D`; remove `noise:PERLIN`. Every hog case with Value or Perlin and fractal `NONE` passes bit for bit
   in Debug and Release, the `IMPROVE_XY` and `IMPROVE_XZ` rotations among them.
 
 ### Task 6: OpenSimplex2 and OpenSimplex2S

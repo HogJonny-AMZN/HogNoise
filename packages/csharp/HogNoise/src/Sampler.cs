@@ -11,7 +11,7 @@ namespace HogNoise
     public sealed class Sampler
     {
         /// <summary>The noise types this build has ported.</summary>
-        private static readonly NoiseType[] NoisesPorted = Array.Empty<NoiseType>();
+        private static readonly NoiseType[] NoisesPorted = { NoiseType.Perlin, NoiseType.Value };
 
         /// <summary>The fractal types this build has ported, beside <c>None</c>.</summary>
         private static readonly FractalType[] FractalsPorted = Array.Empty<FractalType>();
@@ -20,6 +20,7 @@ namespace HogNoise
         private readonly Kernel _kernel;
         private readonly long _seed;
         private readonly float _frequency;
+        private readonly Transform3D _transform3D;
 
         /// <summary>A sampler of <paramref name="p"/>, validated: <see cref="NoiseParams.Validated"/>'s copy is kept,
         /// and the record given is not.</summary>
@@ -45,6 +46,7 @@ namespace HogNoise
             _kernel = new Kernel(validated);
             _seed = Hash.Wrap32(validated.Seed);
             _frequency = (float)validated.Frequency;
+            _transform3D = validated.NoiseTransform3D();
         }
 
         /// <summary>A copy of the record this sampler samples: changing it changes nothing here.</summary>
@@ -144,6 +146,7 @@ namespace HogNoise
         {
             double fx = (float)(x * _frequency);
             double fy = (float)(y * _frequency);
+            (fx, fy) = Transforms.Apply2D(_kernel.NoiseType, fx, fy);
             return Fractal.In2D(_kernel, _seed, fx, fy);
         }
 
@@ -154,6 +157,7 @@ namespace HogNoise
             double fx = (float)(x * _frequency);
             double fy = (float)(y * _frequency);
             double fz = (float)(z * _frequency);
+            (fx, fy, fz) = Transforms.Apply3D(_transform3D, fx, fy, fz);
             return Fractal.In3D(_kernel, _seed, fx, fy, fz);
         }
     }
