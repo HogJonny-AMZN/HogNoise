@@ -195,11 +195,11 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
 
 ### Task 7: ValueCubic and the three fractals
 
-- [ ] `ValueCubicIn2D`, `ValueCubicIn3D` and their helpers; the 2D and 3D fractals for `NONE`, `FBM`, `RIDGED` and
+- [x] *(With the four off the list, ValueCubic a stub and the three fractals returning 0.0, 55 cases failed on the value: `30 pass, 55 fail, 87 advisory, 610 unsupported`, none stale. Then all passed. The 3D helpers take `scalar.py`'s own arguments, not arrays, so a sample allocates nothing.)* `ValueCubicIn2D`, `ValueCubicIn3D` and their helpers; the 2D and 3D fractals for `NONE`, `FBM`, `RIDGED` and
   `PING_PONG`. Keep the 2D FBm's clamp (`PyMin(n + 1.0, 2.0)`) and the 3D FBm without it, as `scalar.py` 1773 and 1840
   have them. Remove `noise:VALUE_CUBIC`, `fractal:FBM`, `fractal:RIDGED` and `fractal:PING_PONG`; see the cases fail
   with the fractal a stub returning 0.0, then pass.
-- [ ] The 85 increment-1 hog cases pass bit for bit in Debug and Release, the genasgrid one included:
+- [x] *(`vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported` in Debug and Release, `genasgrid_opensimplex2_fbm_scales_0.7_1.0_1.3` among the passes; `Pending.Entries` is the twelve; 92 tests; `dotnet format` exits 0.)* The 85 increment-1 hog cases pass bit for bit in Debug and Release, the genasgrid one included:
   `vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, as the Rust crate's increment 1 counted. If
   the count differs, find why before going on. `Pending.Entries` is exactly the Rust increment's twelve:
   `noise:CELLULAR`, `noise:WHITE_NOISE`, `noise:SIMPLEX_CLASSIC`, `fractal:BILLOW`, `fractal:RIGID_MULTI`,

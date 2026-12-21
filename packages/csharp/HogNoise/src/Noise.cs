@@ -30,6 +30,8 @@ namespace HogNoise
                     return OpenSimplex2SIn2D(seed, x, y);
                 case NoiseType.Perlin:
                     return PerlinIn2D(seed, x, y);
+                case NoiseType.ValueCubic:
+                    return ValueCubicIn2D(seed, x, y);
                 case NoiseType.Value:
                     return ValueIn2D(seed, x, y);
                 default:
@@ -61,6 +63,8 @@ namespace HogNoise
                     return OpenSimplex2SIn3D(seed, x, y, z);
                 case NoiseType.Perlin:
                     return PerlinIn3D(seed, x, y, z);
+                case NoiseType.ValueCubic:
+                    return ValueCubicIn3D(seed, x, y, z);
                 case NoiseType.Value:
                     return ValueIn3D(seed, x, y, z);
                 default:
@@ -161,5 +165,96 @@ namespace HogNoise
             double yf1 = Hash.Lerp(xf01, xf11, ys);
             return Hash.Lerp(yf0, yf1, zs) * 0.964921414852142333984375;
         }
+
+        /// <remarks>scalar.py: value_cubic2</remarks>
+        internal static double ValueCubicIn2D(long seed, double x, double y)
+        {
+            long x1 = Hash.FastFloor(x);
+            long y1 = Hash.FastFloor(y);
+            double xs = x - x1;
+            double ys = y - y1;
+            x1 = Hash.Wrap32(unchecked(x1 * Hash.PrimeX));
+            y1 = Hash.Wrap32(unchecked(y1 * Hash.PrimeY));
+            long x0 = Hash.Wrap32(x1 - Hash.PrimeX);
+            long y0 = Hash.Wrap32(y1 - Hash.PrimeY);
+            long x2 = Hash.Wrap32(x1 + Hash.PrimeX);
+            long y2 = Hash.Wrap32(y1 + Hash.PrimeY);
+            long x3 = Hash.Wrap32(x1 + Hash.Wrap32(Hash.PrimeX << 1));
+            long y3 = Hash.Wrap32(y1 + Hash.Wrap32(Hash.PrimeY << 1));
+            return Hash.CubicLerp(
+                ValueCubicRow2(seed, x0, x1, x2, x3, y0, xs),
+                ValueCubicRow2(seed, x0, x1, x2, x3, y1, xs),
+                ValueCubicRow2(seed, x0, x1, x2, x3, y2, xs),
+                ValueCubicRow2(seed, x0, x1, x2, x3, y3, xs),
+                ys) * (1.0 / (1.5 * 1.5));
+        }
+
+        /// <summary>One row of <c>value_cubic2</c>'s sixteen corners, as its inner <c>_cubic_lerp</c> calls.</summary>
+        private static double ValueCubicRow2(long seed, long x0, long x1, long x2, long x3, long yp, double xs) =>
+            Hash.CubicLerp(
+                Hash.ValCoord2(seed, x0, yp),
+                Hash.ValCoord2(seed, x1, yp),
+                Hash.ValCoord2(seed, x2, yp),
+                Hash.ValCoord2(seed, x3, yp),
+                xs);
+
+        /// <remarks>scalar.py: value_cubic3</remarks>
+        internal static double ValueCubicIn3D(long seed, double x, double y, double z)
+        {
+            long x1 = Hash.FastFloor(x);
+            long y1 = Hash.FastFloor(y);
+            long z1 = Hash.FastFloor(z);
+            double xs = x - x1;
+            double ys = y - y1;
+            double zs = z - z1;
+            x1 = Hash.Wrap32(unchecked(x1 * Hash.PrimeX));
+            y1 = Hash.Wrap32(unchecked(y1 * Hash.PrimeY));
+            z1 = Hash.Wrap32(unchecked(z1 * Hash.PrimeZ));
+            long x0 = Hash.Wrap32(x1 - Hash.PrimeX);
+            long y0 = Hash.Wrap32(y1 - Hash.PrimeY);
+            long z0 = Hash.Wrap32(z1 - Hash.PrimeZ);
+            long x2 = Hash.Wrap32(x1 + Hash.PrimeX);
+            long y2 = Hash.Wrap32(y1 + Hash.PrimeY);
+            long z2 = Hash.Wrap32(z1 + Hash.PrimeZ);
+            long x3 = Hash.Wrap32(x1 + Hash.Wrap32(Hash.PrimeX << 1));
+            long y3 = Hash.Wrap32(y1 + Hash.Wrap32(Hash.PrimeY << 1));
+            long z3 = Hash.Wrap32(z1 + Hash.Wrap32(Hash.PrimeZ << 1));
+            return Hash.CubicLerp(
+                ValueCubicPlane3(seed, x0, x1, x2, x3, y0, y1, y2, y3, z0, xs, ys),
+                ValueCubicPlane3(seed, x0, x1, x2, x3, y0, y1, y2, y3, z1, xs, ys),
+                ValueCubicPlane3(seed, x0, x1, x2, x3, y0, y1, y2, y3, z2, xs, ys),
+                ValueCubicPlane3(seed, x0, x1, x2, x3, y0, y1, y2, y3, z3, xs, ys),
+                zs) * (1.0 / (1.5 * 1.5 * 1.5));
+        }
+
+        /// <remarks>scalar.py: _value_cubic3_row</remarks>
+        private static double ValueCubicRow3(long seed, long x0, long x1, long x2, long x3, long yp, long zp, double xs) =>
+            Hash.CubicLerp(
+                Hash.ValCoord3(seed, x0, yp, zp),
+                Hash.ValCoord3(seed, x1, yp, zp),
+                Hash.ValCoord3(seed, x2, yp, zp),
+                Hash.ValCoord3(seed, x3, yp, zp),
+                xs);
+
+        /// <remarks>scalar.py: _value_cubic3_plane</remarks>
+        private static double ValueCubicPlane3(
+            long seed,
+            long x0,
+            long x1,
+            long x2,
+            long x3,
+            long y0,
+            long y1,
+            long y2,
+            long y3,
+            long zp,
+            double xs,
+            double ys) =>
+            Hash.CubicLerp(
+                ValueCubicRow3(seed, x0, x1, x2, x3, y0, zp, xs),
+                ValueCubicRow3(seed, x0, x1, x2, x3, y1, zp, xs),
+                ValueCubicRow3(seed, x0, x1, x2, x3, y2, zp, xs),
+                ValueCubicRow3(seed, x0, x1, x2, x3, y3, zp, xs),
+                ys);
     }
 }
