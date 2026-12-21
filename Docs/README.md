@@ -21,6 +21,9 @@
 | [../packages/rust/hog-noise/README.md](../packages/rust/hog-noise/README.md) | the Rust port: the crate, what it covers, its calls, how its tests run |
 | [superpowers/specs/2026-12-12-rust-port.md](superpowers/specs/2026-12-12-rust-port.md) | the Rust port's spec: the crate, its interface, the arithmetic, the proof, the three increments (Accepted 2026-12-12) |
 | [superpowers/plans/2026-12-12-rust-port-increment-1.md](superpowers/plans/2026-12-12-rust-port-increment-1.md) | the Rust port's first increment: the crate, its proof and the smooth noises, nine tasks (Accepted 2026-12-12; built) |
+| [../packages/csharp/HogNoise/README.md](../packages/csharp/HogNoise/README.md) | the C# port, for Unity and Godot: the library, what it covers, its calls, its contract, how its tests run |
+| [superpowers/specs/2026-12-20-a-csharp-port.md](superpowers/specs/2026-12-20-a-csharp-port.md) | the C# port's spec: the library, its interface, the arithmetic, the proof, the gate, the three increments (Accepted) |
+| [superpowers/plans/2026-12-21-csharp-port-increment-1.md](superpowers/plans/2026-12-21-csharp-port-increment-1.md) | the C# port's first increment: the library, its proof and the smooth noises, ten tasks (Accepted 2026-12-21) |
 | [findability.md](findability.md) | who searches for HogNoise and why, and the surfaces (README, topics, metadata, llms.txt) that must say so |
 | [noise/GALLERY.md](noise/GALLERY.md) | every noise type rendered, generated from the enums |
 | [decisions/ADR-007-noise-kernels-port.md](decisions/ADR-007-noise-kernels-port.md) | why a port rather than a binding, with the measurements |

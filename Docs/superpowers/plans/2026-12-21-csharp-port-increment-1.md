@@ -228,9 +228,9 @@ Answers *Lengths and refusals* (S3) and the spec's `SamplerTests`. The gradient 
 
 Answers acceptance 7 and *The documents*.
 
-- [ ] The mutation: change `HashMul` by one, run `dotnet test -c Release`, see `VectorsTests` fail naming cases, then
+- [x] *(`0x27D4EB2D` to `...2E`, `dotnet test -c Release`: `vectors: 782 cases: 0 pass, 85 fail, 87 advisory, 610 unsupported`, the first `FAIL hog/fnl/cubic_fbm/grid_y0: 16384 of 16384 values differ in their bits; the first, at point 0, is 0.0136866756, the file's -0.0135151371`; reverted by editing.)* The mutation: change `HashMul` by one, run `dotnet test -c Release`, see `VectorsTests` fail naming cases, then
   revert by editing. Paste the summary line and the first `FAIL` line into the pull request.
-- [ ] The library's `README.md` in full, as the spec's *The documents* says, its example run as a throwaway test and
+- [x] *(Its example ran as a throwaway test (the grid 65,536 values, `(float)Sample` at `x = 1.5` equal to `SamplePoints'`) and was deleted. *The ports*, `Docs/README.md` (the README, the spec and this plan), the glossary row, and `NOTICE` at the root and its five copies. `check.py --only docs` passes; the three test files, 130 passed.)* The library's `README.md` in full, as the spec's *The documents* says, its example run as a throwaway test and
   deleted; `spec/PORTING.md`'s *The ports*, `Docs/README.md`, the glossary's **Pending list** row, and every `NOTICE`
   (the root's and each copy the byte-for-byte tests hold) naming `Tables.g.cs`'s tables as FastNoiseLite's.
   `uv run python tools/check.py --only docs` passes, and `uv run pytest tests/test_csharp_port.py tests/test_rust_crate.py

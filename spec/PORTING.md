@@ -50,6 +50,9 @@ says (its L3 and L4).
 
 - **Rust**, [`packages/rust/hog-noise`](../packages/rust/hog-noise/README.md), the first: a CPU port, held to the hog
   cases bit for bit. Its `tests/pending.rs` lists what it has not ported yet.
+- **C#**, [`packages/csharp/HogNoise`](../packages/csharp/HogNoise/README.md), for Unity and Godot: a pure C# library,
+  held to the hog cases bit for bit on .NET 8, built in three increments. Its `tests/Pending.cs` lists what it has not
+  ported yet.
 
 ## The licence
 
