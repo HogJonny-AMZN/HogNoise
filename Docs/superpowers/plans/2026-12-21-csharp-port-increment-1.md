@@ -133,17 +133,17 @@ Answers *The tables* and S4; acceptance 5.
 Answers *The interface* (the enums, `EnumNames`, `NoiseParams`, `NoiseParamsException`, the derived values), S1 and
 S2; acceptance 3.
 
-- [ ] Test first, `tests/RecordCaseTests.cs`, with `Repository.Root` and the port spec's reader in
+- [x] *(On stubs that read a field and return the wrong value (C#'s member names for the schema's, `FromFields` ignoring its input): `Failed: 3`, `265 mismatches`, `Expected: "OPEN_SIMPLEX2" But was: "OpenSimplex2"`. The reader is `Json.Value` in `tests/Common/Manifest.cs`, with its own test of the number rule; `CA1861` and `CA1870` asked for a cached `SearchValues<char>`.)* Test first, `tests/RecordCaseTests.cs`, with `Repository.Root` and the port spec's reader in
   `tests/Common/Manifest.cs` (`System.Text.Json`; the spec's JSON number rule; `spec/params.schema.json` and
   `spec/params.cases.json` checked against `spec/manifest.json`'s sha256 first, a mismatch failing with the file's
   name): every record case as the spec's `RecordCaseTests` says, `kernel_args` compared element by element (a `long`
   to a `long`, a `double` bit for bit), a refused case's `Field` as well as its `Kind`; the defaults; each enum's
   values against `x-values`; `TryFromName` and `TryFromAlias` against the schema's names and `x-aliases`, and each
   refusing a name not there. All 56 cases run, `bool_for_int` among them: the test fails if fewer than 56 ran.
-- [ ] `src/Enums.cs`, `src/NoiseParams.cs`, `src/NoiseParamsException.cs`. Port `__post_init__`'s refusals in its
+- [x] *(`11 passed`, all 56 cases, in Debug and Release through the gate test. `Validated` also refuses an enum set to no member's value, where Python's construction makes each enum from its value first (`NoiseType(99)` raises); `ParamsErrorKind` shares `Enums.cs`.)* `src/Enums.cs`, `src/NoiseParams.cs`, `src/NoiseParamsException.cs`. Port `__post_init__`'s refusals in its
   order; `FromFields`' type refusals come before construction; `FractalBounding()` from `params.py`'s
   `fractal_bounding`, in `double`. Every record case passes, in Debug and Release.
-- [ ] Unit tests beside them: `Validated()` leaves the record it is called on unchanged, and `Clone()` is a copy that,
+- [x] *(`tests/NoiseParamsTests.cs`, `21 passed`; seen to fail on three mutations, each reverted by editing: `Validated` working on `this` (1 failed), `Clone` returning `this` (2 failed), a null read as 0 (1 failed). Added: an `int` and a `float` read as `long` and `double`, an enum out of range refused by `Validated`, unknown keys named sorted with no field.)* Unit tests beside them: `Validated()` leaves the record it is called on unchanged, and `Clone()` is a copy that,
   changed, changes nothing; a field given twice to `FromFields` keeps its last value; `null` and a type not in the
   spec's list (a `decimal`) are refused naming the field.
 
