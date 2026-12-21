@@ -210,7 +210,7 @@ Answers *The arithmetic* and S5. Q3: Value alone, first.
 
 Answers *Lengths and refusals* (S3) and the spec's `SamplerTests`. The gradient refusal waits for increment 3's call.
 
-- [ ] Test first, `tests/SamplerTests.cs`, each seen to fail on a mutation of what it holds:
+- [x] *(Before the checks, the 9 length and shape tests failed; the rest each failed on a mutation, reverted by editing: `Sample` rounding `z + 1e-3` (`SampleRounded...`), the 2D array form swapping its axes (`TheSpanAndArrayForms...`), `Params` returning its own record (`ParamsIsACopy...`), no `Validated()` (`ARecordSetOutOfRange...`), `ValueIn2D's `x0 * PrimeX` checked (12 Value configurations threw `OverflowException` in Debug), and a shared `_scratch` field (83 of 85 thread cases failed). The length rule is Rust's: `xs` sets it, and the first argument differing is named.)* Test first, `tests/SamplerTests.cs`, each seen to fail on a mutation of what it holds:
   - each of S3's length and shape refusals throws its exception naming the argument, with the output pre-filled and
     checked unchanged: an input or output of the wrong length, for each call; a shape axis negative; a shape whose
     product passes `int.MaxValue`; a `start` whose last cell overflows `long`;
@@ -222,7 +222,7 @@ Answers *Lengths and refusals* (S3) and the spec's `SamplerTests`. The gradient 
     (overflow checked) and Release, seen to throw `OverflowException` in Debug first with one `unchecked` removed;
   - for each ported hog case, one sampler shared by eight threads, each sampling the case's points in its own order,
     20 rounds, gives the single-threaded bits.
-- [ ] The checks in `Sampler.cs` that make them pass, before anything is written.
+- [x] *(`SameLength` and `Cells` (a negative axis, a product past `int.MaxValue`, a last cell past `long.MaxValue`), before anything is written or allocated. 250 tests pass in Debug and Release, still `85 pass, 0 fail, 87 advisory, 610 unsupported`; `test_csharp_port.py` passes.)* The checks in `Sampler.cs` that make them pass, before anything is written.
 
 ### Task 9: the mutation, and the documents
 

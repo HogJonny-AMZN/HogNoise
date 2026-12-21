@@ -83,9 +83,23 @@ namespace HogNoise
         /// <c>hog_noise</c> driver's is.</summary>
         public double Sample(double x, double y, double z = 0.0) => Point3D((float)x, (float)y, (float)z);
 
+        /// <summary>Refuse <paramref name="name"/>'s length when it is not <paramref name="n"/>, <c>xs</c>'s.</summary>
+        private static void SameLength(string name, int length, int n)
+        {
+            if (length != n)
+            {
+                throw new ArgumentException($"{name} has {length} values, and xs has {n}: each must have one a point", name);
+            }
+        }
+
         /// <summary>The noise at each 3D point, rounded to float32 into <paramref name="output"/>.</summary>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, before
+        /// anything is written.</exception>
         public void SamplePoints(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> zs, Span<float> output)
         {
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            SameLength(nameof(zs), zs.Length, xs.Length);
+            SameLength(nameof(output), output.Length, xs.Length);
             for (int i = 0; i < output.Length; i++)
             {
                 output[i] = (float)Point3D(xs[i], ys[i], zs[i]);
@@ -97,8 +111,12 @@ namespace HogNoise
             SamplePoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan());
 
         /// <summary>The noise at each 2D point, rounded to float32 into <paramref name="output"/>.</summary>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, before
+        /// anything is written.</exception>
         public void SamplePoints2D(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, Span<float> output)
         {
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            SameLength(nameof(output), output.Length, xs.Length);
             for (int i = 0; i < output.Length; i++)
             {
                 output[i] = (float)Point2D(xs[i], ys[i]);
@@ -112,12 +130,23 @@ namespace HogNoise
         /// <summary>The noise on a grid into <paramref name="output"/>, C order (<c>x</c> outermost): cell
         /// <c>[ix, iy, iz]</c> at <c>(float)((start + i) * scale)</c> on each axis.</summary>
         /// <remarks>scalar.py: sample_grid</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">For a negative axis of <paramref name="shape"/>, a product
+        /// past <c>int.MaxValue</c>, or a <paramref name="start"/> whose last cell overflows <c>long</c>.</exception>
+        /// <exception cref="ArgumentException">For an <paramref name="output"/> that is not the shape's product long.
+        /// Each before anything is written.</exception>
         public void SampleGrid(
             (long X, long Y, long Z) start,
             (int X, int Y, int Z) shape,
             (double X, double Y, double Z) scales,
             Span<float> output)
         {
+            int cells = Cells(start, shape);
+            if (output.Length != cells)
+            {
+                throw new ArgumentException(
+                    $"output has {output.Length} values, and the shape ({shape.X}, {shape.Y}, {shape.Z}) {cells} cells",
+                    nameof(output));
+            }
             int cell = 0;
             for (int ix = 0; ix < shape.X; ix++)
             {
@@ -136,12 +165,40 @@ namespace HogNoise
 
         /// <summary>The noise on a grid, C order (<c>x</c> outermost), in a new array.</summary>
         /// <remarks>scalar.py: sample_grid</remarks>
+        /// <exception cref="ArgumentOutOfRangeException">For a negative axis of <paramref name="shape"/>, a product
+        /// past <c>int.MaxValue</c>, or a <paramref name="start"/> whose last cell overflows <c>long</c>, before
+        /// anything is allocated.</exception>
         public float[] SampleGrid((long X, long Y, long Z) start, (int X, int Y, int Z) shape, (double X, double Y, double Z) scales)
         {
-            var output = new float[(long)shape.X * shape.Y * shape.Z];
+            var output = new float[Cells(start, shape)];
             SampleGrid(start, shape, scales, output);
             return output;
         }
+
+        /// <summary>The number of cells of a grid, after its shape and start are checked.</summary>
+        private static int Cells((long X, long Y, long Z) start, (int X, int Y, int Z) shape)
+        {
+            if (shape.X < 0 || shape.Y < 0 || shape.Z < 0)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(shape), $"shape ({shape.X}, {shape.Y}, {shape.Z}) has a negative axis");
+            }
+            long product = (long)shape.X * shape.Y;
+            product = product > int.MaxValue ? product : product * shape.Z;
+            if (product > int.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(shape), $"shape ({shape.X}, {shape.Y}, {shape.Z}) has more cells than an array holds");
+            }
+            if (LastCellOverflows(start.X, shape.X) || LastCellOverflows(start.Y, shape.Y) || LastCellOverflows(start.Z, shape.Z))
+            {
+                throw new ArgumentOutOfRangeException(
+                    nameof(start), $"start ({start.X}, {start.Y}, {start.Z}) puts the grid's last cell past long.MaxValue");
+            }
+            return (int)product;
+        }
+
+        private static bool LastCellOverflows(long start, int count) => count > 0 && start > long.MaxValue - (count - 1);
 
         /// <summary><c>sample_2d</c>'s body for one point, before its rounding to float32.</summary>
         /// <remarks>scalar.py: sample_2d</remarks>

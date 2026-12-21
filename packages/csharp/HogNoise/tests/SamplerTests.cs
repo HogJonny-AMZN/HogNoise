@@ -1,19 +1,213 @@
 // The sampler's contract (the spec's *Lengths and refusals* and SamplerTests): lengths refused before anything is
 // written, the call forms agreeing, the record kept apart, extreme coordinates, and threads sharing one sampler.
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using HogNoise.Tests.Common;
 using NUnit.Framework;
 
 namespace HogNoise.Tests
 {
     public class SamplerTests
     {
+        private const float Fill = 7.0f;
+
+        private static readonly float[] Half = { 0.5f };
+
         private static readonly double[] Extremes =
         {
             double.PositiveInfinity, double.NegativeInfinity, double.NaN, 1e30, -1e30,
         };
 
+        private static readonly NoiseType[] Noises =
+        {
+            NoiseType.OpenSimplex2, NoiseType.OpenSimplex2S, NoiseType.Perlin, NoiseType.ValueCubic, NoiseType.Value,
+        };
+
+        private static readonly FractalType[] Fractals =
+        {
+            FractalType.None, FractalType.Fbm, FractalType.Ridged, FractalType.PingPong,
+        };
+
+        private static readonly Rotation3D[] Rotations =
+        {
+            Rotation3D.None, Rotation3D.ImproveXYPlanes, Rotation3D.ImproveXZPlanes,
+        };
+
+        private static Sampler Fbm() => new Sampler(new NoiseParams { FractalType = FractalType.Fbm });
+
+        private static float[] Filled(int n) => Enumerable.Repeat(Fill, n).ToArray();
+
+        private static void Untouched(float[] output, string because) =>
+            Assert.That(output.All(v => v == Fill), Is.True, $"{because}: the output was written before the refusal");
+
+        private static void RefusedNaming<T>(string name, TestDelegate call, float[] output)
+            where T : ArgumentException
+        {
+            T e = Assert.Throws<T>(call, name)!;
+            Assert.That(e.ParamName, Is.EqualTo(name), e.Message);
+            Untouched(output, name);
+        }
+
+        // xs sets the length, and the first argument that differs from it is named, as the Rust crate's same_lengths
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("zs", "zs")]
+        [TestCase("output", "output")]
+        public void SamplePointsRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] zs = new float[wrong == "zs" ? 5 : 4];
+            float[] output = Filled(wrong == "output" ? 5 : 4);
+            RefusedNaming<ArgumentException>(named, () => s.SamplePoints(xs, ys, zs, output), output);
+        }
+
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("output", "output")]
+        public void SamplePoints2DRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] output = Filled(wrong == "output" ? 5 : 4);
+            RefusedNaming<ArgumentException>(named, () => s.SamplePoints2D(xs, ys, output), output);
+        }
+
+        [Test]
+        public void SampleGridRefusesAnOutputThatIsNotTheShapesProduct()
+        {
+            Sampler s = Fbm();
+            float[] output = Filled(5);
+            RefusedNaming<ArgumentException>("output", () => s.SampleGrid((0, 0, 0), (2, 2, 1), (1.0, 1.0, 1.0), output), output);
+        }
+
+        [Test]
+        public void SampleGridRefusesANegativeAxisAProductPastIntAndAStartThatOverflows()
+        {
+            Sampler s = Fbm();
+            float[] output = Filled(4);
+            RefusedNaming<ArgumentOutOfRangeException>(
+                "shape", () => s.SampleGrid((0, 0, 0), (2, -2, -1), (1.0, 1.0, 1.0), output), output);
+            RefusedNaming<ArgumentOutOfRangeException>(
+                "shape", () => s.SampleGrid((0, 0, 0), (65536, 65536, 1), (1.0, 1.0, 1.0), output), output);
+            RefusedNaming<ArgumentOutOfRangeException>(
+                "start", () => s.SampleGrid((0, long.MaxValue, 0), (1, 2, 2), (1.0, 1.0, 1.0), output), output);
+            // The array form checks before it allocates
+            Assert.That(
+                Assert.Throws<ArgumentOutOfRangeException>(() => s.SampleGrid((0, 0, 0), (65536, 65536, 1), (1.0, 1.0, 1.0)))!.ParamName,
+                Is.EqualTo("shape"));
+            Assert.That(
+                Assert.Throws<ArgumentOutOfRangeException>(() => s.SampleGrid((long.MaxValue, 0, 0), (2, 1, 1), (1.0, 1.0, 1.0)))!.ParamName,
+                Is.EqualTo("start"));
+            // A last cell exactly at long.MaxValue is in range
+            Assert.DoesNotThrow(() => s.SampleGrid((long.MaxValue, 0, 0), (1, 1, 1), (1.0, 1.0, 1.0)));
+        }
+
+        private static (float[] Xs, float[] Ys, float[] Zs) Points(int n)
+        {
+            var random = new Random(1337);
+            float Next() => (float)((random.NextDouble() * 2000.0) - 1000.0);
+            float[] xs = Enumerable.Range(0, n).Select(_ => Next()).ToArray();
+            float[] ys = Enumerable.Range(0, n).Select(_ => Next()).ToArray();
+            float[] zs = Enumerable.Range(0, n).Select(_ => Next()).ToArray();
+            return (xs, ys, zs);
+        }
+
+        private static int[] Bits(float[] values) => values.Select(BitConverter.SingleToInt32Bits).ToArray();
+
+        [Test]
+        public void SampleRoundedIsSamplePointsAtThatPoint()
+        {
+            Sampler s = Fbm();
+            (float[] xs, float[] ys, float[] zs) = Points(64);
+            var output = new float[64];
+            s.SamplePoints(xs, ys, zs, output);
+            float[] one = Enumerable.Range(0, 64).Select(i => (float)s.Sample(xs[i], ys[i], zs[i])).ToArray();
+            Assert.That(Bits(one), Is.EqualTo(Bits(output)));
+        }
+
+        [Test]
+        public void TheSpanAndArrayFormsGiveTheSameBits()
+        {
+            Sampler s = Fbm();
+            (float[] xs, float[] ys, float[] zs) = Points(64);
+            var array = new float[64];
+            var span = new float[64];
+            s.SamplePoints(xs, ys, zs, array);
+            s.SamplePoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "SamplePoints");
+            s.SamplePoints2D(xs, ys, array);
+            s.SamplePoints2D(xs.AsSpan(), ys.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "SamplePoints2D");
+            float[] grid = s.SampleGrid((-3, 4, 5), (4, 3, 2), (0.7, 1.0, 1.3));
+            var gridSpan = new float[24];
+            s.SampleGrid((-3, 4, 5), (4, 3, 2), (0.7, 1.0, 1.3), gridSpan.AsSpan());
+            Assert.That(Bits(gridSpan), Is.EqualTo(Bits(grid)), "SampleGrid");
+        }
+
+        [Test]
+        public void ARecordSetOutOfRangeIsNormalisedOrRefusedByNewSampler()
+        {
+            var p = new NoiseParams { FractalType = FractalType.Fbm, Octaves = 0, PerturbOctaves = -3 };
+            var s = new Sampler(p);
+            Assert.That(s.Params.Octaves, Is.EqualTo(1));
+            Assert.That(s.Params.PerturbOctaves, Is.EqualTo(1));
+            Assert.That(p.Octaves, Is.EqualTo(0), "the record given is unchanged");
+            var refused = new NoiseParams { SlopeDamping = -1.0 };
+            NoiseParamsException e = Assert.Throws<NoiseParamsException>(() => _ = new Sampler(refused))!;
+            Assert.That(e.Kind, Is.EqualTo(ParamsErrorKind.Invalid));
+            Assert.That(e.Field, Is.EqualTo("slope_damping"));
+        }
+
+        [Test]
+        public void ParamsIsACopyThatChangedChangesNothing()
+        {
+            var p = new NoiseParams { FractalType = FractalType.Fbm };
+            var s = new Sampler(p);
+            double before = s.Sample(1.5, 2.5, 3.5);
+            NoiseParams copy = s.Params;
+            copy.Seed = 42;
+            copy.Frequency = 3.0;
+            p.Seed = 43;
+            Assert.That(s.Params.Seed, Is.EqualTo(1337));
+            Assert.That(s.Params.Frequency, Is.EqualTo(0.01));
+            Assert.That(s.Sample(1.5, 2.5, 3.5), Is.EqualTo(before));
+        }
+
+        private static IEnumerable<TestCaseData> Configurations() =>
+            from noise in Noises
+            from fractal in Fractals
+            from rotation in Rotations
+            select new TestCaseData(noise, fractal, rotation);
+
+        /// <summary>Every noise, fractal and rotation of this build at an extreme coordinate, through the sampler's
+        /// calls: its value is not promised (the spec's <i>The arithmetic</i>); that it throws nothing, in Debug with
+        /// overflow checked and in Release, is.</summary>
+        [TestCaseSource(nameof(Configurations))]
+        public void EveryConfigurationAtAnExtremeCoordinateThrowsNothing(NoiseType noise, FractalType fractal, Rotation3D rotation)
+        {
+            var s = new Sampler(new NoiseParams { NoiseType = noise, FractalType = fractal, Rotation3D = rotation });
+            var output = new float[1];
+            foreach (double v in Extremes)
+            {
+                float f = (float)v;
+                Assert.DoesNotThrow(() => s.Sample(v, 0.5, 0.25), $"3D x = {v}");
+                Assert.DoesNotThrow(() => s.Sample(0.5, v, 0.25), $"3D y = {v}");
+                Assert.DoesNotThrow(() => s.Sample(0.5, 0.25, v), $"3D z = {v}");
+                Assert.DoesNotThrow(() => s.Sample(v, v, v), $"3D all = {v}");
+                Assert.DoesNotThrow(() => s.SamplePoints2D(new[] { f }, Half, output), $"2D x = {v}");
+                Assert.DoesNotThrow(() => s.SamplePoints2D(Half, new[] { f }, output), $"2D y = {v}");
+                Assert.DoesNotThrow(() => s.SamplePoints2D(new[] { f }, new[] { f }, output), $"2D both = {v}");
+            }
+        }
+
         /// <summary>Where the Rust debug build's overflow check fired: <c>x_nsign * PRIME_X</c>, at a coordinate whose
-        /// lattice integer is far past <c>int</c>. Its value there is not promised (the spec's <i>The arithmetic</i>);
-        /// that it throws nothing, in Debug with overflow checked, is.</summary>
+        /// lattice integer is far past <c>int</c>.</summary>
         [TestCaseSource(nameof(Extremes))]
         public void OpenSimplex2In3DAtAnExtremeCoordinateThrowsNothing(double v)
         {
@@ -21,6 +215,70 @@ namespace HogNoise.Tests
             Assert.DoesNotThrow(() => Noise.OpenSimplex2In3D(1337, 0.5, v, 0.25), "y");
             Assert.DoesNotThrow(() => Noise.OpenSimplex2In3D(1337, 0.5, 0.25, v), "z");
             Assert.DoesNotThrow(() => Noise.OpenSimplex2In3D(1337, v, v, v), "all three");
+        }
+
+        private static readonly Lazy<Vectors> TheVectors = new Lazy<Vectors>(() => Vectors.Load(Vectors.Folder));
+
+        private static IEnumerable<string> PortedHogCases()
+        {
+            Vectors vectors = TheVectors.Value;
+            return vectors.Cases
+                .Where(c => c.Set == "hog" && Compare.Run(c, vectors.PointSets[c.PointSet]).Kind == VerdictKind.Pass)
+                .Select(c => c.Id);
+        }
+
+        /// <summary>One sampler shared by eight threads, each sampling the case's points in its own order, 20 rounds,
+        /// gives the single-threaded bits, which are the file's: the sampler holds nothing a call changes.</summary>
+        [TestCaseSource(nameof(PortedHogCases))]
+        public void EightThreadsSharingOneSamplerGiveTheSingleThreadedBits(string id)
+        {
+            Case c = TheVectors.Value.Cases.Single(v => v.Id == id);
+            PointSet ps = TheVectors.Value.PointSets[c.PointSet];
+            var sampler = new Sampler(c.Params);
+            int[] want = Bits(c.Values);
+            var misses = new ConcurrentBag<string>();
+            const int threads = 8;
+            using var start = new Barrier(threads);
+            var workers = Enumerable.Range(0, threads).Select(t => new Thread(() =>
+            {
+                start.SignalAndWait();
+                var random = new Random(t);
+                for (int round = 0; round < 20; round++)
+                {
+                    float[] ours = ps.From != null ? Compare.Sample(c, ps, sampler) : Shuffled(sampler, ps, random);
+                    int[] got = Bits(ours);
+                    if (!got.SequenceEqual(want))
+                    {
+                        misses.Add($"thread {t}, round {round}");
+                        return;
+                    }
+                }
+            })).ToList();
+            workers.ForEach(w => w.Start());
+            workers.ForEach(w => w.Join());
+            Assert.That(misses, Is.Empty, c.Id);
+        }
+
+        /// <summary>The point set's values, sampled in an order of <paramref name="random"/>'s, put back in the file's.</summary>
+        private static float[] Shuffled(Sampler sampler, PointSet ps, Random random)
+        {
+            int[] order = Enumerable.Range(0, ps.Count).OrderBy(_ => random.Next()).ToArray();
+            float[][] axes = ps.Axes.Select(a => order.Select(i => a[i]).ToArray()).ToArray();
+            var sampled = new float[ps.Count];
+            if (ps.Dims == 3)
+            {
+                sampler.SamplePoints(axes[0], axes[1], axes[2], sampled);
+            }
+            else
+            {
+                sampler.SamplePoints2D(axes[0], axes[1], sampled);
+            }
+            var output = new float[ps.Count];
+            for (int i = 0; i < order.Length; i++)
+            {
+                output[order[i]] = sampled[i];
+            }
+            return output;
         }
     }
 }
