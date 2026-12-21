@@ -113,7 +113,7 @@ Answers *The library and its tests*, *The gate*, *CI* and *The repository*, S6, 
 
 Answers *The tables* and S4; acceptance 5.
 
-- [ ] Test first, `apps/hog-noise-tools/tests/test_gen_csharp_tables.py`, on a temporary copy of `spec/` reached by
+- [x] *(`18 failed, 1 passed` on a stub `main` returning 0 and writing nothing (the one, `--check` passing after a write, constrains nothing alone); then `19 passed`. Added: a manifest listing a table with no sha256 is refused, and the bits in the file are each `.f32` file's.)* Test first, `apps/hog-noise-tools/tests/test_gen_csharp_tables.py`, on a temporary copy of `spec/` reached by
   monkeypatching the module's `SPEC_DIR` and `OUT_FILE`, as `test_gen_spec.py` reaches `gen_spec`'s (the command
   takes only `--check`, as `hog-noise-spec` does): the
   command writes `Tables.g.cs`, and a second run writes the same bytes; `--check` passes on it and exits 1 naming the
@@ -122,9 +122,9 @@ Answers *The tables* and S4; acceptance 5.
   manifest's; `spec/manifest.json` missing; the manifest not listing a table); a failure while writing leaves no
   temporary file; the written file is UTF-8 without a BOM, LF, with a final newline; and the repository's
   `Tables.g.cs` passes `--check`. `uv run pytest apps/hog-noise-tools/tests/test_gen_csharp_tables.py`.
-- [ ] `gen_csharp_tables.py`, the console script `hog-noise-csharp-tables` in `apps/hog-noise-tools/pyproject.toml`
+- [x] *(`Tables.g.cs` 31,071 bytes; `make spec` writes `spec/` unchanged, then it; `hog-noise-csharp-tables --check` is current. The help line first broke `make help` twice, on an apostrophe and a semicolon in `echo`.)* `gen_csharp_tables.py`, the console script `hog-noise-csharp-tables` in `apps/hog-noise-tools/pyproject.toml`
   (then `uv sync`), and `make spec` running it after `hog-noise-spec`. Generate `src/Tables.g.cs`.
-- [ ] Test first, `tests/TablesTests.cs`: each table equals its `spec/tables/*.f32` value by value in bits, each file
+- [x] *(One bit pattern changed in `Tables.g.cs` (`0x3F7DCF55u` to `...56u`): `Failed EachTableIsItsFileValueByValueInBits("gradients_2d")`, `gradients_2d[1]`, `Expected: 1065209685 But was: 1065209686`; regenerated, `7 passed`. The reader is `PortSpec.Verified` in `tests/Common/Manifest.cs`, which checks a file's sha256 against `spec/manifest.json` first. `CA1859` refused an `IEnumerable<string>` test source.)* Test first, `tests/TablesTests.cs`: each table equals its `spec/tables/*.f32` value by value in bits, each file
   is its manifest's sha256, and each table's length the manifest's count; seen to fail on a `Tables.g.cs` with one
   value changed, then regenerated.
 

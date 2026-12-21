@@ -34,7 +34,7 @@ help:
 	@echo   make hooks-check - say whether the git hooks are installed
 	@echo   make doctor      - say whether this machine is ready to work here, and what to do if not
 	@echo   make shaders     - write the HLSL, GLSL, SPIR-V, Metal, tables and manifest from noise.wgsl with the pinned naga
-	@echo   make spec        - write the port spec under spec/ from hog_noise, and hog-noise-spec --check checks it
+	@echo   make spec        - write the port spec under spec/ from hog_noise, then Tables.g.cs of the C# port, and --check on each checks them
 
 sync:
 	uv sync --group dev
@@ -83,3 +83,4 @@ shaders:
 
 spec:
 	uv run hog-noise-spec
+	uv run hog-noise-csharp-tables

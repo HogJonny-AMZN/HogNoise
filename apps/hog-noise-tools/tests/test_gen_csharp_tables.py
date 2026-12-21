@@ -1,0 +1,174 @@
+"""
+HogNoise tools: the C# port's ``Tables.g.cs`` is what ``spec/tables/`` holds, and ``--check`` names any drift.
+Package: apps/hog-noise-tools/tests/test_gen_csharp_tables
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+from pathlib import Path
+
+import pytest
+
+from hog_noise_tools import gen_csharp_tables as g
+
+COUNTS = {"gradients_2d": 256, "gradients_3d": 256, "rand_vecs_2d": 512, "rand_vecs_3d": 1024}
+NAMES = {
+    "gradients_2d": "Gradients2D",
+    "gradients_3d": "Gradients3D",
+    "rand_vecs_2d": "RandVecs2D",
+    "rand_vecs_3d": "RandVecs3D",
+}
+TEMP = ".Tables.g.cs.tmp"
+
+
+@pytest.fixture
+def spec(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A copy of the repository's ``spec/`` and a place for ``Tables.g.cs``, which the module reads and writes."""
+    folder = tmp_path / "spec"
+    shutil.copytree(g.REPO_ROOT / "spec", folder)
+    (tmp_path / "src").mkdir()
+    monkeypatch.setattr(g, "SPEC_DIR", folder)
+    monkeypatch.setattr(g, "OUT_FILE", tmp_path / "src" / "Tables.g.cs")
+    return folder
+
+
+def _out() -> Path:
+    return g.OUT_FILE
+
+
+def _refused(capsys: pytest.CaptureFixture[str], message: str) -> None:
+    """The command exits 1 with ``message`` on stderr, and writes nothing: no file and no temporary file."""
+    assert g.main([]) == 1
+    err = capsys.readouterr().err
+    assert message in err, err
+    assert not _out().exists(), "a refusal writes nothing"
+    assert not (_out().parent / TEMP).exists(), "a refusal leaves no temporary file"
+
+
+# --- the command writes the file, the same bytes every run, and --check holds it -------------------------------------
+
+
+def test_the_command_writes_the_file_and_a_second_run_writes_the_same_bytes(spec: Path) -> None:
+    assert g.main([]) == 0
+    first = _out().read_bytes()
+    assert first, "Tables.g.cs is empty"
+    assert g.main([]) == 0
+    assert _out().read_bytes() == first
+
+
+def test_check_passes_on_what_the_command_wrote(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert g.main([]) == 0
+    assert g.main(["--check"]) == 0, capsys.readouterr().out
+
+
+def test_check_exits_1_naming_the_file_when_it_is_missing(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert g.main(["--check"]) == 1
+    assert "Tables.g.cs: missing" in capsys.readouterr().out
+    assert not _out().exists(), "--check writes nothing"
+
+
+def test_check_exits_1_naming_the_file_when_one_byte_differs(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert g.main([]) == 0
+    data = bytearray(_out().read_bytes())
+    data[-2] ^= 1
+    _out().write_bytes(bytes(data))
+    assert g.main(["--check"]) == 1
+    assert "Tables.g.cs: differs from what hog-noise-csharp-tables writes" in capsys.readouterr().out
+    assert _out().read_bytes() == bytes(data), "--check writes nothing"
+
+
+def test_the_file_is_utf8_without_a_bom_with_lf_and_a_final_newline(spec: Path) -> None:
+    assert g.main([]) == 0
+    data = _out().read_bytes()
+    assert not data.startswith(b"\xef\xbb\xbf")
+    assert b"\r" not in data
+    assert data.endswith(b"\n") and not data.endswith(b"\n\n")
+    data.decode("utf-8")
+
+
+def test_each_tables_bits_in_the_file_are_its_f32_files(spec: Path) -> None:
+    assert g.main([]) == 0
+    text = _out().read_text(encoding="utf-8")
+    for name, count in COUNTS.items():
+        found = re.search(rf"{NAMES[name]} = FromBits\(new uint\[\]\s*\{{(.*?)\}}\);", text, re.DOTALL)
+        assert found, f"{NAMES[name]} not in the file"
+        bits = [int(h, 16) for h in re.findall(r"0x([0-9A-F]{8})u", found.group(1))]
+        raw = (spec / "tables" / f"{name}.f32").read_bytes()
+        assert bits == list(struct.unpack(f"<{count}I", raw)), name
+
+
+def test_the_repositorys_tables_file_is_current() -> None:
+    assert g.check(g.SPEC_DIR, g.OUT_FILE) == [], "Tables.g.cs is out of date: run `make spec` and commit it"
+
+
+# --- each refusal exits 1 with its message and writes nothing ---------------------------------------------------------
+
+
+def test_a_missing_table_file_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (spec / "tables" / "rand_vecs_2d.f32").unlink()
+    _refused(capsys, "tables/rand_vecs_2d.f32: missing")
+
+
+def test_an_unreadable_table_file_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = spec / "tables" / "gradients_3d.f32"
+    path.unlink()
+    path.mkdir()
+    _refused(capsys, "tables/gradients_3d.f32: unreadable")
+
+
+@pytest.mark.parametrize("name", list(COUNTS))
+def test_a_table_file_of_the_wrong_length_is_refused(spec: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+    path = spec / "tables" / f"{name}.f32"
+    path.write_bytes(path.read_bytes()[:-4])
+    _refused(capsys, f"tables/{name}.f32: {4 * COUNTS[name] - 4} bytes, not {4 * COUNTS[name]}")
+
+
+def test_a_table_file_whose_sha256_is_not_the_manifests_is_refused(
+    spec: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = spec / "tables" / "gradients_2d.f32"
+    data = bytearray(path.read_bytes())
+    data[0] ^= 1
+    path.write_bytes(bytes(data))
+    _refused(capsys, f"tables/gradients_2d.f32: sha256 {hashlib.sha256(bytes(data)).hexdigest()} is not the manifest's")
+
+
+def test_a_missing_manifest_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (spec / "manifest.json").unlink()
+    _refused(capsys, "manifest.json: missing")
+
+
+def test_a_manifest_not_listing_a_table_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = spec / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["tables"]["rand_vecs_3d"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    _refused(capsys, "manifest.json: does not list rand_vecs_3d")
+
+
+def test_a_manifest_listing_a_table_with_no_digest_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    path = spec / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    del manifest["files"]["tables/gradients_3d.f32"]
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    _refused(capsys, "manifest.json: has no sha256 for tables/gradients_3d.f32")
+
+
+def test_check_reports_a_refusal_and_exits_1(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (spec / "manifest.json").unlink()
+    assert g.main(["--check"]) == 1
+    assert "manifest.json: missing" in capsys.readouterr().out
+
+
+def test_a_failure_while_writing_leaves_no_temporary_file(
+    spec: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_src: object, _dst: object) -> None:
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(os, "replace", refuse)
+    _refused(capsys, "access denied")
