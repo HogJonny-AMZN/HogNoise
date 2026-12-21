@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In progress: [the design](../../design/2026-12-20-a-csharp-port.md) Accepted 2026-12-20 in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131), CS1 to CS13; [the spec](../../superpowers/specs/2026-12-20-a-csharp-port.md) Proposed, with [csharp.md](../../standards/csharp.md)
+**State:** In progress: [the design](../../design/2026-12-20-a-csharp-port.md) Accepted 2026-12-20 in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131), CS1 to CS13; [the spec](../../superpowers/specs/2026-12-20-a-csharp-port.md) Accepted 2026-12-21 in [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), S1 to S10, with [csharp.md](../../standards/csharp.md); [increment 1's plan](../../superpowers/plans/2026-12-21-csharp-port-increment-1.md) Proposed
 **Cost:** 3 to 5 d (the design: the Rust crate has already resolved each step's type)
 **Verdict:** Good: Unity and Godot .NET are the largest group of game developers who use noise
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
@@ -16,9 +16,9 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `docs/csharp-spec`, pushed
-- **Half-built:** nothing: the spec and `csharp.md` are written, with the builder check's findings fixed
-- **Next:** the owner's acceptance of the spec in [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), then increment 1's plan
+- **Line:** `docs/csharp-plan-1`, pushed
+- **Half-built:** nothing: increment 1's plan is written, its trial run (a C# `value2` bit for bit in Debug and Release)
+- **Next:** the owner's acceptance of increment 1's plan in [PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133), then the builder session builds it on `feat/csharp-port-1`
 
 ## Activity log
 
@@ -26,3 +26,4 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 - 2026-12-20 07:20 | @HogJonny-AMZN | In progress | The builder check found wrong statements and gaps, and the builder session's toolchain trial found five things (the restore switch, `bin/` and `obj/` ignored by nothing, the live-layers race with `dotnet`, line endings); all are in the design, now CS1 to CS13, waiting for the owner's lock.
 - 2026-12-20 07:17 | @HogJonny-AMZN | In progress | The owner merged the design in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131) (`c5a4ab8`), its lock; the spec, S1 to S10 in three increments, and `csharp.md` are written, Proposed.
 - 2026-12-20 07:26 | @HogJonny-AMZN | In progress | A correction: the two lines above at 06:30 and 07:20 were guessed; their commits say 06:09 and 06:15. The spec's builder check found three wrong statements and gaps the Rust spec covered; all are fixed, and the spec waits for the owner's acceptance.
+- 2026-12-21 04:25 | @HogJonny-AMZN | In progress | The owner merged the spec in [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132) (`09ff79d`), its acceptance; increment 1's plan is written, ten tasks, its trial a C# `value2` matching its hog case bit for bit in Debug and Release, Proposed.
