@@ -17,7 +17,7 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 ## Where it stopped
 
 - **Line:** `feat/csharp-port-1`, not pushed
-- **Half-built:** increment 1, Task 1 (the solution, the projects and the gate's way in), in the builder session's worktree
+- **Half-built:** increment 1, Tasks 1 to 4 (the gate's way in, the tables, the record, the harness with everything pending), in the builder session's worktree
 - **Next:** the rest of increment 1's ten tasks, then its pull request
 
 ## Activity log

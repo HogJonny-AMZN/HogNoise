@@ -151,14 +151,14 @@ S2; acceptance 3.
 
 Answers *The proof* and S8.
 
-- [ ] Test first, `tests/HarnessTests.cs`: every item of the spec's `HarnessTests`, each with its message, and each
+- [x] *(44 tests (the Rust harness's, ported, and three of `Compare.Run`'s refusals), constant arrays through a `params` helper `V` for CA1861; all 44 failed against the stubs, then passed in Debug and Release, the link test run, not skipped.)* Test first, `tests/HarnessTests.cs`: every item of the spec's `HarnessTests`, each with its message, and each
   compare rule on made-up data, passing and failing: `points` with `scale`, `coordinate_scaled`, `within` and
   `min_correlation`, and `shape`. NaN counts as past a bound, as `conformance.py` holds it. Seen to fail against stubs
   of `Manifest`, `Compare` and `Capabilities` that return wrong values.
-- [ ] `tests/Common/Manifest.cs`'s vectors reader, `Compare.cs`, `Capabilities.cs`, `tests/Pending.cs`, and
+- [x] *(`Vectors.Load`, `Compare` (`Judge`, `Run`, `Sample`, `FortranOrder`), `Capabilities` (`Of`, `Refused`, `Summarise`), `Pending.Entries`, `VectorsTests`. Mutation: `perturb` taken off the list failed the run naming each perturb case; reverted by editing.)* `tests/Common/Manifest.cs`'s vectors reader, `Compare.cs`, `Capabilities.cs`, `tests/Pending.cs`, and
   `tests/VectorsTests.cs` choosing the call as the spec says and writing a count per verdict with
   `TestContext.WriteLine`.
-- [ ] `src/Sampler.cs` with `new Sampler` refusing every capability, and `Pending.Entries` listing them all. Its
+- [x] *(`Sampler.cs`, `Fractal.cs` (`Kernel`, the `NONE` arm), `Noise.cs` (the default arm), and `Hash.cs` with `Wrap32` alone for the seed; `Transforms.Apply2D/3D` join the point path in Task 5 with `Transform.cs`. 66 tests pass in Debug and Release; `vectors: 782 cases: 0 pass, 0 fail, 0 advisory, 782 unsupported`, no `FAIL` line; `dotnet format --verify-no-changes` exits 0; `test_csharp_port.py` 59 passed.)* `src/Sampler.cs` with `new Sampler` refusing every capability, and `Pending.Entries` listing them all. Its
   calls (`Sample`, `SamplePoints(2D)`, `SampleGrid`) are written whole, down to the 2D and 3D fractal's `NONE` arm
   and `Noise.SingleIn2D/3D`, whose `switch` has an arm per ported noise (none yet) and a default throwing
   `InvalidOperationException` naming the noise: an invariant `new Sampler` keeps, not a placeholder. Nothing reaches
