@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging as _logging
 import os
+import re
 import struct
 import sys
 from pathlib import Path
@@ -51,12 +52,32 @@ class TablesError(Exception):
 
 
 def _read(path: Path, name: str) -> bytes:
-    if not path.exists():
-        raise TablesError(f"{name}: missing")
+    """The file's bytes. Missing only when the read says no such file: ``exists()`` is False for a path it cannot
+    resolve too (a cycle of links), which is unreadable, not missing."""
     try:
         return path.read_bytes()
+    except FileNotFoundError as exc:
+        raise TablesError(f"{name}: missing") from exc
     except OSError as exc:
         raise TablesError(f"{name}: unreadable ({type(exc).__name__}: {exc.strerror or exc})") from exc
+
+
+def _inside(spec_dir: Path, file: str) -> Path:
+    """The manifest's ``file`` under ``spec_dir``, refused before it is read when it is empty, uses ``\\``, is absolute
+    or has a drive, has a ``..``, or resolves through a link to outside ``spec_dir`` (as the C# harness's ``Inside``
+    does for ``vectors/``)."""
+    parts = file.split("/")
+    if not file or "\\" in file or file.startswith("/") or re.match(r"[A-Za-z]:", file) or ".." in parts:
+        raise TablesError(f"{MANIFEST}: {file!r}: a table path is relative, uses '/', and stays inside spec/")
+    path = spec_dir / file
+    try:
+        real = path.resolve()
+        root = spec_dir.resolve()
+    except (OSError, RuntimeError):
+        return path  # a path that cannot be resolved is the read's to report, as unreadable
+    if not real.is_relative_to(root):
+        raise TablesError(f"{MANIFEST}: {file}: resolves outside spec/, so it stays inside only by name")
+    return path
 
 
 def _manifest(spec_dir: Path) -> dict:
@@ -82,7 +103,7 @@ def _bits(spec_dir: Path, manifest: dict, name: str, count: int) -> tuple[int, .
     digest = manifest.get("files", {}).get(file)
     if not isinstance(digest, str):
         raise TablesError(f"{MANIFEST}: has no sha256 for {file}")
-    data = _read(spec_dir / file, file)
+    data = _read(_inside(spec_dir, file), file)
     if len(data) != 4 * count:
         raise TablesError(f"{file}: {len(data)} bytes, not {4 * count} (four bytes times {count:,})")
     found = hashlib.sha256(data).hexdigest()
@@ -142,12 +163,10 @@ def check(spec_dir: Path, out_file: Path) -> list[str]:
         expected = build(spec_dir)
     except TablesError as exc:
         return [str(exc)]
-    if not out_file.exists():
-        return [f"{out_file.name}: missing"]
     try:
-        found = out_file.read_bytes()
-    except OSError as exc:
-        return [f"{out_file.name}: unreadable ({type(exc).__name__}: {exc.strerror or exc})"]
+        found = _read(out_file, out_file.name)
+    except TablesError as exc:
+        return [str(exc)]
     return [] if found == expected else [f"{out_file.name}: differs from what {COMMAND} writes"]
 
 

@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import struct
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -118,6 +119,67 @@ def test_an_unreadable_table_file_is_refused(spec: Path, capsys: pytest.CaptureF
     path.unlink()
     path.mkdir()
     _refused(capsys, "tables/gradients_3d.f32: unreadable")
+
+
+def _directory_link(link: Path, target: Path) -> None:
+    """A directory link: a symbolic link, or on Windows without the privilege one needs, a junction, which needs none;
+    every system makes one, so no test here skips for want of it."""
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        made = subprocess.run(
+            ["cmd.exe", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True, check=False
+        )
+        assert made.returncode == 0, f"mklink /J {link} {target}: {made.stdout}{made.stderr}"
+
+
+def test_a_path_through_a_cycle_of_links_is_unreadable_not_missing(
+    spec: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    shutil.rmtree(spec / "tables")
+    _directory_link(spec / "tables", spec / "other")
+    _directory_link(spec / "other", spec / "tables")
+    _refused(capsys, "tables/gradients_2d.f32: unreadable")
+
+
+def _listing(spec: Path, file: str) -> None:
+    """The manifest with gradients_2d's file at ``file``, its digest the real table's."""
+    path = spec / "manifest.json"
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    digest = manifest["files"]["tables/gradients_2d.f32"]
+    manifest["tables"]["gradients_2d"]["file"] = file
+    manifest["files"][file] = digest
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+@pytest.mark.parametrize("file", ["../outside.f32", "tables/../../outside.f32", "tables\\gradients_2d.f32", "", "ABS"])
+def test_a_table_path_that_leaves_spec_is_refused_before_it_is_read(
+    spec: Path, capsys: pytest.CaptureFixture[str], file: str
+) -> None:
+    # The same bytes outside, so only the path can refuse it
+    outside = spec.parent / "outside.f32"
+    shutil.copyfile(spec / "tables" / "gradients_2d.f32", outside)
+    file = outside.as_posix() if file == "ABS" else file
+    _listing(spec, file)
+    _refused(capsys, "stays inside spec/")
+
+
+def test_a_table_path_through_a_link_out_of_spec_is_refused(spec: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    outside = spec.parent / "elsewhere"
+    outside.mkdir()
+    shutil.copyfile(spec / "tables" / "gradients_2d.f32", outside / "gradients_2d.f32")
+    _directory_link(spec / "out", outside)
+    _listing(spec, "out/gradients_2d.f32")
+    _refused(capsys, "resolves outside spec/")
+
+
+def test_a_table_path_through_a_link_inside_spec_is_read(spec: Path) -> None:
+    # The control for the test above
+    _directory_link(spec / "in", spec / "tables")
+    _listing(spec, "in/gradients_2d.f32")
+    assert g.main([]) == 0
 
 
 @pytest.mark.parametrize("name", list(COUNTS))

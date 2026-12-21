@@ -238,21 +238,25 @@ namespace HogNoise.Tests.Common
             return vectors;
         }
 
+        /// <summary>The superscript digits Windows also takes after COM and LPT.</summary>
+        private static readonly string[] Superscripts = { "\u00B9", "\u00B2", "\u00B3" };
+
         /// <summary>Windows' device names, which no part of a manifest path may be, ignoring case.</summary>
         private static readonly HashSet<string> Devices = new HashSet<string>(
-            new[] { "CON", "PRN", "AUX", "NUL" }
-                .Concat(Enumerable.Range(1, 9).SelectMany(i => new[] { $"COM{i}", $"LPT{i}" })),
+            new[] { "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$" }
+                .Concat(Enumerable.Range(1, 9).Select(i => i.ToString(CultureInfo.InvariantCulture)).Concat(Superscripts)
+                    .SelectMany(n => new[] { $"COM{n}", $"LPT{n}" })),
             StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>A manifest path, refused before use when it is empty, uses <c>\</c>, is absolute or has a drive, has
-        /// a <c>..</c>, names a device, resolves through a link to outside the folder, or through a link that cannot be
-        /// resolved.</summary>
+        /// <summary>A manifest path, refused before use when it is empty, uses <c>\</c>, is absolute, has a <c>:</c> (a
+        /// drive, or an NTFS stream), has a <c>..</c>, names a device, resolves through a link to outside the folder, or
+        /// through a link that cannot be resolved.</summary>
         private static string Inside(string root, string rel)
         {
             string refusal = $"\"{rel}\": a manifest path is relative, uses '/', and stays inside the folder";
-            bool drive = rel.Length >= 2 && rel[1] == ':' && char.IsAsciiLetter(rel[0]);
             if (rel.Length == 0 || rel.Contains('\\', StringComparison.Ordinal) || rel.Contains('\0', StringComparison.Ordinal)
-                || rel.StartsWith('/') || drive || Array.IndexOf(rel.Split('/'), "..") >= 0)
+                || rel.Contains(':', StringComparison.Ordinal) || rel.StartsWith('/')
+                || Array.IndexOf(rel.Split('/'), "..") >= 0)
             {
                 throw new InvalidDataException(refusal);
             }
@@ -286,6 +290,10 @@ namespace HogNoise.Tests.Common
                 catch (IOException e)
                 {
                     // A cycle, or a chain too long to follow
+                    throw new InvalidDataException($"\"{rel}\": a link that cannot be resolved ({e.Message})", e);
+                }
+                catch (UnauthorizedAccessException e)
+                {
                     throw new InvalidDataException($"\"{rel}\": a link that cannot be resolved ({e.Message})", e);
                 }
                 string real = target == null ? "" : Path.GetFullPath(target.FullName);

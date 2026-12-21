@@ -73,8 +73,23 @@ def run_the_library(root: Path = ROOT) -> list[str]:
                 lines = [line.strip() for line in said.splitlines() if UNREACHABLE in line]
                 pytest.skip(f"{command} could not reach NuGet: {lines[0]}")
             pytest.fail(f"{command} exited {result.returncode}:\n{said}")
+        if argv[1] == "test":
+            _every_test_ran(command, result.stdout)
         ran.append(command)
     return ran
+
+
+def _every_test_ran(command: str, out: str) -> None:
+    """Fail a ``dotnet test`` that exited 0 without running every test: a solution that lost its test project prints
+    no summary at all, and a skipped test hides a missing case (csharp.md, *Tests*)."""
+    totals = [int(n) for n in re.findall(r"Total:\s+(\d+)", out)]
+    skipped = sum(int(n) for n in re.findall(r"Skipped:\s+(\d+)", out))
+    if not totals:
+        pytest.fail(f"{command} exited 0 but printed no test summary:\n{out}")
+    if sum(totals) == 0:
+        pytest.fail(f"{command} ran no tests:\n{out}")
+    if skipped:
+        pytest.fail(f"{command} skipped {skipped}:\n{out}")
 
 
 def test_the_csharp_port_restores_formats_builds_and_passes_its_tests_in_both_configurations() -> None:
@@ -388,13 +403,50 @@ def _outcome() -> tuple[str, str]:
     return "ran", ""
 
 
+# What dotnet test 8 prints at the end of a run that ran and passed
+SUMMARY = "Passed!  - Failed:     0, Passed:   268, Skipped:     0, Total:   268, Duration: 5 s - HogNoise.Tests.dll"
+
+
+def _said(argv) -> str:
+    """A fake command's output: a test command's ends with dotnet test's summary, as a real run's does."""
+    return f"\n{SUMMARY}" if argv[1] == "test" else ""
+
+
 def _fake_run(returncodes: list[int], calls: list[tuple[str, ...]], said: str = ""):
     def run(argv, **_kwargs):
         calls.append(tuple(argv))
         code = returncodes.pop(0)
-        return subprocess.CompletedProcess(argv, code, stdout=f"out of {argv[1]}{said}", stderr=f"err of {argv[1]}")
+        out = f"out of {argv[1]}{said}{_said(argv)}"
+        return subprocess.CompletedProcess(argv, code, stdout=out, stderr=f"err of {argv[1]}")
 
     return run
+
+
+@pytest.mark.parametrize(
+    ("printed", "named"),
+    [
+        ("", "printed no test summary"),
+        (
+            "Passed!  - Failed:     0, Passed:     0, Skipped:     0, Total:     0, Duration: 1 ms - x.dll",
+            "ran no tests",
+        ),
+        ("Passed!  - Failed:     0, Passed:   267, Skipped:     1, Total:   268, Duration: 5 s - x.dll", "skipped 1"),
+    ],
+    ids=["no-summary", "none-ran", "one-skipped"],
+)
+def test_a_test_run_that_exits_0_without_running_every_test_fails(
+    monkeypatch: pytest.MonkeyPatch, printed: str, named: str
+) -> None:
+    # A solution that lost its test project exits 0 and prints nothing; a skipped test hides a case as surely
+    def run(argv, **_kwargs):
+        return subprocess.CompletedProcess(argv, 0, stdout=printed if argv[1] == "test" else "", stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    assert kind == "fail", message
+    assert f"dotnet test {SOLUTION} -c Debug --no-build" in message and named in message, message
 
 
 def test_a_nonzero_exit_fails_naming_the_command_and_its_output(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -414,7 +466,7 @@ def test_every_command_runs_from_the_root_in_order_quietly(monkeypatch: pytest.M
 
     def run(argv, cwd, env, **_kwargs):
         seen.append((tuple(argv), cwd, env))
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
 
     monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
     monkeypatch.setattr(subprocess, "run", run)
@@ -481,7 +533,7 @@ def test_a_restore_failing_otherwise_fails_where_dotnet_is_not_required(monkeypa
 def _all_pass(calls: list[tuple[str, ...]]):
     def run(argv, **_kwargs):
         calls.append(tuple(argv))
-        return subprocess.CompletedProcess(argv, 0, stdout="", stderr="")
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
 
     return run
 

@@ -131,6 +131,7 @@ namespace HogNoise.Tests
         [TestCase("/etc/a.f32")]
         [TestCase("C:/a.f32")]
         [TestCase("hog\\a.f32")]
+        [TestCase("hog/a.f32:stream")]
         [TestCase("")]
         public void APathThatLeavesTheFolderIsRefusedBeforeUse(string rel)
         {
@@ -344,6 +345,10 @@ namespace HogNoise.Tests
         [TestCase("hog/Com1.f32")]
         [TestCase("lpt9/a.f32")]
         [TestCase("hog/aux .f32")]
+        [TestCase("hog/CONIN$")]
+        [TestCase("hog/conout$.f32")]
+        [TestCase("hog/COM¹.f32")]
+        [TestCase("hog/lpt³")]
         public void ADeviceNameIsRefusedBeforeUse(string rel)
         {
             using Folder folder = FixtureReading("device", rel);
