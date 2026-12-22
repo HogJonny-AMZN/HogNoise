@@ -35,6 +35,9 @@ for bit in Debug and Release (64 gradient outputs, 24 slope-damped noise cases),
   - **2D's slope-damped octave takes its gradient through `_transform2_gradient`, and 3D's does not.** Copy each
     dimension's choice. Only a unit test over many points tells 3D's apart (the Rust build: the 3D transforms are
     rotations, so no hog case does).
+  - **`Sign` is `_sign`'s three branches, never `Math.Sign`.** `_sign(NaN)` is 0.0, and `Math.Sign(double.NaN)` throws
+    `ArithmeticException`, which Task 4's extremes test at NaN would meet under Ridged and Billow.
+  - **An empty array is `Array.Empty<string>()`**, not `{ }`: `CA1825` under `latest-recommended` fails the build.
 - **Increment 2's build, carried:** a count copied from a plan is checked against the vectors before it is relied on;
   the eight-thread test meets every newly ported output, so a gradient case goes through the gradient call there;
   constant arrays in tests go through `V()` (`CA1861`); run [testing.md](../../standards/testing.md)'s *Error paths*
@@ -67,6 +70,7 @@ A gradient file holds no values. The values the call writes to `output` are held
 - **Changed:** `src/Fractal.cs` (the fractals with their gradient beside their value twins; the slope-damped branch of
   `In2D` and `In3D`; `Kernel` gains `SlopeDamping`); `src/Sampler.cs` (the two calls and their refusal; the not-ported
   path removed, Q4); `src/NoiseParamsException.cs` (`Unported` removed, the spec's *The interface*);
+  `src/NoiseParams.cs` (`DerivativesDesign` internal); `src/Enums.cs` (`ParamsErrorKind.Unsupported`'s doc);
   `tests/Common/Compare.cs` (`OutputsPorted` gains `"gradient"`, `Sample` a branch to the gradient call, `Run` no
   longer reads `Unported`); `tests/Pending.cs` (emptied); `tests/HarnessTests.cs`; `tests/SamplerTests.cs`; the
   library's `README.md`; `spec/PORTING.md`'s *The ports*; the glossary's **Pending list** row; the root `README.md`'s
@@ -80,7 +84,11 @@ A gradient file holds no values. The values the call writes to `output` are held
   `In3D`s, each returning the derivative as a tuple; the dispatch `(double Gx, double Gy) In2D(NoiseType noise, long
   seed, double x, double y)` and `In3D` (`noise_gradient2/3`); and `TransformIn2D(NoiseType noise, double gx, double
   gy)` and `TransformIn3D(Transform3D transform, ...)` (`_transform2/3_gradient`). The twins' own helpers keep
-  `scalar.py`'s names in C#'s case (`Perlin3Edge`, `TrilinearGradient`, `Value3Edge`, `ClassicTerm`, `Os2sAdd`).
+  `scalar.py`'s names in C#'s case (`Perlin3Edge`, `TrilinearGradient`, `Value3Edge`, `ClassicTerm`, `Os2sAdd`), and
+  ValueCubic's are the gradient's own, not the value path's: `CubicRowWithD2`, `CubicRowWithD3` and
+  `CubicPlaneWithD3` (`_cubic_row_with_d2`, `_cubic_row_with_d3`, `_cubic_plane_with_d3`).
+- In `src/NoiseParams.cs`: `DerivativesDesign` becomes `internal` (it is `private` at line 93), so
+  `Sampler.GradientRefusal` can name the design path.
 - In `src/Fractal.cs`: `Fractal.WithGradientIn2D(in Kernel k, long seed, double x, double y)` returning `(double
   Value, double Gx, double Gy)`, and `WithGradientIn3D` returning `(double Value, double Gx, double Gy, double Gz)`
   (`fractal2/3_with_gradient`); `Kernel.SlopeDamping`, the record's `slope_damping`.
@@ -105,17 +113,23 @@ Answers *The interface* and *Lengths and refusals* for the gradient calls, and *
   Sampler` refuses that fractal until then). The refusal comes first, in both forms: before a null argument and
   before a length (Q2). Then the lengths, each refused with `ArgumentException` naming the first argument that differs,
   before anything is written: `ys`, `zs` and `output` as `xs`'s length (`SameLength`), and `outputGradient` as `dims`
-  times it (`Width`); and the array form's nulls, `ArgumentNullException` naming the first. Each test fails on a stub
-  that accepts everything.
+  times it (`Width`); and the array form's nulls, `ArgumentNullException` naming the first. A refused length writes
+  nothing: both `output` and `outputGradient` are pre-filled and checked unchanged. The span and array forms give the
+  same bits (the spec's `SamplerTests`). Each test fails on a stub that accepts everything.
 - [ ] The driver, as `sample_2d_with_gradient` and `sample_3d_with_gradient` (`scalar.py` 3359-3497): the point at
   `(double)(float)(x * frequency32)`, the noise's transform, `Fractal.WithGradientIn2D/3D`, the gradient's transform,
   then each component times `(double)frequency32`, stored `(float)`; the value to `output`. No warp and no perturb: the
-  refusal has taken both. `Gradient.In2D` and `In3D` return zeros until Tasks 2 and 3.
+  refusal has taken both. Until their tasks, `Gradient.In2D` and `In3D` return zeros (Tasks 2 and 3), and
+  `WithGradientIn2D/3D` under a fractal return a zero value and gradient (Task 4), never throw: a throw would end the
+  local vectors runs below before they print a count.
 - [ ] `tests/Common/Compare.cs`: a `gradient` case goes through `SamplePointsWithGradient(2D)` by its point set's
   dimensions and is judged on `outputGradient`. Test first: `AGradientCaseIsSampledThroughTheGradientCallByItsPointSetsDimensions`,
   seen to fail with the case sampled as noise; and the judging, a hog gradient case one bit off in its last component
   failing `point 1, component <dims - 1>`, in 2D and 3D, proven to bite by a mutation of `Judge` if it passes at once,
-  as increment 2's warp tests were. `"gradient"` stays out of `OutputsPorted` until Task 3 and `output:gradient` in
+  as increment 2's warp tests were. `Compare.Run` judges the gradient call's `NotSupportedException` as a `Fail`
+  naming its reason, as it does an `ArgumentException`, so a gradient case whose record has no gradient fails rather
+  than escaping the run: a test with a gradient case over PingPong, seen to throw first. `"gradient"` stays out of
+  `OutputsPorted` until Task 3 and `output:gradient` in
   `Pending.Entries`, so the committed tree is green; Tasks 2 and 3 run their cases with it added locally and record
   the counts in the tick. Expect, on the zeros stub with it added: 419 pass, 64 fail.
 
@@ -137,15 +151,20 @@ Answers *The interface* and *Lengths and refusals* for the gradient calls, and *
   `gradient` added locally).
 - [ ] Then `"gradient"` into `Compare.OutputsPorted` and `output:gradient` out of `Pending.Entries`. The 52 cases
   under a fractal fail until Task 4, so this step lands in Task 4's commit, as the Rust build folded it, and every
-  commit stays green. The eight-thread test meets the gradient cases here: it samples a gradient case through the
-  gradient call, comparing `outputGradient`, as it takes a warp case through `WarpPoints(2D)`.
+  commit stays green. The eight-thread test meets the gradient cases here, since `PortedHogCases` takes a case as soon
+  as `Run` passes it: its branch goes in `SamplerTests`' `Shuffled`, not `Compare.Sample`, since every gradient case
+  is a scatter with no grid. A gradient case's width is `dims`; it samples into a buffer of `n` values and an
+  `outputGradient` of `n * dims`, through the gradient call, and compares `outputGradient`. Without it the
+  `SamplePoints` fallback samples all 64 as noise and fails them.
 
 ### Task 4: the fractals with their gradient
 
 - [ ] `WithGradientIn2D` and `WithGradientIn3D` for FBm, Ridged and Billow, as the Rust plan's *The fractal with its
-  gradient* says: `seed++` per octave unwrapped; 2D FBm's weight derivative only below the clamp, and its weight with
-  `PyMin`; 3D FBm with neither; `Sign` before `Math.Abs` in Ridged and Billow; each octave's tail `x *= lacunarity`,
-  then `amp *= gain` and each `da* *= gain`. The 52 cases fail on the Task 3 tree, then pass in Debug and Release:
+  gradient* says: a `scale` from 1.0, each octave's noise gradient times it (`dnx = nx * scale`, `scalar.py` 3233);
+  `seed++` per octave unwrapped; 2D FBm's weight derivative only below the clamp, and its weight with `PyMin`; 3D FBm
+  with neither; `Sign` before `Math.Abs` in Ridged and Billow; each octave's tail in `scalar.py`'s order (3274-3279):
+  `x`, `y` (and `z`) `*= lacunarity`, `scale *= lacunarity`, `amp *= gain`, then each `da* = da* * gain`. Without
+  `scale`, every case under a fractal fails. The 52 cases fail on the Task 3 tree, then pass in Debug and Release:
   `vectors: 782 cases: 483 pass, 0 fail, 275 advisory, 24 unsupported`.
 - [ ] `tests/SamplerTests.cs`: for every gradient case's configuration, the values the gradient call writes to
   `output` equal `SamplePoints(2D)`'s bit for bit at the case's points. It fails on a stub that leaves the amplitude
@@ -157,18 +176,23 @@ Answers *The interface* and *Lengths and refusals* for the gradient calls, and *
 ### Task 5: the slope-damped fractal, and the not-ported path removed
 
 - [ ] `Kernel.SlopeDamping`; the slope-damped branch in `Fractal.In2D` and `In3D`, as the Rust plan's *The
-  slope-damped fractal* says: each octave's gradient at the same seed as `n`, before `seed++`; 2D's through
-  `TransformIn2D`, 3D's untransformed; `total += (amp * n) / (1.0 + (slopeDamping * |d|²))`, 3D's sum
-  `((dx * dx) + (dy * dy)) + (dz * dz)`; FBm's weight, 2D with the `PyMin` clamp. The 24 cases fail on a stub that runs
-  FBm, then pass in Debug and Release.
+  slope-damped fractal* says, branching before `Octave`, which has no case for it: each octave's gradient at the same
+  seed as `n`, before `seed++`, and **not** times a `scale` (unlike Task 4's); 2D's through `TransformIn2D`, 3D's
+  untransformed; `d` the running sum, `dx += gx; dy += gy` each octave (`scalar.py` 1775-1776); then
+  `total += (amp * n) / (1.0 + (slopeDamping * ((dx * dx) + (dy * dy))))`, 3D's sum `((dx * dx) + (dy * dy)) + (dz *
+  dz)`; FBm's weight, 2D with the `PyMin` clamp. The 24 cases fail on a stub that runs FBm, then pass in Debug and
+  Release.
 - [ ] A unit test holds the dimensions' difference: over 64 points, 2D's octave gradient is the transformed one, and
   3D's is not, at least one point telling each rotation apart by rounding. It fails when 3D also transforms.
 - [ ] The not-ported path goes (Q4): `NoisesPorted`, `FractalsPorted` and `Unported` from `Sampler.cs`, the refusal
-  branch in `new Sampler`, and `NoiseParamsException.Unported` with its constructor. `Pending.Entries` is empty, kept
+  branch in `new Sampler`, and `NoiseParamsException.Unported` with its constructor; and the text that names the path:
+  `Sampler.cs`'s header comment and its constructor's exception doc, `Fractal.cs`'s "not ported: new Sampler refuses
+  it" (its `In2D`/`In3D` exception docs and `Octave`'s default), `Enums.cs`'s `ParamsErrorKind.Unsupported` ("or not
+  ported to C# yet"), and `NoiseParamsException.cs`'s first line. `Pending.Entries` is `Array.Empty<string>()`, kept
   with its stale-entry rule; `Compare.Run` judges every `Unsupported` refusal with no names, so a refused case fails
   (`ARefusalNamingNoCapabilityFailsTheSummary` holds it). `ARunJudgesTheOutputItHasNoCallForThenEveryNameTheSamplerRefusesFor`
   becomes a test that an output with no call (a made-up one) is refused as `output:<name>`. The gradient refusal's
-  slope-damped test joins Task 1's. The extreme-coordinate test covers the slope-damped fractal over each of the six
+  slope-damped test joins Task 1's, between cellular and PingPong, `gradient_refusal`'s order. The extreme-coordinate test covers the slope-damped fractal over each of the six
   noises in 2D and 3D.
 - [ ] `vectors: 782 cases: 507 pass, 0 fail, 275 advisory, 0 unsupported`, in Debug and Release, as the Rust
   increment 3 counted. If the count differs, find why before going on.
@@ -184,7 +208,8 @@ Answers *The interface* and *Lengths and refusals* for the gradient calls, and *
   library now covers all 456 hog cases, and what the gradient call refuses. `spec/PORTING.md`'s C# line: its
   `tests/Pending.cs` is empty since increment 3. The glossary's **Pending list** row says the same of the C# list.
   The root `README.md`'s *How it's checked* names the C# port beside the Rust crate (the spec's *The documents*). The
-  spec's *What increment 3's build found*. `uv run python tools/check.py --only docs` passes.
+  spec's *What increment 3's build found*, and its *The proof* line on the mutation amended: this increment's is a
+  float literal's mantissa bit 32, not an integer hash constant (Q5). `uv run python tools/check.py --only docs` passes.
 
 ### Task 7: close-out
 
@@ -239,7 +264,7 @@ Run on 2026-12-22 against `1599cdb`, as probes, as increments 1 and 2 were:
 | Q2 | The gradient call's order | The refusal first, in both forms, then the array form's nulls, then the lengths | Python refuses the configuration before it reads an array, and the spec puts the refusal before the lengths; a null is an argument slip like a length | Nulls first, as the other array forms: a caller with no gradient would be told about an argument instead |
 | Q3 | Where the refusal is worked out | Once, in `new Sampler`, into a field | The sampler is immutable and shared by threads; the record cannot change under it | Each call works it out again |
 | Q4 | The not-ported path, once the list is empty | Removed: `NoisesPorted`, `FractalsPorted`, `Unported` and `NoiseParamsException.Unported`; `Pending.Entries` kept empty with its stale-entry rule, and the harness failing any case `new Sampler` refuses | The spec says increment 3 removes it; the Rust crate's Q11; the empty list still guards a future feature | Keep the mechanism for a feature not yet in `scalar.py` |
-| Q5 | The mutation | One: `OpenSimplex2In2D`'s scale literal, mantissa bit 32, failing exactly 11 cases | It proves the new code is what the new cases test, and that the value path does not share the literal; the trial saw it bite | `HashMul` again, which fails every case and says nothing about the gradients |
+| Q5 | The mutation | One: `OpenSimplex2In2D`'s scale literal, mantissa bit 32, failing exactly 11 cases. It departs from the spec's *The proof* ("an integer hash constant changed by one"), which Task 6 amends | It proves the new code is what the new cases test, and that the value path does not share the literal; the trial saw it bite; the Rust spec's increment-3 finding backs a float literal | `HashMul` again, which fails every case and says nothing about the gradients |
 | Q6 | The order | The Rust build's: the call and the harness; the 2D twins; the 3D twins; the fractals with their gradient (with Task 3's porting step, so every commit is green); the slope-damped fractal | Each task's cases fail for one reason, and the slope-damped fractal needs the twins Tasks 2 and 3 prove | Slope-damped first, its gradients unproven by any gradient case |
 | Q7 | The layout | `Gradient.cs` a static class of its own; the `WithGradient` fractals in `Fractal.cs` beside their value twins | The spec names `Gradient.cs`; a fractal's value and its gradient must stay operation for operation alike | Everything in `Gradient.cs`, each fractal apart from its value twin |
 | Q8 | The count's check | `507 / 0 / 275 / 0`, the Rust increment 3's, with each task's count from its build | The same vectors and harness rules, and the counts were checked against the manifest | A count the build finds |
