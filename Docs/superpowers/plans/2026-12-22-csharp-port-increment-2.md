@@ -131,14 +131,21 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 4: cellular
 
-- [ ] `ScanIn2D`, `ScanIn3D`, `Finish`, `FinishDistances`, `CellularIn2D` and `CellularIn3D`, with `PyMax` its first
+- [x] `ScanIn2D`, `ScanIn3D`, `Finish`, `FinishDistances`, `CellularIn2D` and `CellularIn3D`, with `PyMax` its first
   caller. First every distance with the returns but NoiseLookup and Cave, then Cave, then NoiseLookup, whose whole
   dispatch is ported as `scalar.py` has it, a lookup of `CELLULAR` giving 0.0. Remove `noise:CELLULAR`. The 177 hog
   cases and 4 judged originals fail on a stub, then pass. A unit test holds `FinishDistances` by value:
   `NOISE_LOOKUP` (7) takes the square root under Euclidean where `CELL_VALUE` (0) does not.
-- [ ] Every distance and return, Cave and NoiseLookup at the five `Extremes`, in Debug and Release, without an
+  *Ran:* on the stub, 177 hog cases and 4 judged originals failed, and `CellularTests` (`FinishDistances` by value, five
+  cases; `Finish`'s 0.0 for NoiseLookup) failed. Every distance and return but Cave and NoiseLookup: 265 pass, the 20
+  Cave and NoiseLookup cases failing; Cave: 275; NoiseLookup, with the dispatch split into cellular and the smooth
+  noises that `LookupIn2D/3D` share: `vectors: 782 cases: 285 pass, 0 fail, 234 advisory, 263 unsupported` in Debug
+  and Release, 533 tests.
+- [x] Every distance and return, Cave and NoiseLookup at the five `Extremes`, in Debug and Release, without an
   exception; seen to throw `OverflowException` in Debug first with one `unchecked` removed from the scan's primed
-  cell.
+  cell. *Ran:* `EveryCellularDistanceAndReturnAtAnExtremeCoordinateThrowsNothing`, 45 configurations; with the
+  `unchecked` taken out of `FirstPrimed` all 45 threw `OverflowException` in Debug; reverted by editing, all pass in
+  Debug and Release.
 
 ### Task 5: Billow and RigidMulti
 

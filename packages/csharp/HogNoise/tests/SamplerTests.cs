@@ -295,9 +295,27 @@ namespace HogNoise.Tests
         /// calls: its value is not promised (the spec's <i>The arithmetic</i>); that it throws nothing, in Debug with
         /// overflow checked and in Release, is.</summary>
         [TestCaseSource(nameof(Configurations))]
-        public void EveryConfigurationAtAnExtremeCoordinateThrowsNothing(NoiseType noise, FractalType fractal, Rotation3D rotation)
+        public void EveryConfigurationAtAnExtremeCoordinateThrowsNothing(NoiseType noise, FractalType fractal, Rotation3D rotation) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams { NoiseType = noise, FractalType = fractal, Rotation3D = rotation }));
+
+        private static IEnumerable<TestCaseData> CellularConfigurations() =>
+            from distance in Enum.GetValues(typeof(CellularDistance)).Cast<CellularDistance>()
+            from ret in Enum.GetValues(typeof(CellularReturn)).Cast<CellularReturn>()
+            select new TestCaseData(distance, ret);
+
+        /// <summary>Every cellular distance and return, Cave and NoiseLookup among them, at an extreme coordinate.</summary>
+        [TestCaseSource(nameof(CellularConfigurations))]
+        public void EveryCellularDistanceAndReturnAtAnExtremeCoordinateThrowsNothing(CellularDistance distance, CellularReturn ret) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams
+            {
+                NoiseType = NoiseType.Cellular,
+                CellularDistance = distance,
+                CellularReturn = ret,
+            }));
+
+        /// <summary>The sampler's 3D and 2D calls at each of <see cref="Extremes"/>, on each axis and all at once.</summary>
+        private static void NothingThrownAtTheExtremes(Sampler s)
         {
-            var s = new Sampler(new NoiseParams { NoiseType = noise, FractalType = fractal, Rotation3D = rotation });
             var output = new float[1];
             foreach (double v in Extremes)
             {
