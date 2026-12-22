@@ -208,7 +208,9 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 ### Task 8: the sampler's contract, extended
 
 - [x] `Extremes` gains `3e38`, and increment 1's configurations pass at it in Debug and Release.
-  *Ran:* every configuration passes at `3e38` in Debug and Release, the 209 extreme-coordinate tests.
+  *Ran:* every configuration passes at `3e38` in Debug and Release: the 209 extreme-coordinate tests, which are the
+  144 noise, fractal and rotation configurations, cellular 45, warp 9, perturb 5, and increment 1's OpenSimplex2 3D
+  test at each of the six `Extremes`.
 - [x] `tests/SamplerTests.cs`'s extreme-coordinate test runs over every configuration this increment adds, not only
   Tasks 4, 6 and 7's: each noise under each fractal, each cellular distance and return, each warp type and fractal,
   each perturb type. The eight-thread test runs over every ported hog case, the warp outputs among them through
@@ -223,14 +225,24 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 9: the mutations, and the documents
 
-- [ ] Two mutations, each by one, each reverted by editing (Q10): `HashMul` (it reaches cellular and the warps too)
+- [x] Two mutations, each by one, each reverted by editing (Q10): `HashMul` (it reaches cellular and the warps too)
   and `FnsHashMul` (the FastNoiseSIMD family, which `HashMul` does not reach). Run `dotnet test -c Release` and paste
   each summary line and its first `FAIL` line into the pull request. The Rust build's lines are the expectation:
   `HashMul` gave `57 pass, 362 fail`; `FnsHashMul` must fail exactly the 33 white-noise and classic-Simplex hog cases
   (the 15 perturb cases among them) and no other hog case, `370 pass, 49 fail` with the 16 originals over them.
-- [ ] The library's `README.md`: what it now covers, `WarpPoints` in its example, and that the gradients and the
+  *Ran:* `HashMul` `0x27D4EB2D` to `...2E`: `vectors: 782 cases: 57 pass, 362 fail, 275 advisory, 88 unsupported`
+  (335 hog, 27 original), the first `FAIL hog/fnl/cellular_euclidean_cellvalue/grid_y0: 16384 of 16384 values differ
+  in their bits; the first, at point 0, is 0.837197423, the file's 0.15336284`. `FnsHashMul` 60493 to 60494:
+  `vectors: 782 cases: 370 pass, 49 fail, 275 advisory, 88 unsupported` (33 hog, 16 original), the first `FAIL
+  hog/fns/genasgrid_simplex_fbm_scales_0.7_1.0_1.3/genasgrid_0.7_1.0_1.3: 16384 of 16384 values differ in their bits;
+  the first, at point 0, is 0.423774838, the file's 0.0804561079`; all 33 under `hog/fns/`, the manifest's 30 ported
+  classic-Simplex and 3 white-noise hog cases. Each reverted by editing, `src` checked against the commit.
+- [x] The library's `README.md`: what it now covers, `WarpPoints` in its example, and that the gradients and the
   slope-damped fractal are increment 3's; its example run as a throwaway test and deleted. The spec's *What increment
   2's build found*. `uv run python tools/check.py --only docs` passes.
+  *Ran:* the README's table and count; its example ran as a throwaway test, passed, and was deleted. At the
+  example's frequency, 0.01, the warp left its points on the x axis unmoved, in Python as in C#, so the example warps
+  at 0.1. The spec's section written; `--only docs` passed, 234 files.
 
 ### Task 10: close-out
 

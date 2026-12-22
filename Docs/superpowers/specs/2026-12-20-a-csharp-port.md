@@ -350,6 +350,32 @@ when the one before it has landed.
   after `dotnet restore` had run in the same test, on the runner image and SDK that passed twice before; the rerun
   passed. Not fixed unless it recurs; then find-the-cause, with `DOTNET_HOST_PATH` or `dotnet`'s full path the lead.
 
+### What increment 2's build found
+
+*Amended by the build (2026-12-22, on `feat/csharp-port-2`), for increment 3 to plan from:*
+
+- **The arithmetic held again.** Every feature matched bit for bit at its first real run, in Debug and Release, to
+  `419 pass, 0 fail, 275 advisory, 88 unsupported`, the Rust increment 2's count. The mutations bit as the Rust
+  build's did: `HashMul` by one, `57 pass, 362 fail`; `FnsHashMul` by one, `370 pass, 49 fail`, exactly the 33
+  white-noise and classic-Simplex hog cases and 16 originals.
+- **The layout grew by four files.** `Cellular.cs` is more of `partial class Noise`; `Fns.cs` holds the FastNoiseSIMD
+  family (its hash, white noise and classic Simplex, and the perturb's random vector); `Warp.cs` and `Perturb.cs` are
+  static classes over the `Kernel`, which now carries the warp's and the perturb's scalars as well.
+- **A plan's count copied from the Rust plan can be wrong.** Task 5's stub failed 25 hog cases where the plan said 21,
+  and the total, 318, was the Rust build's own: the Rust plan's tick undercounted, and this plan copied it. A count
+  is checked against the vectors before a plan relies on it.
+- **The eight-thread test meets every newly ported output.** It samples every ported hog case, so when the warp
+  outputs became ported (Task 6) its shuffled path, which called `SamplePoints`, failed all 27; it now takes a warp
+  case through `WarpPoints(2D)`, moving a point's values together. Increment 3's gradient outputs will meet it the
+  same way, through the gradient call.
+- **A test's frequency is rounded before it scales.** The normalise length multiplies the noise's frequency as
+  float32 widened, so a test that sets frequency 0.01 does not get the Rust tests' exact normalise 0.01; the perturb
+  tests set frequency 1 and length 0.01.
+- **A warp at a small frequency can leave a point where it is.** At frequency 0.01, OpenSimplex2's warp of points on
+  the x axis near the origin gives them back unmoved, in Python as here; the README's example warps at 0.1.
+- **The extremes gained `3e38`**, the largest a float32 coordinate comes near, and every configuration of both
+  increments throws nothing at it in Debug and Release.
+
 ## Acceptance
 
 Per increment, and all three at the end:
