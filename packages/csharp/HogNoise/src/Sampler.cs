@@ -1,6 +1,6 @@
 // The sampler: a validated record and its calls (the spec's *The interface*). A capability this build has not ported
 // yet is refused at new Sampler, as Unsupported, by the names the tests' pending list uses: noise:<NAME>,
-// fractal:<NAME>, warp and perturb.
+// fractal:<NAME> and perturb.
 using System;
 using System.Collections.Generic;
 
@@ -21,6 +21,7 @@ namespace HogNoise
         private static readonly FractalType[] FractalsPorted =
         {
             FractalType.Fbm, FractalType.Ridged, FractalType.PingPong, FractalType.Billow, FractalType.RigidMulti,
+            FractalType.DomainWarpProgressive, FractalType.DomainWarpIndependent,
         };
 
         private readonly NoiseParams _params;
@@ -60,7 +61,7 @@ namespace HogNoise
         public NoiseParams Params => _params.Clone();
 
         /// <summary>Every capability <paramref name="p"/> needs that this build has not ported, in the order noise,
-        /// fractal, <c>warp</c>, <c>perturb</c>; empty when <c>new Sampler</c> accepts it.</summary>
+        /// fractal, <c>perturb</c>; empty when <c>new Sampler</c> accepts it.</summary>
         private static List<string> Unported(NoiseParams p)
         {
             var missing = new List<string>();
@@ -71,10 +72,6 @@ namespace HogNoise
             if (p.FractalType != FractalType.None && Array.IndexOf(FractalsPorted, p.FractalType) < 0)
             {
                 missing.Add($"fractal:{p.FractalType.Name()}");
-            }
-            if (p.DomainWarp != DomainWarpType.None)
-            {
-                missing.Add("warp");
             }
             if (p.Perturb != PerturbType.None)
             {
@@ -355,43 +352,56 @@ namespace HogNoise
 
         /// <summary><c>warp2</c> on a raw point widened, at the wrapped seed.</summary>
         /// <remarks>scalar.py: warp2</remarks>
-        private (double X, double Y) Warp2D(float x, float y)
-        {
-            if (_kernel.WarpType == DomainWarpType.None)
-            {
-                return (x, y);
-            }
-            throw new InvalidOperationException("the warp is not ported: new Sampler refuses it");
-        }
+        private (double X, double Y) Warp2D(float x, float y) => Warp.In2D(_kernel, _seed, x, y);
 
         /// <summary><c>warp3</c> on a raw point widened, at the wrapped seed.</summary>
         /// <remarks>scalar.py: warp3</remarks>
-        private (double X, double Y, double Z) Warp3D(float x, float y, float z)
-        {
-            if (_kernel.WarpType == DomainWarpType.None)
-            {
-                return (x, y, z);
-            }
-            throw new InvalidOperationException("the warp is not ported: new Sampler refuses it");
-        }
+        private (double X, double Y, double Z) Warp3D(float x, float y, float z) => Warp.In3D(_kernel, _seed, x, y, z);
 
-        /// <summary><c>sample_2d</c>'s body for one point, before its rounding to float32.</summary>
+        /// <summary><c>sample_2d</c>'s body for one point, before its rounding to float32: the warp on the raw point,
+        /// then the frequency, the noise's transform and the fractal. With no warp the frequency's product is rounded
+        /// to float32; a warped point's is not (the spec's S5).</summary>
         /// <remarks>scalar.py: sample_2d</remarks>
         private double Point2D(float x, float y)
         {
-            double fx = (float)(x * _frequency);
-            double fy = (float)(y * _frequency);
+            double fx;
+            double fy;
+            if (_kernel.WarpType == DomainWarpType.None)
+            {
+                fx = (float)(x * _frequency);
+                fy = (float)(y * _frequency);
+            }
+            else
+            {
+                (double xw, double yw) = Warp2D(x, y);
+                fx = xw * _kernel.Frequency;
+                fy = yw * _kernel.Frequency;
+            }
             (fx, fy) = Transforms.Apply2D(_kernel.NoiseType, fx, fy);
             return Fractal.In2D(_kernel, _seed, fx, fy);
         }
 
-        /// <summary><c>sample_one_3d</c> (and <c>sample_3d</c>'s body for one point), before its rounding to float32.</summary>
+        /// <summary><c>sample_one_3d</c> (and <c>sample_3d</c>'s body for one point), before its rounding to float32, as
+        /// <see cref="Point2D"/>.</summary>
         /// <remarks>scalar.py: sample_one_3d</remarks>
         private double Point3D(float x, float y, float z)
         {
-            double fx = (float)(x * _frequency);
-            double fy = (float)(y * _frequency);
-            double fz = (float)(z * _frequency);
+            double fx;
+            double fy;
+            double fz;
+            if (_kernel.WarpType == DomainWarpType.None)
+            {
+                fx = (float)(x * _frequency);
+                fy = (float)(y * _frequency);
+                fz = (float)(z * _frequency);
+            }
+            else
+            {
+                (double xw, double yw, double zw) = Warp3D(x, y, z);
+                fx = xw * _kernel.Frequency;
+                fy = yw * _kernel.Frequency;
+                fz = zw * _kernel.Frequency;
+            }
             (fx, fy, fz) = Transforms.Apply3D(_transform3D, fx, fy, fz);
             return Fractal.In3D(_kernel, _seed, fx, fy, fz);
         }

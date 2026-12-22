@@ -160,7 +160,7 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 6: the domain warp
 
-- [ ] `src/Warp.cs` whole, first with `DoWarpIn2D/3D` returning no displacement, so the three warp fractals' loops are
+- [x] `src/Warp.cs` whole, first with `DoWarpIn2D/3D` returning no displacement, so the three warp fractals' loops are
   proven with BasicGrid, as the Rust build found best; then BasicGrid; then the two OpenSimplex2 types. The warp's
   frequency is the float32 frequency widened, and nothing is rounded to float32 until the output. Add
   `FractalType.DomainWarpProgressive` and `DomainWarpIndependent` to `FractalsPorted`, and remove `warp`,
@@ -168,11 +168,23 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
   fractal not in `FractalsPorted`, so removing the entries alone leaves every warp-fractal case refused for a name
   the list no longer holds. The 27 warp outputs and the 27 judged
   warp-output originals (coordinate-scaled `points`) pass.
-- [ ] The warp in the point path, so the 27 warped noise cases pass too: the warp on the raw point widened, then
+  *Ran:* with no displacement, 54 hog cases (27 outputs, 27 warped noises) and 27 judged originals failed; BasicGrid,
+  336 pass (its 9 outputs and 9 originals); the two OpenSimplex2 types, 372 (every output and original). `Kernel`
+  gained `Frequency` (`(float)p.Frequency` widened), `WarpAmp`, `WarpFractal` and `WarpTransform`; `Unported` no
+  longer names `warp`.
+- [x] The warp in the point path, so the 27 warped noise cases pass too: the warp on the raw point widened, then
   `x = xw * k.Frequency`, **unrounded**. Increment 1's no-warp branch, `(double)(float)(x * frequency32)`, is the one
   to not copy here (`sample_one_2d/3d`, S5).
-- [ ] Each warp type and fractal at the five `Extremes`, through the point path and `WarpPoints(2D)`, in Debug and
+  *Ran:* the 27 warped noise cases, failing until then, passed:
+  `vectors: 782 cases: 399 pass, 0 fail, 270 advisory, 113 unsupported` in Debug and Release. The eight-thread test
+  then met the warp outputs among the ported hog cases and failed on all 27, its shuffled path calling `SamplePoints`:
+  it now samples a warp case through `WarpPoints(2D)`, its values a point moved together, which is Task 8's step done
+  here because it could not stay red; 612 tests.
+- [x] Each warp type and fractal at the five `Extremes`, through the point path and `WarpPoints(2D)`, in Debug and
   Release; seen to throw in Debug first with one `unchecked` removed from BasicGrid's lattice.
+  *Ran:* `EveryWarpTypeAndFractalAtAnExtremeCoordinateThrowsNothing`, 9 configurations; with the `unchecked` taken out of
+  `BasicGridIn2D`'s x lattice the three BasicGrid ones threw `OverflowException` in Debug; reverted by editing, all nine
+  pass in Debug and Release.
 
 ### Task 7: the perturbs
 

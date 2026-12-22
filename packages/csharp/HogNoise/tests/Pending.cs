@@ -7,10 +7,7 @@ namespace HogNoise.Tests
     {
         public static readonly string[] Entries =
         {
-            "fractal:DOMAIN_WARP_PROGRESSIVE",
-            "fractal:DOMAIN_WARP_INDEPENDENT",
             "fractal:SLOPE_DAMPED",
-            "warp",
             "perturb",
             "output:gradient",
         };

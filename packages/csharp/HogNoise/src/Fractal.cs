@@ -23,6 +23,10 @@ namespace HogNoise
             LookupType = p.CellularLookupType;
             LookupFrequency = p.CellularLookupFrequency;
             WarpType = p.DomainWarp;
+            Frequency = (float)p.Frequency;
+            WarpAmp = p.DomainWarpAmp * p.FractalBounding();
+            WarpFractal = p.WarpFractal();
+            WarpTransform = p.WarpTransform3D();
         }
 
         internal NoiseType NoiseType { get; }
@@ -41,6 +45,18 @@ namespace HogNoise
 
         /// <summary><c>domain_warp</c>: <c>None</c> leaves a point where it is.</summary>
         internal DomainWarpType WarpType { get; }
+
+        /// <summary>The frequency as float32, widened: the warp's <c>freq</c>, and the warped point's scale.</summary>
+        internal double Frequency { get; }
+
+        /// <summary><c>domain_warp_amp * fractal_bounding</c>, <c>kernel_args</c>' <c>warp_amp</c>.</summary>
+        internal double WarpAmp { get; }
+
+        /// <summary><c>warp_fractal()</c>: 0 single, 1 progressive, 2 independent.</summary>
+        internal long WarpFractal { get; }
+
+        /// <summary><c>warp_transform_3d()</c>, the warp's own 3D transform.</summary>
+        internal Transform3D WarpTransform { get; }
     }
 
     /// <summary>The fractal sum over a noise's octaves.</summary>
