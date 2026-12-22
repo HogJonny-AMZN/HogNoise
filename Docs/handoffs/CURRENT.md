@@ -8,7 +8,7 @@ preference worth carrying forward.
 [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136), from its
 [design](../design/2026-12-20-a-csharp-port.md), [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and
 [increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md). Template 0.18.0 is taken between
-increments; increment 2's plan is next. Metal landed on 2026-12-20
+increments; [increment 2's plan](../superpowers/plans/2026-12-22-csharp-port-increment-2.md) is Proposed. Metal landed on 2026-12-20
 ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
