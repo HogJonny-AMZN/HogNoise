@@ -49,7 +49,7 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
   crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
   the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119));
-  the C# library `packages/csharp/HogNoise`, increment 1 of 3, in review in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
+  the C# library `packages/csharp/HogNoise`, increment 1 of 3, landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight

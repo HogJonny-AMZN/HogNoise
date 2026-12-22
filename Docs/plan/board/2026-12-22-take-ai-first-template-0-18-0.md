@@ -13,9 +13,9 @@ on its roster, no attribution workaround and no `pick-up-where-it-stopped` overr
 
 ## Where it stopped
 
-- **Line:** `template-update/v0.18.0`, not pushed
-- **Half-built:** nothing: the update, the override's merge, the seeds and the deferral key are done; the full gate is next
-- **Next:** the full gate, then the pull request
+- **Line:** `template-update/v0.18.0`, pushed; #137 (draft)
+- **Half-built:** nothing: the update, the override's merge, the seeds and the deferral key are done, and the full gate passed at `a0cd1c3`
+- **Next:** the deliberate review's findings answered, CI green, then out of draft for the owner's merge
 
 ## Activity log
 

@@ -16,7 +16,7 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `template-update/v0.18.0`, not pushed
+- **Line:** `template-update/v0.18.0`, pushed; #137 (draft)
 - **Half-built:** nothing: increment 1 landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136); this line records it, and the template update goes first, between increments
 - **Next:** increment 2's plan (cellular, white, Simplex, Billow, RigidMulti, domain warp and the perturbs: 283 hog cases), from the spec's *Increments* and its *What increment 1's build found*
 
