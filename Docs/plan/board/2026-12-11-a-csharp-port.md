@@ -17,8 +17,8 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 ## Where it stopped
 
 - **Line:** `feat/csharp-port-2`, not pushed
-- **Half-built:** increment 2, building: its ten tasks in order on `feat/csharp-port-2`
-- **Next:** the build to its pass line, `419 pass, 0 fail, 275 advisory, 88 unsupported`, then the full gate and a draft pull request
+- **Half-built:** increment 2, built: its ten tasks on `feat/csharp-port-2`, `419 pass, 0 fail, 275 advisory, 88 unsupported` in Debug and Release, the full gate passed at `d9f25b5`
+- **Next:** the deliberate review, then, on the owner's go, the push and a draft pull request, and CI
 
 ## Activity log
 
@@ -32,3 +32,4 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 - 2026-12-22 04:20 | @HogJonny-AMZN | In progress | The owner merged increment 1 in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136) (`52c9419`, 04:13 UTC) after choosing (a) for its third review round; the comment on ai-first-template#649 is posted; template 0.18.0 goes in before increment 2's plan.
 - 2026-12-22 05:20 | @HogJonny-AMZN | In progress | Template 0.18.0 merged in [PR #137](https://github.com/HogJonny-AMZN/HogNoise/pull/137); increment 2's plan is written, ten tasks on the Rust increment 2's order, its trial a C# `white_noise3` matching its hog case bit for bit, Proposed.
 - 2026-12-22 08:10 | @HogJonny-AMZN | In progress | The owner merged increment 2's plan in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (`818016d`, 08:06 UTC), its acceptance; the builder session builds it on `feat/csharp-port-2`.
+- 2026-12-22 09:30 | @HogJonny-AMZN | In progress | The builder session built increment 2 on `feat/csharp-port-2` to `419 pass, 0 fail, 275 advisory, 88 unsupported` in Debug and Release, the Rust increment 2's count; both mutations gave the Rust build's lines; the full gate passed at `d9f25b5`. Not pushed: the push waits on the owner's go.

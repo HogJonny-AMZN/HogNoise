@@ -8,7 +8,9 @@ preference worth carrying forward.
 [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136), from its
 [design](../design/2026-12-20-a-csharp-port.md), [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and
 [increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md). Template 0.18.0 is taken between
-increments; [increment 2's plan](../superpowers/plans/2026-12-22-csharp-port-increment-2.md) is Proposed. Metal landed on 2026-12-20
+increments; [increment 2's plan](../superpowers/plans/2026-12-22-csharp-port-increment-2.md) was Accepted in
+[PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138), and increment 2 is built on `feat/csharp-port-2`, 419
+cases passing in Debug and Release, not yet pushed. Metal landed on 2026-12-20
 ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
@@ -49,7 +51,9 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
   crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
   the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119));
-  the C# library `packages/csharp/HogNoise`, increment 1 of 3, landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
+  the C# library `packages/csharp/HogNoise`, increment 1 of 3, landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136);
+  increment 2 (cellular, white noise, classic Simplex, Billow, RigidMulti, the warp and the perturbs, 368 hog cases)
+  is built on `feat/csharp-port-2`, not yet pushed.
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight

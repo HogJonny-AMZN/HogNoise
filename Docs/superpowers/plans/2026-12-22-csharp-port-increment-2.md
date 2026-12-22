@@ -249,16 +249,41 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 - [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped; the tests stage's time against increment 1's. CI green on every leg, both `check` legs' logs showing
   the C# tests ran, and each leg's minutes against `timeout-minutes` 25.
-- [ ] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists nothing.
-- [ ] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` and *Where it stopped*; the
+  *Ran, the gate:* after `HogShade Main`'s slot, with `gpu-holds.txt` read and empty: `All 9 stages passed at d9f25b5
+  (clean)`, 357.8s; the tests stage 5924 passed, 2945 skipped, 342.4s against increment 1's 82.7s. Alone,
+  `test_csharp_port.py` gives 62 passed, its long test 154.7s, the slowest test in the suite, and in a parallel run
+  the stage cannot end before it; the rest of the rise was not measured (the suite has 559 more tests than at
+  increment 1). No skip names C#. CI waits on the push.
+- [x] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists nothing.
+  *Ran:* at d9f25b5 against `origin/main` 818016d: nothing listed.
+- [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` and *Where it stopped*; the
   handoff's ports row; the journal.
+  *Ran:* Tasks 1 to 9 ticked, *Built* filled in, the ticket's *Where it stopped* and log, the handoff's lead and
+  ports row, and the journal, before the review.
 - [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so the
   deliberate review. Message the coordinator with its link and anything the spec got wrong. Never merge. After the
   merge, clean up (the worktree, the local and remote branch).
 
 ## Built
 
-The build fills this in at Task 10.
+Built 2026-12-22 on `feat/csharp-port-2` by the builder session:
+
+- **The library**, `packages/csharp/HogNoise/src`, gains `Cellular.cs` (more of `partial class Noise`), `Fns.cs`
+  (the FastNoiseSIMD family: its hash, white noise, classic Simplex, the perturb's random vector), `Warp.cs` and
+  `Perturb.cs`; `Fractal.cs` gains Billow and RigidMulti, and its `Kernel` the warp's and the perturb's scalars;
+  `Sampler.cs` gains `WarpPoints` and `WarpPoints2D`, three forms each, and refuses only the slope-damped fractal and
+  the gradient output.
+- **The proof**: `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, Debug and Release, the Rust
+  increment 2's count; `Pending.Entries` exactly `fractal:SLOPE_DAMPED` and `output:gradient`; 735 tests. The
+  mutations gave the Rust build's lines: `HashMul` 57 pass, 362 fail; `FnsHashMul` 370 pass, 49 fail.
+- **Every feature matched at its first real run** after the stub that proved its cases could fail; find-the-cause
+  was never needed for the port. Two tests of mine were wrong first (the perturb's float-rounded frequency, and the
+  README example's origin), each found by reading the failure.
+- **Where the build differs from the plan**, each in its task's tick: Task 5's stub failed 25 hog cases, not 21 (the
+  Rust plan undercounted); Task 8's thread-test step went in at Task 6, when the warp outputs became ported; the
+  error-paths checklist added a harness test, a warp case of one value a point.
+- **The gate**: all 9 stages at d9f25b5; the tests stage 342.4s, of which `test_csharp_port.py`'s long test is
+  154.7s alone.
 
 ## The trial
 
