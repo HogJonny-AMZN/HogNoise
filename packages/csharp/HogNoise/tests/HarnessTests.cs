@@ -602,6 +602,20 @@ namespace HogNoise.Tests
             Fails(Compare.Judge(c, ps, ours), $"point 1, component {dims - 1}");
         }
 
+        /// <summary>A warp case whose file holds one value a point, or whose sampled values are one a point, is a
+        /// malformed or partial result: it fails by its length, in both sets, and is never judged on a prefix.</summary>
+        [TestCase(2, "hog")]
+        [TestCase(3, "hog")]
+        [TestCase(2, "original")]
+        [TestCase(3, "original")]
+        public void AWarpCaseOfOneValueAPointFailsByItsLength(int dims, string set)
+        {
+            (Case c, PointSet ps) = WarpOnTwo(dims, set);
+            Fails(Compare.Judge(c, ps, new float[2]), $"2 values, expected {2 * dims}");
+            c.Values = new float[2];
+            Fails(Compare.Judge(c, ps, new float[2 * dims]), $"{2 * dims} values, expected 2");
+        }
+
         [TestCase(2)]
         [TestCase(3)]
         public void AWarpCaseIsSampledThroughWarpPointsByItsPointSetsDimensions(int dims)
