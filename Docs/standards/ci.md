@@ -44,7 +44,7 @@ answer and prints its reason in the job's log (`records only: true (3 paths)`, o
 first file that decided it):
 
 - **Anything it cannot tell is a false,** and a false runs the suite: a deleted or renamed record, a link, an
-  executable file, a submodule, a file that does not end in `.md` in lower case (the docs check reads no other), a
+  executable file, a submodule, a file that does not end in `.md` in any case (the docs check reads no other), a
   path outside the folders, a commit it cannot find, a `framework.toml` that does not load.
 - **It asks git twice, and both answers must be records only:** the branch against its merge base, and the base
   against the commit the job checked out. On a pull request that commit is the merge into the base, which is what
@@ -175,7 +175,7 @@ pull request's two commits, which exist only on the forge. **The other is the `c
 job**, on a pull request: `tools/check_commit_msg.py --range` checks every commit the pull request brings, and who opened
 it (a bot's commit keeps the bot's own sign-off on a pull request the bot opened, or when a release tag in the
 repository holds it: the job prints each of those with its tag, and what is trusted is whoever can push a tag), and holds the pull request's description to the attribution rule (`--pr-body`; fenced code is an example and is not
-read) and to two rules of the record: its `Board` line names tickets or says `none (reason)`, read as `ticket-ref`
+read; a switch can turn this one rule off, below) and to two rules of the record: its `Board` line names tickets or says `none (reason)`, read as `ticket-ref`
 reads a document's (a description with none is rejected, unless a bot such as Dependabot opened the pull request),
 its value the label's own line and a list directly under it, ended by anything that is not a list item or by an
 item that opens with a bold label, and each ticket it names is changed by the branch, its `State` or its progress (a
@@ -183,10 +183,27 @@ criterion ticked, a log line). Where the board is one page kept by hand (no tick
 branch's head nor where it left the base, the form in which the docs check stands down), the value is taken as written: anything but an empty
 value or `none` without a reason; and each
 open question (`Q1 (@login): ...`) has its answer (`A1 (@login): ...`), every `Q`/`A` line held to that form
-under an `## Open questions` heading or bold title, and elsewhere a line whose parentheses open with a login. The
+under an `## Open questions` heading or bold title, and elsewhere a line whose parentheses open with a login. It
+warns of a relative link and a bare `#12` linked nowhere in the description's prose, outside code, each as an
+annotation on the run's page, ten at most, and never fails on one ([workflow.md](workflow.md), *Every reference
+is a link that opens*). The
 description is read from the forge when the job runs, on each push, so after correcting it re-run the failed
 job, or push again; an edit to it alone runs nothing. Where the forge cannot be read, the job warns and checks the
 copy the event carried (#489). That exists only on the forge: locally there is no pull request, so a stage could only guess its base, and the
 `commit-msg` hook already checks each commit as it is made. Any other check is a stage. The job runs the pull request's
-own `tools/check_commit_msg.py`, `project.json` and roster, so a pull request that edits any of them is checked by its
+own `tools/check_commit_msg.py`, `project.json` and `framework.toml` (its roster and its `[ci]` switch), so a pull request that edits any of them is checked by its
 edited copy: that change is in its diff, and the merge is where it is reviewed, as for a new roster row.
+
+**The description's attribution rule is a switch** ([#551](https://github.com/HogJonny-AMZN/ai-first-template/issues/551)):
+`check_pr_attribution` in `framework.toml`'s `[ci]` table, `true` when the key or the table is absent. A repository
+whose pull requests are opened from a tool that writes an attribution footer into the description, which the author
+cannot take out, sets it `false`, with the reason in a comment beside it. `tools/check_commit_msg.py` reads it from
+`framework.toml`, as it reads the roster, so the workflow is the same either way: the job still reads the description,
+with its token, and still holds it to the `Board` line, the tickets it names and the open questions. Only the
+attribution rule of the description is off, and the job's count line says so (`attribution not checked`). Every
+commit is still held to the attribution rule and the sign-off, by the hook and by this job. A pull request that turns
+the switch off is checked with it off, as one that edits the roster is checked with its row (above), and where the
+base's `framework.toml` has the rule on, the count line adds `this pull request turns it off`, so whoever merges
+it sees that the pull request is the one that turned it off. Where the base's file cannot be read or is not valid, it adds
+`whether this pull request turns it off could not be told` and fails nothing: not knowing is said, so the person
+merging looks, and never taken for "it does not" ([python.md](python.md)).

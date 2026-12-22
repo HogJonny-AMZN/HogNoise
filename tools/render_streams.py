@@ -2,25 +2,29 @@
 Framework: the work streams, read from the ticket files on the default branch and on the pushed branches.
 Package: tools/render_streams
 
-    uv run python tools/render_streams.py [--root DIR] [--no-fetch] [--page | --brief --me LOGIN [--session FILE]] [-v]
+    uv run python tools/render_streams.py [--root DIR] [--no-fetch]
+        [--page | --brief --me LOGIN [--lane LANE] [--session FILE]] [-v]
 
 A work stream is the chain of not-done tickets one holder carries. This tool fetches from origin (unless
 ``--no-fetch``), reads each ticket's copies (the default branch's, and those the pushed branches not merged into it
 change) with nine git commands (``read_git``), chooses the copy that shows (``choose_copies``), puts the chosen
 tickets in their holders' streams (``build_streams``), and prints them: the view (``render_view``), or with ``--brief``
 the few lines a session reads when it starts (``render_brief``; ``--session`` names the starting session's own file,
-which is left out). With ``--page`` it also writes the streams page, ``STREAMS.html`` beside the board page
-(``render_page``), after the view is printed. It reads git, ``framework.toml`` and the journal's file names. It writes
-no file in the work tree but that page, never commits and never pushes; the fetch updates the remote-tracking refs and
-nothing else. Unpushed or uncommitted work, and branches on a contributor's fork, are not shown, and the view's last
-line says so.
+which is left out, and ``--lane`` the lane it works, whose stream is its own and whose session files say since when).
+With ``--page`` it also writes the streams page, ``STREAMS.html`` beside the board page (``render_page``), after the
+view is printed. It reads git, ``framework.toml`` and the journal's file names, and with ``--brief`` the text of the
+person's own session files, for their ``Lane`` line (``my_session_lanes``). It writes no file in the work tree but
+that page, never commits and never pushes; the fetch updates the remote-tracking refs and nothing else. Unpushed or
+uncommitted work, and branches on a contributor's fork, are not shown, and the view's last line says so.
 
 ``run`` is the runner (bytes in and out, and a timeout that ends git's whole process tree), and ``_git`` answers
 through it. ``-v`` logs what was read, with each step's time, to standard error.
 
-Exit codes: 0 the view or the brief printed, warnings or not; 1 it could not run (``streams: cannot run: <what>``), or
-the page could not be written (``streams: cannot write <path>: <why>``, the view printed); 2 a call ``argparse``
-refuses, ``--page`` with ``--brief`` among them, or ``--session`` naming no session file in the journal.
+Exit codes: 0 the view or the brief printed, warnings or not; 1 it could not run (``streams: cannot run: <what>``, a
+session file of the person's it cannot read among them), or the page could not be written (``streams: cannot write
+<path>: <why>``, the view printed); 2 a call ``argparse`` refuses, ``--page`` with ``--brief`` and ``--lane``
+without it among them, ``--session`` naming no session file in the journal, or ``--lane`` naming ``none`` or no
+lane's name.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -49,8 +53,8 @@ import render_board as rb
 import ticket_schema as ts
 
 _MODULE_NAME = "tools.render_streams"
-__version__ = "0.1.0"
-__updated__ = "2026-12-13"
+__version__ = "0.2.0"
+__updated__ = "2026-12-17"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: What a warning calls the default branch's copy of a ticket.
@@ -285,7 +289,8 @@ def build_streams(copies: Sequence[Copy], board_dir: str, schema: ts.TicketSchem
 
     In no stream: a done copy, a gate, a parent (a chosen copy sits in a folder named for its id), ``Owner: none``,
     and a copy with no ticket status (counted in one warning). The holder is the ``Owner`` login, matched without case;
-    with ``schema.lane_field`` declared and the copy's line of that name not empty, its value is the lane. A stream
+    with ``schema.lane_field`` declared and the copy's line of that name not empty, its value is the lane, matched
+    without case and shown as first spelled. A stream
     holds its tickets by status (``STREAM_STATUSES``), by id within one, its Ready tickets in the order of the
     ``Depends on`` links between them."""
     names = schema.field_names
@@ -297,6 +302,7 @@ def build_streams(copies: Sequence[Copy], board_dir: str, schema: ts.TicketSchem
     no_status = 0
     held: dict[tuple[str, str | None], list[Entry]] = {}
     spelling: dict[str, str] = {}
+    lane_spelling: dict[tuple[str, str | None], str | None] = {}
     edges: dict[str, list[str]] = {}
     for copy in sorted(copies, key=lambda c: c.id):
         ticket = tickets[copy.id]
@@ -325,8 +331,10 @@ def build_streams(copies: Sequence[Copy], board_dir: str, schema: ts.TicketSchem
             parent_ticket = tickets.get(parent)
             parent_title = parent_ticket.title if parent_ticket is not None and parent_ticket.title else parent
         entry = Entry(copy, ticket, status, stopped, parent, parent_title, after)
-        held.setdefault((login.lower(), lane or None), []).append(entry)
+        key = (login.lower(), lane.casefold() or None)
+        held.setdefault(key, []).append(entry)
         spelling.setdefault(login.lower(), login)
+        lane_spelling.setdefault(key, lane or None)
     if no_status:
         warnings.append(f"{no_status} tickets open with no ticket status, in no stream (old free-text State)")
     streams: list[Stream] = []
@@ -336,7 +344,7 @@ def build_streams(copies: Sequence[Copy], board_dir: str, schema: ts.TicketSchem
         for status in STREAM_STATUSES:
             run = sorted((e for e in entries if e.status == status), key=lambda e: e.id)
             ordered += _in_order(run, edges, warnings) if status == "Ready" else run
-        streams.append(Stream(spelling[key], lane, tuple(ordered)))
+        streams.append(Stream(spelling[key], lane_spelling[(key, lane)], tuple(ordered)))
     _LOGGER.debug(f"{len(streams)} stream(s) of {sum(len(s.entries) for s in streams)} ticket(s)")
     return streams, warnings
 
@@ -496,6 +504,30 @@ def is_stalled(entry: Entry, today: date, stalled_days: int) -> bool:
     return (today - date.fromisoformat(last_day(entry))).days > stalled_days
 
 
+def my_session_lanes(root: Path, sessions: Sequence[str], me: str, session: str | None) -> dict[str, str | None]:
+    """The lane each of ``me``'s session files works (``cd.file_lane``), by path: ``me``'s files of ``sessions``,
+    the login matched without case, but not ``session``'s. Another login's files are not read. A file gone since it
+    was listed is left out, as ``journal_sessions`` passes one over; a link to nothing, or any other file that cannot
+    be read or decoded, is a ``StreamsError`` (ledger P-16: unreadable is a finding)."""
+    began = time.perf_counter()
+    lanes: dict[str, str | None] = {}
+    for rel in sessions:
+        found = _session_moment(rel)
+        if rel == session or found is None or found[0].lower() != me.lower():
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8-sig")
+        except FileNotFoundError as e:
+            if not (root / rel).is_symlink():
+                continue  # gone since it was listed
+            raise StreamsError(f"cannot read {rel} (a link to nothing: {e})") from e
+        except (OSError, UnicodeDecodeError) as e:
+            raise StreamsError(f"cannot read {rel} ({type(e).__name__}: {e})") from e
+        lanes[rel] = cd.file_lane(text)
+    _LOGGER.info(f"read the Lane line of {len(lanes)} session file(s) of {me}: {time.perf_counter() - began:.2f} s")
+    return lanes
+
+
 def render_brief(
     streams: Sequence[Stream],
     *,
@@ -504,16 +536,23 @@ def render_brief(
     session: str | None,
     now: datetime,
     stalled_days: int,
+    lanes: Mapping[str, str | None],
+    lane: str | None = None,
 ) -> str:
-    """The brief for ``me``: nothing when nothing is due; else a first line counting the tickets changed since ``me``'s
-    newest session file before this one, and the stalled ones, then a line for each. The session file ``session``
-    names is left out, and so is one whose start is after ``now``; with none left, every ticket counts as changed.
-    A changed ticket is in a stream other than ``me``'s bare one (``me``'s lanes count as others'); a stalled one is
-    in any stream (``is_stalled``)."""
+    """The brief for ``me`` working ``lane`` (``None``, the bare login): nothing when nothing is due; else a first line
+    counting the tickets changed since ``me``'s newest session file of that lane before this one, and the stalled ones,
+    then a line for each. ``lanes`` gives the lane of each of ``me``'s files that could be read (``my_session_lanes``),
+    and a file not in it is left out; so is the one ``session`` names, and one whose start is after ``now``. With none
+    left, every ticket counts as changed. A changed ticket is in a stream other than ``me``'s own, the one of ``lane``
+    (``me``'s other lanes and bare login count as others'); a stalled one is in any stream (``is_stalled``)."""
     moments = [
         found[1]
         for rel in sessions
-        if rel != session and (found := _session_moment(rel)) is not None and found[0].lower() == me.lower()
+        if rel != session
+        and (found := _session_moment(rel)) is not None
+        and found[0].lower() == me.lower()
+        and rel in lanes
+        and lanes[rel] == lane
     ]
     since = max((m for m in moments if m <= now), default=None)
     today = now.astimezone(UTC).date()
@@ -521,7 +560,7 @@ def render_brief(
     stalled: list[str] = []
     for stream in streams:
         holder = f"@{stream.login}" + (f" (lane: {_value(stream.lane)})" if stream.lane else "")
-        own = stream.login.lower() == me.lower() and stream.lane is None
+        own = stream.login.lower() == me.lower() and (stream.lane.casefold() if stream.lane else None) == lane
         for entry in stream.entries:
             if not own and (since is None or entry.copy.time > since.timestamp()):
                 changed.append(f"  changed  {holder}  {entry.id}  {entry.status}")
@@ -777,7 +816,7 @@ def configuration(root: Path) -> Settings:
         return Settings(fc.DocsConfig(), ts.TicketSchema())
     try:
         config = fc.load_framework(path)
-        schema = cd.load_ticket_schema(path).active(config.modules)
+        schema = cd.load_ticket_schema(path, config.modules, config.people)
     except fc.ConfigError as e:
         raise StreamsError(str(e)) from e
     except OSError as e:
@@ -1014,19 +1053,29 @@ def main(argv: list[str] | None = None, *, run: Runner = run, now: Callable[[], 
     parser.add_argument("--page", action="store_true", help="also write the streams page beside the board page")
     parser.add_argument("--brief", action="store_true", help="print the brief instead of the view (needs --me)")
     parser.add_argument("--me", metavar="LOGIN", help="whose brief")
+    parser.add_argument("--lane", metavar="LANE", help="the lane the session starting works (default: the bare login)")
     parser.add_argument("--session", metavar="FILE", help="the session file of the session starting (left out)")
     parser.add_argument("-v", "--verbose", action="store_true", help="log what was read, with each step's time")
     args = parser.parse_args(argv)
     if args.brief and not args.me:
         parser.error("--brief needs --me LOGIN")
-    if not args.brief and (args.me or args.session):
-        parser.error("--me and --session go with --brief")
+    if not args.brief and (args.me or args.session or args.lane is not None):
+        parser.error("--me, --lane and --session go with --brief")
     if args.brief and args.page:
         parser.error("--page goes with the view, not --brief")
     for stream in (sys.stdout, sys.stderr):  # tickets hold any text; printing them must not crash a console
         reconfigure = getattr(stream, "reconfigure", None)
         if reconfigure is not None:
             reconfigure(errors="backslashreplace")
+    lane: str | None = None
+    if args.lane is not None:
+        lane = args.lane.casefold()
+        if lane == "none":
+            print("streams: --lane none means the bare login: leave --lane out", file=sys.stderr)
+            return 2
+        if not fc.is_lane(lane):
+            print(f"streams: --lane names '{args.lane}', which is not a lane's name", file=sys.stderr)
+            return 2
     log_setup.configure(args.verbose)
     root: Path = args.root
     started = now()
@@ -1036,6 +1085,7 @@ def main(argv: list[str] | None = None, *, run: Runner = run, now: Callable[[], 
         settings = configuration(root)
         sessions: list[str] = []
         session: str | None = None
+        lanes: dict[str, str | None] = {}
         if args.brief:
             sessions = journal_sessions(root, settings.docs.journal_dir)
             if args.session is not None:
@@ -1044,6 +1094,7 @@ def main(argv: list[str] | None = None, *, run: Runner = run, now: Callable[[], 
                 if problem is not None:
                     print(problem, file=sys.stderr)
                     return 2
+            lanes = my_session_lanes(root, sessions, args.me, session)
         board_dir = settings.docs.board_dir
         reading = read_git(run, root, board_dir, fetch=not args.no_fetch)
         copies, chosen = choose_copies(reading.blobs, board_dir, settings.schema, reading.is_ancestor)
@@ -1054,7 +1105,14 @@ def main(argv: list[str] | None = None, *, run: Runner = run, now: Callable[[], 
     warnings = [*reading.warnings, *chosen, *built]
     if args.brief:
         text = render_brief(
-            streams, me=args.me, sessions=sessions, session=session, now=started, stalled_days=settings.stalled_days
+            streams,
+            me=args.me,
+            sessions=sessions,
+            session=session,
+            now=started,
+            stalled_days=settings.stalled_days,
+            lanes=lanes,
+            lane=lane,
         )
     else:
         text = render_view(

@@ -94,8 +94,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.boundaries"
-__version__ = "0.3.0"
-__updated__ = "2026-12-06"
+__version__ = "0.3.1"
+__updated__ = "2026-12-17"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -636,20 +636,22 @@ def _legacy_src(root: Path) -> list[Finding]:
     ]
 
 
-def _legacy_root(root: Path) -> list[Finding]:
+def legacy_root(root: Path) -> list[Finding]:
     """The flat shape before 0.7.0: a root manifest that builds a project, and a package folder at the root.
 
     The 0.7.0 root is virtual (``layout.md``): its ``pyproject.toml`` has no ``[project]``, in any form, so a
     ``project`` key that is not a table is reported too. A folder at the root holding an ``__init__.py`` file is a
     package that no member reaches, unless it is one of ``_FRAMEWORK_DIRS`` in any case (``Tests`` is ``tests`` on a
     filesystem that ignores case) or hidden. A root, or a folder, that cannot be read is ``unparsable``: a check that
-    could not see must not pass.
+    could not see must not pass. ``init adopt`` reports its layout debt from this function, so its report and the gate
+    name the same folders.
 
     **What it cannot see:** a namespace package (a folder of modules with no ``__init__.py``) and a lone module at the
     root are not reported; under a virtual root, a repository holding only those passes.
 
     :param root: The repository.
     :return: The findings, unsorted.
+    :raises fc.ConfigError: the root manifest is there and cannot be read or parsed.
     """
     findings: list[Finding] = []
     manifest = root / "pyproject.toml"
@@ -1131,7 +1133,7 @@ def scan_workspace(root: Path, layers: fc.LayersConfig | None, run: GitRunner = 
         for m in members
         for package in m.packages
     }
-    findings = _legacy_src(root) + _legacy_root(root) + _unreached(root, members) + _no_authors(members)
+    findings = _legacy_src(root) + legacy_root(root) + _unreached(root, members) + _no_authors(members)
     # a src/ nobody reaches, and a folder the search for one could not look into: a ring may be in either.
     # Asked before the launchers are read, which hold no module.
     unseen = any(f.rule in _NOT_REACHED | _NOT_READ for f in findings)

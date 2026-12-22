@@ -49,7 +49,8 @@ The `<-` notes are not part of a file. A line its section does not allow is refu
 `Decider` is a gate's alone, and a gate takes none of the lines from `Kind` on; `Waits on` is refused on `now` and on a
 gate. The header ends at the first blank line after it, and a header line written below that, in the prose, is refused
 too: nothing reads it there. One in fenced or indented code is an example, and is not read. Every line from `Kind` on,
-and the three sections, are optional (but see *Where it stopped*): a ticket written without them is checked as before.
+and the three sections, are optional (but see *Where it stopped*): a ticket written without them is checked as before,
+but for its `State` (*The ticket status*, below).
 
 **The ticket status.** `State` opens with one word from a fixed list, then free text (`ticket-status`):
 
@@ -64,10 +65,10 @@ and the three sections, are optional (but see *Where it stopped*): a ticket writ
 | Landed | now | Done; names its pull request, and its `Proof` |
 | Closed, Dropped | any | Not done, on purpose |
 
-A gate closes by a person's decision and keeps a free `State`. A ticket written before the statuses, with none of the
-lines from `Kind` on, may keep a free-text `State` for now: the docs check prints one warning with their count,
-`uv run python tools/check_docs.py --ticket-status-list` lists each with the word to write, and a release that makes the
-check fail on them says so in its notes. A ticket in the new form opens with a status now.
+A gate closes by a person's decision and keeps a free `State`. Every other ticket opens its `State` with a status, one
+written before the statuses too: until 0.18.0 that ticket's free text was a warning, and from 0.18.0 it fails.
+`uv run python tools/check_docs.py --ticket-status-list` lists each ticket whose `State` opens with free text, with the
+word to write, and runs no other check.
 
 **Depends on, Waits on.** `Depends on` is execution: this cannot start (In progress, In review, Changes requested)
 before that has landed, and the dependencies form no cycle (`ticket-depends`). `Waits on` is a decision's wait. A ticket
@@ -108,7 +109,8 @@ section is in the new form, so the rules that read a missing line hold it.
 
 **Handing a ticket over.** Anyone on the roster may pick up a ticket in another holder's stream, on the word of the
 person they work for, as the `pick-up-where-it-stopped` skill's pick-up says: in one commit on the branch that will
-carry the work, `Owner` becomes the new holder, the lane line is changed or cleared, a `Was owned by` line names the
+carry the work, `Owner` becomes the new holder, the lane line becomes the new holder's lane or is removed for a bare
+login, a `Was owned by` line names the
 previous holder (appended, comma-separated, when it is there already), the activity log gains
 `- <UTC day> <HH:MM> | @<new> | <status> | Picked up from @<old>.`, and `## Where it stopped` is kept. `make streams`
 shows it in the new stream once the commit is pushed; two pick-ups on two branches show as the two-copies warning, and
@@ -145,6 +147,15 @@ pattern = "<PREFIX>-NNN-<slug>"   # tokens YYYY-MM-DD, <PREFIX>, N (a digit each
 
 A declared line is held to its form and sections (`ticket-field`); a line nothing declares, or one whose module is off,
 is refused as an unknown line.
+
+**A ticket's lane.** One declared field may carry `lane = true` (form `text` or `choice`): its value is the lane the
+ticket is worked in, and the streams show the ticket in its owner's stream of that lane
+([the journal standard](../../standards/journal.md), *Lanes*). When the roster declares a lane and no field carries
+`lane = true`, the template declares `Lane` itself (text, in Now, Next and Blocked), and from the key's day
+(`checks.lane_rules_from`) its value must be a lane of the ticket's `Owner`, live or retired, compared without case. A
+field named `Lane` without `lane = true` keeps the template from declaring its own, so once a row declares a lane it is
+a finding at `framework.toml`: mark it, or rename it. A fork's own lane field is not held so yet: a value off its
+owner's row is a warning.
 
 **A ticket's id** is its file name without `.md`. Once the ticket is on the default branch the file is never renamed or
 deleted (the `ticket-kept` check compares the tree with the base, children included): its title may be reworded, its

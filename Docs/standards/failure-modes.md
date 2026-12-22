@@ -70,6 +70,7 @@ Entries are append-only. Never rewrite one; add a new entry that supersedes it a
 | You are about to write a file from PowerShell through .NET by a relative path | 60 |
 | You are about to run the gate, or anything that uses a resource another session asked you to hold | 61 |
 | You choose a mutation to prove a test bites, or predict what it will fail | 62 |
+| You are about to call an app, a command or a tool done, and no check has started it as a person does | 63 |
 
 ## The ledger
 
@@ -790,6 +791,24 @@ result against the prediction, moved the change to mantissa bit 32, and it faile
 who took "fails nothing" at face value, or a plan asking only for "at least one failure", would have shipped a
 mutation check that proved nothing (issue 555; entry 13 is the control that cannot tell the cases apart, this is the
 mutation that cannot reach the comparison).
+
+### 63 · An app proved by building it in code, never by starting its command
+
+**Trigger:** You are about to call an app, a command-line tool or any installed entry point done, or new, on the
+strength of its tests and its smoke checks, and every one of them builds it in code: the window constructed, the
+`main` called with its arguments handed in, the library function invoked.
+**Do:** Start it the way a person does, at least once, before saying it starts: its installed console script or
+command, from the branch's own checkout, with the arguments a person gives and none supplied by a test. Where the
+repository has a smoke gate, give each installed script a target that starts it that way, and a test that fails when
+a script has none, in the same pull request as the script.
+**Because:** In a repository made from the template, a new graphical app's 115 tests, its smoke target and the full
+gate all passed, and its command, the first time the owner ran it, exited at once with "unrecognized arguments". A
+helper it called added the platform's own arguments to the process's argument list before the app parsed that list.
+Every test handed `main` its arguments, and the smoke target built the window in code, so nothing had ever started
+the app from its command line; a second app escaped only because it parsed its arguments first. That repository now
+starts every installed app script in its smoke gate and fails a script with no such target. Not mechanised here: the
+template ships no app, and what "started" means (a window that stays up, a line in a log, an exit code) is each
+repository's.
 
 ## How to add an entry
 

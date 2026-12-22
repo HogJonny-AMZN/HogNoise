@@ -125,6 +125,17 @@ Three habits keep it that way:
   a pull request or issue as its full URL), unless a person on the roster says build it or it blocks work in flight. Ask "pull it forward now?" before building an Icebox ticket.
   Pulling it forward moves its ticket file to *Now* (the board README, *Moving a ticket*); it never writes a second ticket. A
   ticket whose decision waits on other work says so in a `Waits on` line that links that ticket.
+- **Deferred work is tied to the board.** What a design, spec or plan leaves for later goes in its deferral section,
+  a `##` or `###` heading that starts *Not in* (*Not in scope*, *Not in this increment*), *Out of scope*, or
+  *What ... does not do*, after any section number or emphasis, written as a list at the margin. Each item links its
+  board ticket or its forge issue, or ends `No ticket: <reason>` (smaller than a ticket when it arrives; never; a
+  limit, not work to come back to; covered by a named section of another document), on its own lines: an item runs
+  from its marker to the next item, a heading, a rule, a fence at the margin, or a line at the margin after a blank
+  line (a comment, or a fence inside the item, counts as one), so indent what belongs to it. A deferral nobody
+  ticketed is read once, when the document is accepted, and never again
+  ([#609](https://github.com/HogJonny-AMZN/ai-first-template/issues/609)). From the day
+  `checks.deferral_rules_from` names, the docs check holds each design, spec and plan git adds to it
+  (`deferral-ticket`), dated by the earliest commit in the branch's history that adds it.
 - **A ticket's id is its file name, and every artifact names it.** The id is the ticket file's name without `.md`
   (`YYYY-MM-DD-<slug>`, the **UTC** day it was written, as a journal file's time is UTC); once the ticket is on the
   default branch its file is never renamed or deleted, though its title may change (`ticket-kept`). Every design, spec
@@ -147,8 +158,10 @@ Three habits keep it that way:
 - **Every reference is a link that opens.** The person who merges reviews by opening what is mentioned; a bare number
   or a file name makes them go looking.
   - In a reply to a person, a pull request's description, and a comment on a pull request or an issue, **every pull
-    request and every issue mentioned is a link to it**, never a bare `#12`. The one exception is the `Closes #N` line,
-    which stays bare because that is what closes the issue.
+    request and every issue mentioned is a link to it**, never a bare `#12`, at least once in that text: once it is
+    linked, a later mention may be bare, and so may a pull request's own number in its own description (the owner,
+    2026-12-17: "Linked once is enough"). The number after a closing keyword (`Closes #N`) stays bare, because that
+    is what closes the issue.
   - There too, **every document or artifact mentioned** (a design, the handoff, a journal entry, a ticket, a log, a
     source file) **is a link to the file itself on its branch**, so the reader sees the file and not a diff: on GitHub,
     `https://<host>/<owner>/<repo>/blob/<branch>/<path>`. A file that exists only on an open pull request's branch
@@ -156,6 +169,11 @@ Three habits keep it that way:
     description does not resolve one against the repository's files, so it opens nothing.
   - **Inside the repository's own files, a link to another of its files stays relative**, because the docs check
     verifies those. A file in another repository is linked by its address on its branch.
+  - **CI's `commits` job warns of a description that breaks it, and never fails on it** ([ci.md](ci.md)): once
+    for each relative link's destination, and once for each number bare in its prose that no address in the
+    description links, all outside code, so a quoted command is not read. A number after a closing keyword
+    (`Closes`, `fixes`, `resolves` and their other forms) and the pull request's own number are not warned of. Each
+    warning is an annotation on the run's page, ten at most, and the job's exit is what it would be without them.
 - **Independent, decided tickets are built as one batch.** A gate run, a CI run and a person's read cost about the same
   whether a pull request holds one change or six, so tickets that are independent of each other and already decided (a
   fix whose issue names it, a change whose design, spec or plan is accepted) share one branch, one gate run, one CI

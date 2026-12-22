@@ -176,6 +176,87 @@ def test_the_real_payload_manifest_has_no_unregistered_file_and_no_dead_rule() -
     assert ini.check_manifest(ROOT) == []
 
 
+@only_in_the_template
+def test_the_adopt_import_scan_names_every_managed_python_file_of_the_real_payload() -> None:
+    """``init adopt`` refuses to keep a differing ``.py`` file whose module its import scan cannot name; here every one
+    the template ships is named, no two share a name, and none imports by a form the scan reads no further."""
+    import init_adopt as ad
+
+    rules = ini.load_manifest(ROOT / "framework-manifest.toml")
+    managed = []
+    for rel in ini.discover(ROOT):
+        rule = ini.classify(rules, rel)
+        if rel.endswith(".py") and rule is not None and rule.kind in ("managed", "parametrised"):
+            managed.append(rel)
+    assert len(managed) > 50  # the tools and their tests
+    named, unnamed = ad.module_names(managed)
+    assert unnamed == {} and sorted(named) == sorted(managed)
+    stems = [Path(rel).stem for rel in managed]
+    assert sorted({s for s in stems if stems.count(s) > 1}) == []
+    forms = []
+    for rel in managed:
+        for node in ast.walk(ast.parse((ROOT / rel).read_bytes(), filename=rel)):
+            if isinstance(node, ast.ImportFrom) and (node.level or (node.module or "").split(".")[0] == "tools"):
+                forms.append(f"{rel}: from {'.' * node.level}{node.module or ''} import")
+            elif isinstance(node, ast.Import):
+                forms += [f"{rel}: import {a.name}" for a in node.names if a.name.startswith("tools.")]
+    assert forms == []
+
+
+def _loaded_by_path(tree: ast.Module) -> list[str]:
+    """The ``.py`` paths a file hands to ``spec_from_file_location`` or ``run_path``, written as string constants there
+    or in a module-level name it passes: the strings in source order, joined with ``/``."""
+    bound = {
+        target.id: node.value
+        for node in tree.body
+        if isinstance(node, ast.Assign)
+        for target in node.targets
+        if isinstance(target, ast.Name)
+    }
+    found = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = getattr(node.func, "attr", getattr(node.func, "id", ""))
+        index = {"spec_from_file_location": 1, "run_path": 0}.get(name)
+        if index is None or len(node.args) <= index:
+            continue
+        arg = node.args[index]
+        arg = bound.get(arg.id, arg) if isinstance(arg, ast.Name) else arg
+        strings = sorted(
+            (n for n in ast.walk(arg) if isinstance(n, ast.Constant) and isinstance(n.value, str)),
+            key=lambda n: (n.lineno, n.col_offset),
+        )
+        joined = "/".join(n.value for n in strings)
+        if joined.endswith(".py"):
+            found.append(joined)
+    return found
+
+
+@only_in_the_template
+def test_the_adopt_import_scan_reaches_every_managed_file_the_real_payload_loads_by_its_path() -> None:
+    """A hook or an example that a test loads by its path is imported by nothing; the scan reaches it through the path
+    written there, so a differing one is refused, not kept with the test failing."""
+    import init_adopt as ad
+
+    rules = ini.load_manifest(ROOT / "framework-manifest.toml")
+    managed = []
+    for rel in ini.discover(ROOT):
+        rule = ini.classify(rules, rel)
+        if rel.endswith(".py") and rule is not None and rule.kind in ("managed", "parametrised"):
+            managed.append(rel)
+    loaded, reached = set(), set()
+    for rel in managed:
+        data = (ROOT / rel).read_bytes()
+        _, paths = ad.references(rel, data)
+        reached |= ad.path_matches(paths, managed) - {rel}
+        for written in _loaded_by_path(ast.parse(data, filename=rel)):
+            loaded |= {m for m in managed if m == written or m.endswith("/" + written)}
+    hook_and_example = {".claude/hooks/no_inline_python.py", "Docs/standards/examples/tool_root_logging.py"}
+    assert hook_and_example <= loaded and hook_and_example <= reached
+    assert sorted(loaded - reached) == []
+
+
 def test_check_manifest_finds_an_unregistered_file_and_a_dead_rule(source: Path) -> None:
     _write(source, "stray.txt", "nobody registered me\n")
     problems = ini.check_manifest(source)
@@ -2207,7 +2288,11 @@ def test_a_new_framework_toml_starts_the_journal_rules_the_day_after_the_run(
     assert text.count("journal_rules_from") == 1
     made = fc.load_framework(target / "framework.toml")
     assert made == dataclasses.replace(
-        fc.load_framework(source / "framework.toml"), journal_rules_from=day, stream_rules_from=day, lane_rules_from=day
+        fc.load_framework(source / "framework.toml"),
+        journal_rules_from=day,
+        stream_rules_from=day,
+        lane_rules_from=day,
+        deferral_rules_from=day,
     )
     assert f"journal rules from {day}" in _last_record(target)  # the run's record says which day it seeded
 
@@ -2312,6 +2397,7 @@ def test_a_new_framework_toml_starts_the_stream_rules_the_same_day_as_the_journa
         journal_rules_from="2026-12-12",
         stream_rules_from="2026-12-12",
         lane_rules_from="2026-12-12",
+        deferral_rules_from="2026-12-12",
     )
     assert "journal rules from 2026-12-12; stream rules from 2026-12-12" in _last_record(target)
 
@@ -2647,3 +2733,24 @@ def test_the_real_probe_runs_the_command_and_says_none_when_it_cannot_start(tmp_
     failed = ini.probe_version([sys.executable, "-c", "raise SystemExit(127)"], tmp_path)
     assert failed is not None and failed.code == 127
     assert ini.probe_version([str(tmp_path / "no-such-command")], tmp_path) is None
+
+
+def test_a_new_framework_toml_starts_the_deferral_rules_the_same_day_as_the_other_three(
+    source: Path, answers: Path, tmp_path: Path
+) -> None:
+    target = tmp_path / "made"
+    assert _new_on(source, target, answers, "2026-12-15") == 0
+    text = (target / "framework.toml").read_text(encoding="utf-8")
+    assert 'lane_rules_from = "2026-12-16"\ndeferral_rules_from = "2026-12-16"\n' in text
+    assert text.count("deferral_rules_from") == 1
+    assert fc.load_framework(target / "framework.toml").deferral_rules_from == "2026-12-16"
+    assert "lane rules from 2026-12-16; deferral rules from 2026-12-16" in _last_record(target)
+
+
+def test_a_kept_framework_toml_gets_no_deferral_rules_day(source: Path, answers: Path, tmp_path: Path) -> None:
+    target = tmp_path / "made"
+    target.mkdir()
+    (target / "framework.toml").write_text(_framework_text(), encoding="utf-8")
+    assert _new_on(source, target, answers, "2026-10-16") == 0
+    assert "deferral_rules_from" not in (target / "framework.toml").read_text(encoding="utf-8")
+    assert "deferral rules from" not in _last_record(target)

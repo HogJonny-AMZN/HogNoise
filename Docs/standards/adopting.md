@@ -49,7 +49,9 @@ as one issue.
    table is written from their packages **in alphabetical order, a placeholder**, and the apply says to set the real
    order (see *Layers* in `python.md`). **A root `src/` is layout debt**: the report names its packages, the boundary
    test fails on it (`legacy-src`) until they move into members, and no `[layers]` is written from it. A package at the
-   root (a flat layout), or a root manifest that builds a project, is the same debt, `legacy-root`. Moving them is
+   root (a flat layout), or a root manifest that builds a project, is the same debt, `legacy-root`: the report names
+   each package at the root, and says when `pyproject.toml` builds a project, by the boundary test's own rule, so the
+   report and the gate name the same folders. Moving them is
    the repository's own change, by the steps in `updating.md`, "0.7.0: the repository layout". **A member manifest
    without `[project] authors`** (or an entry without a name or an email) is a finding of the same test, `no-authors`,
    for an app or a package; add them by hand.
@@ -58,6 +60,40 @@ as one issue.
    `--apply`. It adds what is missing, seeds what is absent, writes `project.json`, `framework.toml` (the repository must not
    have one yet) and `framework.lock`, and for each `differs` file records an override: `adopted: differs from template X;
    reconcile`. `--take PATH` (repeatable) or `--take-all` takes the template's version of a differing file instead.
+   **Expect to take nearly every differing framework Python file.** A differing `.py` file that the template's own
+   files use is never kept, and the template's tests use nearly all of its tools. That is the owner's call ("Keep it,
+   say it"): some of those files break when kept, by a changed behaviour or signature that no static scan could see,
+   and the rest are caution. So take them with `--take-python`, which takes every differing `.py` file and keeps the
+   documents, and carry the repository's changes over after, each as its own change. **Review the report's differing
+   documents too**: the template's tests read many of them (the standards, the skills, `AGENTS.md`), so a kept one can
+   fail those tests, and `--apply` does not refuse to keep a document.
+   How it finds the Python files it refuses to keep:
+   - The report names each as `depended on`, with the files that use it (`imported by`, or `loaded by its path by`),
+     and `--apply` refuses until it is taken. Kept, the repository's version would meet files written against the
+     template's, and their tests would fail at collection on the day of adoption, with the sync check clean.
+   - A user is a `.py` file that holds the template's bytes after the adoption, a seeded one included.
+   - An import between two differing files keeps both or takes both: kept, the pair is the repository's own; split,
+     one meets the template's version of the other. So taking a file refuses a kept differing file whose own bytes
+     use it (`taking X leaves Y, kept, importing the template's X`), and one report names the whole set to take, a
+     chain included, so you never take, re-run and take again.
+   - A module is matched by its name: its dotted path under a `src/` folder, elsewhere its file's stem (`check_docs`)
+     or its folder's and its stem (`tools.check_docs`).
+   - A path is read only where it is used: the strings ending a `/` chain
+     (`ROOT / "Docs" / "standards" / "examples" / "tool_root_logging.py"`), a string given to a loader or a subprocess
+     (`spec_from_file_location`, `run_path`, `Path`, `open`, `subprocess.run`), and a string in an argv list
+     (`[sys.executable, "tools/x.py"]`). A path in a docstring, a dict key, an f-string, a list of names or a
+     command's text is a mention, not a use.
+   - A differing `.py` file whose module cannot be named that way (a `conftest`, a package outside a `src/` folder, a
+     file in a folder below another that holds the template's Python, a name two of its files share), or whose own
+     bytes do not parse, is named as `depended on` too and refused the same way: what uses it cannot be told, which
+     is not a no.
+   - Not seen: a module named by a computed string (`importlib.import_module`, `__import__`); a file run in a
+     subprocess by a module name (`-m`) or a path built at run time; a path built with `joinpath` or run through
+     `os.system`; a Python file run by a file that is not
+     Python (a `Makefile`, a workflow, a hook's settings); a path written as data and used elsewhere (a list of
+     names a test walks); an import that a module of the same name elsewhere on the path (the repository's own, the
+     standard library's) answers first; the repository's own Python files, which the template does not
+     manage, that import a file taken; and a differing document the template's code reads, which is kept.
 5. **Commit it on a branch** and open one pull request, with *Template findings*: the findings log, or "none". Nothing
    was committed for you.
 6. **Reconcile the overrides, one at a time.** Each is a decision, and each is its own commit:
@@ -96,6 +132,9 @@ own) or a skills mirror: override the canonical `.agents/skills/` file and regen
   adoption restore the tree first);
 - the `.gitignore` would hide a file the adoption writes (change the rule, or `git add -f` after);
 - a file is blocked (the report names it);
+- a differing Python file the template's own files use, one the scan cannot tell about, or one that uses a file
+  taken, would be kept (the report names each as `depended on`): take it, or take them all with `--take-python`;
+- the root manifest cannot be read, or the root or a folder at it cannot be listed, so the layout debt cannot be told;
 - `--take` names a file that does not differ, or `--off` names a module that cannot be off.
 
 Nothing is written when it refuses. If a write fails part-way (exit 2) the files are written in this order: the added and

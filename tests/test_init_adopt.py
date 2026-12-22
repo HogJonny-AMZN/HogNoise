@@ -859,6 +859,146 @@ def test_the_json_report_carries_the_layout_debt(source: Path, target: Path, ans
     assert code == 0 and json.loads(out)["layout_debt"] == ["product"]
 
 
+def _debt_lines(out: str) -> list[str]:
+    return [line for line in out.splitlines() if line.startswith("layout debt")]
+
+
+def test_a_package_at_the_root_is_reported_as_layout_debt_by_the_gates_own_rule(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """The flat layout: a folder at the root with an ``__init__.py`` is ``legacy-root`` at the gate, so the report
+    names it; the framework's own folders and a hidden one are not packages left outside the members."""
+    _write(
+        target,
+        {
+            "zeta_pkg/__init__.py": "",
+            "alpha_pkg/__init__.py": "",
+            "tests/__init__.py": "",  # an adopted repository may have one: the framework's own folder
+            ".hidden/__init__.py": "",
+            "loose/module.py": "",  # no __init__.py: a namespace folder the gate's rule does not see either
+        },
+    )
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0
+    debt = _debt_lines(out)
+    root = [line for line in debt if "the root has" in line]
+    assert len(root) == 1 and "the root has 2 packages (alpha_pkg, zeta_pkg)" in root[0], debt
+    assert "legacy-root" in root[0] and '"0.7.0: the repository layout"' in root[0]
+    gate = sorted(f.path for f in bd.legacy_root(target) if f.rule == "legacy-root")
+    assert gate == ["alpha_pkg", "zeta_pkg"]  # the report's names are the gate's
+    assert out.index("layout debt") < out.index("dry run: nothing written")
+
+
+def test_a_root_manifest_that_builds_a_project_is_reported_as_layout_debt(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(target, {"pyproject.toml": '[project]\nname = "old-project"\n'})
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0
+    manifest = [line for line in _debt_lines(out) if "pyproject.toml" in line]
+    assert len(manifest) == 1 and "pyproject.toml builds a project ([project])" in manifest[0], out
+    assert "legacy-root" in manifest[0]
+    assert [line for line in _debt_lines(out) if "the root has" in line] == []  # src/ holds the package, not the root
+
+
+def test_a_virtual_root_manifest_and_no_root_package_are_no_root_debt(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(target, {"pyproject.toml": VIRTUAL_ROOT})
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0
+    debt = _debt_lines(out)
+    assert len(debt) == 1 and debt[0].split()[2] == "src/", debt  # only the root src/ of the fixture
+
+
+def test_the_json_report_carries_the_root_packages_and_the_manifest_apart_from_src(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _, plain, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    assert (json.loads(plain)["layout_debt_root"], json.loads(plain)["layout_debt_manifest"]) == ([], False)
+    _write(target, {"acme/__init__.py": "", "pyproject.toml": '[project]\nname = "old-project"\n'})
+    code, out, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    data = json.loads(out)
+    assert code == 0
+    assert (data["layout_debt"], data["layout_debt_root"], data["layout_debt_manifest"]) == (
+        ["product"],
+        ["acme"],
+        True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "hint"),
+    [("[project\n", "make it valid TOML"), ("\xff\xfe not text", "save it as UTF-8")],
+    ids=["not-toml", "not-utf8"],
+)
+def test_a_root_manifest_that_cannot_be_read_is_a_refusal_naming_it_not_a_traceback(
+    source: Path, target: Path, answers: Path, capsys, text: str, hint: str
+) -> None:
+    """Whether the root builds a project cannot be told, so the report does not say "no debt" (ledger P-45); the
+    remedy is the one for what went wrong."""
+    (target / "pyproject.toml").write_bytes(text.encode("latin-1"))
+    before = _snapshot(target)
+    code, _, err = _adopt(source, target, answers, capsys=capsys)
+    assert code == ini.EXIT_REFUSED and "refused:" in err and "pyproject.toml" in err, err
+    assert hint in err, err
+    assert _snapshot(target) == before
+
+
+def test_a_root_manifest_the_os_cannot_open_is_a_refusal_that_asks_for_access_not_for_toml(
+    source: Path, target: Path, answers: Path, monkeypatch, capsys
+) -> None:
+    (target / "pyproject.toml").write_text(VIRTUAL_ROOT, encoding="utf-8")
+    real = Path.open
+    denied = (target / "pyproject.toml").resolve()
+
+    def open_(self: Path, *args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - Path.open's own shape
+        if self.resolve() == denied:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_)
+    code, _, err = _adopt(source, target, answers, capsys=capsys)
+    assert code == ini.EXIT_REFUSED and "pyproject.toml" in err, err
+    assert "make it readable" in err and "valid TOML" not in err, err
+
+
+def test_a_folder_at_the_root_that_cannot_be_read_is_a_refusal_naming_it(
+    source: Path, target: Path, answers: Path, monkeypatch, capsys
+) -> None:
+    """The gate's rule calls such a folder ``unparsable``; the report does not take it for a folder with no package."""
+    _write(target, {"acme/__init__.py": ""})
+    real = Path.stat
+    denied = (target / "acme" / "__init__.py").resolve()
+
+    def stat(self: Path, *args, **kwargs):  # noqa: ANN002, ANN003, ANN202 - Path.stat's own shape
+        if self.resolve() == denied:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    code, _, err = _adopt(source, target, answers, capsys=capsys)
+    assert code == ini.EXIT_REFUSED and "the layout check could not read" in err and "acme" in err, err
+
+
+def test_a_root_that_cannot_be_listed_is_a_refusal_not_a_report_of_no_root_package(
+    source: Path, target: Path, answers: Path, monkeypatch, capsys
+) -> None:
+    real = Path.iterdir
+    denied = target.resolve()
+
+    def iterdir(self: Path):  # noqa: ANN202 - Path.iterdir's own shape
+        if self.resolve() == denied:
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    before = _snapshot(target)
+    code, _, err = _adopt(source, target, answers, capsys=capsys)
+    assert code == ini.EXIT_REFUSED and "refused:" in err and "the root cannot be listed" in err, err
+    assert _snapshot(target) == before
+
+
 VIRTUAL_ROOT = "[tool.uv.workspace]\nmembers = []\n"  # a 0.7.0 root: it builds nothing, so legacy-root has no say
 
 
@@ -1434,3 +1574,650 @@ def test_an_adoption_with_the_journal_module_off_carries_the_line_and_the_rules_
     context = cd.load_context(target)
     assert context.journal_rules_day is None
     assert [f for f in cd.run(context) if f.check in ("journal-intent", "journal-index")] == []
+
+
+# ---- a differing file the template's own files import
+IMPORTER = "tools/uses_local.py"  # the template's; tools/local.py differs in the target
+
+
+def _overrides(target: Path) -> list[str]:
+    return sorted(o.target for o in fc.load_framework(target / "framework.toml").overrides)
+
+
+def test_apply_refuses_to_keep_a_differing_file_that_the_templates_own_files_import(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """A kept ``tools/local.py`` would leave the template's ``uses_local.py`` importing a version it was not written
+    against: its tests fail at collection on the day of adoption with the sync check clean."""
+    _write(source, {IMPORTER: "import local\n"})
+    before = _snapshot(target)
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    assert "refused:" in err and f"tools/local.py (imported by {IMPORTER})" in err
+    assert "--take tools/local.py" in err
+    assert _snapshot(target) == before
+
+
+def test_taking_the_depended_on_file_lets_the_apply_through_with_no_override_for_it(
+    source: Path, target: Path, answers: Path
+) -> None:
+    _write(source, {IMPORTER: "import local\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", "tools/local.py")
+    assert code == 0
+    assert (target / "tools/local.py").read_bytes() == PAYLOAD_FILES["tools/local.py"].encode()
+    assert _overrides(target) == ["Docs/glossary.md"]
+    assert fs.report(target).findings == []
+
+
+def test_a_dry_run_names_the_depended_on_file_and_says_the_apply_would_refuse(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(source, {IMPORTER: "import local\n"})
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0  # a report: the remedy is a flag, as for a path the .gitignore would hide
+    lines = out.splitlines()
+    assert lines[2].startswith("--apply would refuse: 1 differing file is imported by the template's own files"), out
+    named = [line for line in lines if line.startswith("depended on")]
+    assert len(named) == 1 and f"tools/local.py: imported by {IMPORTER}" in named[0], out
+    assert "--take tools/local.py" in named[0]
+
+
+def test_the_json_report_carries_what_the_apply_would_refuse_to_keep(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(source, {IMPORTER: "import local\n"})
+    _, out, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    assert json.loads(out)["depended_on"] == {"tools/local.py": [IMPORTER]}
+    _, taken, _ = _adopt(source, target, answers, "--json", "--take", "tools/local.py", capsys=capsys)
+    assert json.loads(taken)["depended_on"] == {}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import local\n",
+        "import local as lc\n",
+        "from local import thing\n",
+        "import os, local.sub\n",
+        "def late():\n    import local\n",
+        "try:\n    from local import thing\nexcept ImportError:\n    thing = None\n",
+        "import tools.local\n",
+        "from tools import local\n",
+        "from tools.local import thing\n",
+        "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    import local\n",
+    ],
+    ids=[
+        "import",
+        "as",
+        "from",
+        "dotted",
+        "late",
+        "under-try",
+        "by-its-folder",
+        "from-its-folder",
+        "from-folder-dot",
+        "type-checking-on-purpose",
+    ],
+)
+def test_every_import_that_runs_is_read_wherever_it_is_written(
+    source: Path, target: Path, answers: Path, text: str
+) -> None:
+    _write(source, {IMPORTER: text})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == ini.EXIT_REFUSED
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["# import local\n", "NAME = 'import local'\n", "import locale\n", "from . import local\n", "import tools\n"],
+    ids=["comment", "string", "another-module", "relative-outside-a-package", "its-folder-alone"],
+)
+def test_a_name_that_is_no_import_of_the_file_is_not_a_dependency(
+    source: Path, target: Path, answers: Path, text: str
+) -> None:
+    _write(source, {IMPORTER: text})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert _overrides(target) == ["Docs/glossary.md", "tools/local.py"]
+
+
+def test_an_importer_the_repository_keeps_too_is_its_own_pair_and_not_a_reason_to_refuse(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """Both files differ and both are kept: nothing of the template's imports the kept file. Taking the importer
+    makes it the template's, and the refusal comes back."""
+    _write(source, {IMPORTER: "import local\n"})
+    _write(target, {IMPORTER: "import local  # the project's own\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", "--take", IMPORTER, capsys=capsys)
+    assert code == ini.EXIT_REFUSED and f"tools/local.py (imported by {IMPORTER})" in err, err
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert _overrides(target) == ["Docs/glossary.md", "tools/local.py", IMPORTER]
+
+
+def test_an_importer_in_a_module_that_is_off_is_not_written_and_not_counted(
+    source: Path, target: Path, answers: Path
+) -> None:
+    _write(source, {"devblog/uses_local.py": "import local\n"})  # devblog is off in the payload
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert "tools/local.py" in _overrides(target)
+
+
+def test_a_symlink_to_the_templates_own_content_is_kept_though_it_is_imported(
+    source: Path, target: Path, answers: Path
+) -> None:
+    """A symlink differs only as a link: the bytes the importer reads are the template's."""
+    _write(source, {IMPORTER: "import same\n"})
+    (target / "tools/same.py").unlink()
+    (target / "elsewhere.py").write_bytes(PAYLOAD_FILES["tools/same.py"].encode())
+    _symlink(target / "tools/same.py", target / "elsewhere.py")
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", "tools/local.py")
+    assert code == 0
+    assert "tools/same.py" in _overrides(target)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["def (:\n", "x = 1\0\n", "x = 1" + " + 1" * 300000 + "\n", "x = " + "-" * 200000 + "1\n"],
+    ids=["syntax", "nul-byte", "too-deep", "parser-stack"],
+)
+def test_a_templates_python_file_that_does_not_parse_is_the_payloads_fault_named_not_a_traceback(
+    source: Path, target: Path, answers: Path, capsys, text: str
+) -> None:
+    """A NUL byte is a ``ValueError`` from ``ast.parse`` on Python 3.11 and a ``SyntaxError`` from 3.12."""
+    _write(source, {"tools/broken.py": text})
+    code, _, err = _adopt(source, target, answers, capsys=capsys)
+    assert code == ini.EXIT_REFUSED
+    assert "the payload itself is broken" in err and "tools/broken.py" in err, err
+
+
+def test_the_import_scan_is_logged_with_what_it_read_and_found(
+    source: Path, target: Path, answers: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(source, {IMPORTER: "import local\n"})
+    with caplog.at_level("INFO", logger="tools.init_adopt"):
+        _adopt(source, target, answers)
+    messages = [r.getMessage() for r in caplog.records]
+    wanted = "read the imports of 4 of the template's Python file(s): 1 differing file(s) imported by them"
+    assert any(m.startswith(wanted) for m in messages), messages
+    closure = "the set to take: 1 starting file(s) (tools/local.py), and 0 file(s) the closure adds to them"
+    assert sum(m.startswith(closure) for m in messages) == 1, messages
+
+
+def test_the_closure_is_logged_with_the_files_it_adds(
+    source: Path, target: Path, answers: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write(source, {IMPORTER: "import local\n", "tools/b.py": "import local\n", "tools/c.py": "import b\n"})
+    _write(target, {"tools/b.py": "import local  # the project's\n", "tools/c.py": "import b  # the project's\n"})
+    with caplog.at_level("INFO", logger="tools.init_adopt"):
+        _adopt(source, target, answers)
+    messages = [r.getMessage() for r in caplog.records]
+    closure = (
+        "the set to take: 1 starting file(s) (tools/local.py), and 2 file(s) the closure adds to them (tools/b.py, "
+    )
+    assert any(m.startswith(closure) for m in messages), messages
+
+
+def test_an_importer_identical_in_the_repository_is_the_templates_and_counts(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(source, {IMPORTER: "import local\n"})
+    _write(target, {IMPORTER: "import local\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED and f"tools/local.py (imported by {IMPORTER})" in err, err
+
+
+def test_a_file_imported_by_many_names_three_and_counts_the_rest(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    importers = [f"tools/u{n}.py" for n in range(1, 6)]
+    _write(source, {path: "import local\n" for path in importers})
+    _, out, _ = _adopt(source, target, answers, capsys=capsys)
+    named = [line for line in out.splitlines() if line.startswith("depended on")]
+    assert len(named) == 1 and "imported by tools/u1.py, tools/u2.py, tools/u3.py and 2 more," in named[0], out
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    assert json.loads(data)["depended_on"] == {"tools/local.py": importers}
+
+
+TESTS_RULE = '\n[[rule]]\npattern = "tests/*.py"\nmodule = "core"\nkind = "managed"\n'
+
+
+def test_the_importers_named_are_the_tools_before_the_tests(source: Path, target: Path, answers: Path, capsys) -> None:
+    """The tests come first in alphabetical order and say least about what breaks: a tool that imports it does."""
+    (source / "framework-manifest.toml").write_text(MANIFEST + TESTS_RULE, encoding="utf-8")
+    tests = [f"tests/test_{n}.py" for n in "abc"]
+    _write(source, {**{path: "import local\n" for path in tests}, "tools/zz.py": "import local\n"})
+    _, out, _ = _adopt(source, target, answers, capsys=capsys)
+    named = [line for line in out.splitlines() if line.startswith("depended on")]
+    assert "imported by tools/zz.py, tests/test_a.py, tests/test_b.py and 1 more," in named[0], out
+
+
+SEEDS_RULE = '\n[[rule]]\npattern = "seeds/*.py"\nmodule = "core"\nkind = "project-owned"\n'
+
+
+def test_a_seeded_file_written_as_the_templates_is_an_importer_and_one_the_repository_has_is_not(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """A seed-absent file arrives with the template's bytes, imports and all; a seed-present one is the project's."""
+    (source / "framework-manifest.toml").write_text(MANIFEST + SEEDS_RULE, encoding="utf-8")
+    _write(source, {"seeds/uses.py": "import local\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED and "tools/local.py (imported by seeds/uses.py)" in err, err
+    _write(target, {"seeds/uses.py": "import local  # the project's own\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert "tools/local.py" in _overrides(target)
+
+
+SRC_PACKAGE = {"specimens/src/pkg/__init__.py": "", "specimens/src/pkg/mod.py": "X = 1\n"}
+
+
+@pytest.mark.parametrize(
+    ("importer", "text"),
+    [
+        ("specimens/uses.py", "from pkg import mod\n"),
+        ("specimens/uses.py", "import pkg.mod\n"),
+        ("specimens/uses.py", "from pkg.mod import X\n"),
+        ("specimens/src/pkg/other.py", "from . import mod\n"),
+        ("specimens/src/pkg/other.py", "from .mod import X\n"),
+    ],
+    ids=["from-package", "dotted", "from-module", "relative", "relative-from-module"],
+)
+def test_a_module_of_a_package_under_src_is_named_by_its_dotted_path(
+    source: Path, target: Path, answers: Path, importer: str, text: str
+) -> None:
+    _write(source, {**SRC_PACKAGE, importer: text})
+    _write(target, {"specimens/src/pkg/mod.py": "X = 2\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == ini.EXIT_REFUSED
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", "specimens/src/pkg/mod.py")
+    assert code == 0
+
+
+def test_importing_the_package_alone_does_not_depend_on_a_module_its_init_does_not_import(
+    source: Path, target: Path, answers: Path
+) -> None:
+    _write(source, {**SRC_PACKAGE, "specimens/uses.py": "import pkg\n"})
+    _write(target, {"specimens/src/pkg/mod.py": "X = 2\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert "specimens/src/pkg/mod.py" in _overrides(target)
+
+
+@pytest.mark.parametrize(
+    ("files", "path", "why"),
+    [
+        ({"tools/pkg/__init__.py": "X = 1\n"}, "tools/pkg/__init__.py", "the __init__ of the package tools/pkg/"),
+        ({"tools/sub/thing.py": "X = 1\n"}, "tools/sub/thing.py", "below tools/"),
+        (
+            {"specimens/pkg/__init__.py": "", "specimens/pkg/mod.py": "X = 1\n"},
+            "specimens/pkg/mod.py",
+            "a module of the package specimens/pkg/",
+        ),
+        ({"tools/dup.py": "X = 1\n", "specimens/dup.py": "X = 1\n"}, "tools/dup.py", "specimens/dup.py"),
+        ({"tools/conftest.py": "X = 1\n"}, "tools/conftest.py", "a conftest"),
+    ],
+    ids=["package-init", "nested", "in-a-package", "a-shared-name", "conftest"],
+)
+def test_a_differing_file_whose_module_the_scan_cannot_name_is_refused_not_kept(
+    source: Path, target: Path, answers: Path, capsys, files: dict[str, str], path: str, why: str
+) -> None:
+    """Could not tell is not no (P-45): a file the scan cannot name may be imported by any of the template's files."""
+    _write(source, files)
+    _write(target, {path: "X = 2\n"})
+    before = _snapshot(target)
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    assert path in err and "cannot be told" in err and why in err and f"--take {path}" in err, err
+    assert _snapshot(target) == before
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    unknown = json.loads(data)["depended_on_unknown"]
+    assert list(unknown) == [path] and why in unknown[path], unknown
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", path)
+    assert code == 0
+
+
+def test_a_dry_run_names_a_file_it_cannot_tell_about_and_says_the_apply_would_refuse(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    _write(source, {"tools/pkg/__init__.py": "X = 1\n"})
+    _write(target, {"tools/pkg/__init__.py": "X = 2\n"})
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[2].startswith("--apply would refuse: 1 differing Python file the import scan cannot name"), out
+    named = [line for line in lines if line.startswith("depended on")]
+    assert len(named) == 1 and "tools/pkg/__init__.py: whether the template's files use it cannot be told" in named[0]
+    _, taken, _ = _adopt(source, target, answers, "--json", "--take", "tools/pkg/__init__.py", capsys=capsys)
+    assert json.loads(taken)["depended_on_unknown"] == {}
+
+
+def test_taking_a_file_a_kept_differing_file_imports_is_refused_until_the_importer_is_taken_too(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """The reverse of a kept pair: the taken file is the template's, and the repository's importer, kept, meets a
+    version it was not written against, with the sync check clean."""
+    _write(source, {IMPORTER: "import local\n"})
+    _write(target, {IMPORTER: "import local  # the project's own\n"})
+    before = _snapshot(target)
+    code, _, err = _adopt(source, target, answers, "--apply", "--take", "tools/local.py", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    assert f"taking tools/local.py leaves {IMPORTER}, kept, importing the template's tools/local.py" in err, err
+    assert f"--take {IMPORTER}" in err.splitlines(), err  # one --take a line, to copy
+    assert "--take-python" in err
+    assert _snapshot(target) == before
+    code, out, _ = _adopt(source, target, answers, "--take", "tools/local.py", capsys=capsys)
+    assert code == 0
+    verdict = out.splitlines()[2]
+    assert verdict.startswith("--apply would refuse: 1 differing file would be left, kept, importing"), out
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", "tools/local.py", "--take", IMPORTER)
+    assert code == 0
+
+
+def test_a_kept_files_own_bytes_say_what_it_imports_not_the_templates(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """Kept, the file runs the repository's bytes: those say whether it meets the template's version of a file taken."""
+    _write(source, {IMPORTER: "import local\n", "tools/b.py": "X = 1\n"})
+    _write(target, {"tools/b.py": "import local  # the project's, and only the project's, imports it\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", "--take", "tools/local.py", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    assert "taking tools/local.py leaves tools/b.py, kept, importing the template's tools/local.py" in err, err
+    _write(source, {"tools/b.py": "import local  # the template's imports it\n"})
+    _write(target, {"tools/b.py": "X = 2  # the project's does not\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", "--take", "tools/local.py", capsys=capsys)
+    assert code == 0, err
+    assert "tools/b.py" in _overrides(target)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["def (:\n", "x = 1" + " + 1" * 300000 + "\n", "x = " + "-" * 200000 + "1\n"],
+    ids=["syntax", "too-deep", "parser-stack"],
+)
+def test_a_kept_file_whose_own_bytes_do_not_parse_cannot_be_told_about(
+    source: Path, target: Path, answers: Path, capsys, text: str
+) -> None:
+    _write(source, {"tools/b.py": "X = 1\n"})
+    _write(target, {"tools/b.py": text})
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    unknown = json.loads(data)["depended_on_unknown"]
+    assert list(unknown) == ["tools/b.py"] and "the repository's copy does not parse" in unknown["tools/b.py"]
+
+
+def test_a_kept_file_that_cannot_be_read_when_its_imports_are_read_cannot_be_told_about(
+    source: Path, target: Path, answers: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The scan reads a kept file's bytes after the plan has; a read that fails then is the file's, named as cannot
+    be told, not a traceback (round 5's probe: a file that becomes unreadable between the two reads)."""
+    _write(source, {"tools/b.py": "X = 1\n"})
+    _write(target, {"tools/b.py": "X = 2\n"})
+    kept = (target / "tools/b.py").resolve()
+    real = Path.read_bytes
+
+    def scan_cannot_read(self: Path) -> bytes:
+        if self.resolve() == kept and any(f.f_code.co_name == "_kept_bytes" for f in _frames()):
+            raise PermissionError(13, "Permission denied", str(self))
+        return real(self)
+
+    monkeypatch.setattr(Path, "read_bytes", scan_cannot_read)
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    unknown = json.loads(data)["depended_on_unknown"]
+    assert list(unknown) == ["tools/b.py"] and "cannot be read" in unknown["tools/b.py"], unknown
+
+
+def _frames() -> list:
+    """The frames of the call stack above this one, innermost first."""
+    frame, found = sys._getframe(1), []
+    while frame is not None:
+        found.append(frame)
+        frame = frame.f_back
+    return found
+
+
+def test_a_taken_importer_is_named_among_the_importers_of_the_file_it_imports(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """Taken, ``b`` holds the template's bytes, which import ``local``: it is one of the reasons ``local`` is taken."""
+    _write(source, {IMPORTER: "import local\n", "tools/b.py": "import local\n"})
+    _write(target, {"tools/b.py": "X = 2  # the project's\n"})
+    _, data, _ = _adopt(source, target, answers, "--json", "--take", "tools/b.py", capsys=capsys)
+    assert json.loads(data)["depended_on"] == {"tools/local.py": ["tools/b.py", IMPORTER]}
+
+
+def test_a_conftest_that_cannot_be_named_is_taken_and_so_is_what_the_templates_conftest_imports(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """A file the scan cannot name is taken; taken, its template bytes import what they import."""
+    _write(source, {"tools/conftest.py": "import helper\n", "tools/helper.py": "X = 1\n"})
+    _write(target, {"tools/conftest.py": "X = 2  # the project's\n", "tools/helper.py": "X = 2\n"})
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    report = json.loads(data)
+    assert list(report["depended_on_unknown"]) == ["tools/conftest.py"]
+    assert report["depended_on"] == {"tools/helper.py": ["tools/conftest.py"]}
+
+
+def test_take_python_takes_every_differing_python_file_and_leaves_the_documents(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """Adopting takes every differing framework Python file in practice: one flag does it, and keeps the documents."""
+    _write(source, {IMPORTER: "import local\n", "tools/b.py": "import local\n", "tools/alone.py": "X = 1\n"})
+    _write(target, {"tools/b.py": "import local  # the project's\n", "tools/alone.py": "X = 2\n"})
+    _, data, _ = _adopt(source, target, answers, "--json", "--take-python", capsys=capsys)
+    report = json.loads(data)
+    assert report["depended_on"] == {} and report["depended_on_left"] == {} and report["depended_on_unknown"] == {}
+    _, dry, _ = _adopt(source, target, answers, "--take-python", capsys=capsys)
+    assert "--apply would take 3 differing file(s) from the template and record 1 override(s)" in dry, dry
+    code, out, err = _adopt(source, target, answers, "--apply", "--take-python", capsys=capsys)
+    assert code == 0, err
+    for path in ("tools/local.py", "tools/b.py", "tools/alone.py"):
+        assert f"took the template's {path}" in out
+    assert _overrides(target) == ["Docs/glossary.md"]  # the document is kept, with its override
+
+
+def test_the_whole_set_to_take_is_named_in_one_report_a_chain_of_three(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """``uses_local`` (the template's) imports ``local``, so ``local`` is taken; ``b``, kept, imports ``local``, so it
+    is taken; ``c``, kept, imports ``b``, so it is too. One dry run names all three: the person never iterates."""
+    _write(source, {IMPORTER: "import local\n", "tools/b.py": "import local\n", "tools/c.py": "import b\n"})
+    _write(target, {"tools/b.py": "import local  # the project's\n", "tools/c.py": "import b  # the project's\n"})
+    code, _, err = _adopt(source, target, answers, "--apply", capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    for path in ("tools/local.py", "tools/b.py", "tools/c.py"):
+        assert f"--take {path}" in err.splitlines(), err  # one a line, to copy
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    assert code == 0
+    lines = out.splitlines()
+    assert lines[2].startswith("--apply would refuse: 1 differing file is imported by the template's own files;"), out
+    named = [line for line in lines if line.startswith("depended on")]
+    assert len(named) == 3, out
+    assert f"tools/local.py: imported by {IMPORTER}" in named[0]
+    assert "tools/b.py: taking tools/local.py leaves tools/b.py, kept, importing the template's tools/local.py" in out
+    assert "tools/c.py: taking tools/b.py leaves tools/c.py, kept, importing the template's tools/b.py" in out
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    report = json.loads(data)
+    assert report["depended_on"] == {"tools/local.py": [IMPORTER]}
+    assert report["depended_on_left"] == {"tools/b.py": ["tools/local.py"], "tools/c.py": ["tools/b.py"]}
+    takes = ["--take", "tools/local.py", "--take", "tools/b.py", "--take", "tools/c.py"]
+    _, taken, _ = _adopt(source, target, answers, "--json", *takes, capsys=capsys)
+    assert json.loads(taken)["depended_on_left"] == {} and json.loads(taken)["depended_on"] == {}
+    code, _, _ = _adopt(source, target, answers, "--apply", *takes)
+    assert code == 0
+
+
+HOOK = "specimens/hooks/hook.py"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from pathlib import Path\nHOOK = Path(__file__).parent.parent / 'specimens' / 'hooks' / 'hook.py'\n",
+        "from pathlib import Path\nHOOK = Path('specimens/hooks') / 'hook.py'\n",
+        "from pathlib import Path\nHOOK = Path('specimens/hooks/hook.py')\n",
+        "import runpy\nrunpy.run_path('specimens/hooks/hook.py')\n",
+        "import importlib.util\nSPEC = importlib.util.spec_from_file_location('hook', 'specimens/hooks/hook.py')\n",
+        "TEXT = open('specimens/hooks/hook.py').read()\n",
+        "from pathlib import Path\nHOOK = Path(__file__).parent / NAME / 'hook.py'\n",
+        "import subprocess\nsubprocess.run(['git', 'add', 'specimens/hooks/hook.py'])\n",
+        "import subprocess\nsubprocess.run('load specimens/hooks/hook.py --now', shell=True)\n",
+        "import sys\nARGV = [sys.executable, '-B', 'specimens/hooks/hook.py']\n",
+        "STAGE = ('uv', 'run', 'python', 'specimens/hooks/hook.py')\n",
+        "from pathlib import Path\nHOOK = Path('./specimens/hooks/hook.py')\n",
+        "from pathlib import Path\nHOOK = Path('specimens\\\\hooks\\\\hook.py')\n",
+        "from pathlib import Path\nHOOK = Path('../specimens/hooks/hook.py')\n",
+        "from pathlib import Path\nHOOK = Path('/specimens/hooks/hook.py')\n",
+        "from pathlib import PurePath\nHOOK = PurePath('specimens/hooks/hook.py')\n",
+        "from pathlib import PurePosixPath\nHOOK = PurePosixPath('specimens/hooks/hook.py')\n",
+        "from subprocess import Popen\nPopen(['git', 'add', 'specimens/hooks/hook.py'])\n",
+        "from subprocess import check_call\ncheck_call(['git', 'add', 'specimens/hooks/hook.py'])\n",
+        "from subprocess import check_output\ncheck_output(['git', 'add', 'specimens/hooks/hook.py'])\n",
+        "ARGV = ['pytest', 'specimens/hooks/hook.py']\n",
+        "ARGV = ['py', 'specimens/hooks/hook.py']\n",
+        "ARGV = ['uvx', 'ruff', 'check', 'specimens/hooks/hook.py']\n",
+        "import importlib.util as u\nSPEC = u.spec_from_file_location('hook', location='specimens/hooks/hook.py')\n",
+    ],
+    ids=[
+        "path-chain",
+        "path-and-folder",
+        "path-call",
+        "run-path",
+        "spec-from-file-location",
+        "open",
+        "computed-folder-then-name",
+        "subprocess-argument",
+        "subprocess-command-text",
+        "argv-of-sys-executable",
+        "argv-of-a-python-program",
+        "dot-slash",
+        "backslashes",
+        "dot-dot-slash",
+        "leading-slash",
+        "pure-path",
+        "pure-posix-path",
+        "popen",
+        "check-call",
+        "check-output",
+        "argv-of-pytest",
+        "argv-of-py",
+        "argv-of-uvx",
+        "a-loaders-keyword-argument",
+    ],
+)
+def test_a_file_the_templates_files_load_by_its_path_is_depended_on(
+    source: Path, target: Path, answers: Path, capsys, text: str
+) -> None:
+    """A hook or an example a test loads with ``spec_from_file_location`` is imported by nothing, and is needed all the
+    same: a ``.py`` path written where it is used (a ``/`` chain, a loader's or a subprocess's argument, an argv list)
+    is a reference to it, and the report says it is loaded by its path, not imported."""
+    _write(source, {HOOK: "X = 1\n", "tools/uses_hook.py": text})
+    _write(target, {HOOK: "X = 2  # relaxed\n"})
+    code, out, _ = _adopt(source, target, answers, capsys=capsys)
+    named = [line for line in out.splitlines() if line.startswith("depended on")]
+    assert len(named) == 1 and f"{HOOK}: loaded by its path by tools/uses_hook.py," in named[0], out
+    verdict = out.splitlines()[2]
+    assert verdict.startswith("--apply would refuse: 1 differing file is imported, or loaded by path, by the"), out
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == ini.EXIT_REFUSED
+    code, _, _ = _adopt(source, target, answers, "--apply", "--take", HOOK)
+    assert code == 0
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from pathlib import Path\nX = Path('specimens/hooks/hook.pyc')\n",
+        "from pathlib import Path\nX = Path('ook.py')\n",
+        "from pathlib import Path\nX = Path('hooks/hook.py.bak')\n",
+        "X = 2\n",
+        "from pathlib import Path\nX = Path('elsewhere') / 'hook.py'\n",
+        "from pathlib import Path\nX = Path(__file__).parent / 'other' / 'hook.py'\n",
+        "HOOK = 'specimens/hooks/hook.py'\n",
+        '"""Loads specimens/hooks/hook.py"""\n',
+        "PINS = {'specimens/hooks/hook.py': ()}\n",
+        "NAMES = ['specimens/hooks/hook.py', 'tools/other.py']\n",
+        "from pathlib import Path\nX = Path(f'{ROOT}/specimens/hooks/hook.py')\n",
+        "def test_it(out):\n    assert 'python specimens/hooks/hook.py' in out\n",
+        "COMMAND = 'uv run python specimens/hooks/hook.py'\n",
+        "print('specimens/hooks/hook.py')\n",
+        "from pathlib import Path\nX = Path('ooks/hook.py')\n",
+        "ALLOWED = ['uv run python specimens/hooks/hook.py', 'python tools/other.py']\n",
+    ],
+    ids=[
+        "another-suffix",
+        "not-at-a-slash",
+        "not-the-end",
+        "no-path",
+        "path-of-another-folder",
+        "chain-of-another-folder",
+        "a-bare-string",
+        "a-docstring",
+        "a-dict-key",
+        "a-list-of-names",
+        "an-f-string",
+        "command-text-in-an-assertion",
+        "command-text-in-a-constant",
+        "a-printed-string",
+        "a-folder-not-at-a-slash",
+        "a-list-of-command-texts",
+    ],
+)
+def test_a_string_that_is_not_the_files_path_is_no_reference_to_it(
+    source: Path, target: Path, answers: Path, text: str
+) -> None:
+    _write(source, {HOOK: "X = 1\n", "tools/uses_hook.py": text})
+    _write(target, {HOOK: "X = 2  # relaxed\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert HOOK in _overrides(target)
+
+
+def test_a_module_under_two_src_folders_is_named_from_the_last(source: Path, target: Path, answers: Path) -> None:
+    _write(source, {"specimens/x/src/pkg/src/mod.py": "X = 1\n", "specimens/uses.py": "import mod\n"})
+    _write(target, {"specimens/x/src/pkg/src/mod.py": "X = 2\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == ini.EXIT_REFUSED
+
+
+def test_a_kept_file_that_loads_a_taken_file_by_its_path_is_left_loading_it(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """The reverse pair by a path: the kept file's own bytes load the hook, so taking the hook refuses it."""
+    _write(source, {HOOK: "X = 1\n", "tools/kept.py": "X = 1\n"})
+    _write(
+        target,
+        {HOOK: "X = 2  # relaxed\n", "tools/kept.py": "import runpy\nrunpy.run_path('specimens/hooks/hook.py')\n"},
+    )
+    code, _, err = _adopt(source, target, answers, "--apply", "--take", HOOK, capsys=capsys)
+    assert code == ini.EXIT_REFUSED, err
+    wanted = f"taking {HOOK} leaves tools/kept.py, kept, loading the template's {HOOK} by its path"
+    assert wanted in err, err
+
+
+def test_a_relative_import_above_the_top_package_is_no_import(source: Path, target: Path, answers: Path) -> None:
+    """``from ..mod import X`` in the top package of a ``src/`` folder cannot run: it names no module."""
+    files = {"specimens/src/mod.py": "X = 1\n", "specimens/src/pkg/__init__.py": "", "specimens/src/pkg/other.py": ""}
+    _write(source, {**files, "specimens/src/pkg/other.py": "from ..mod import X\n"})
+    _write(target, {"specimens/src/mod.py": "X = 2\n"})
+    code, _, _ = _adopt(source, target, answers, "--apply")
+    assert code == 0
+    assert "specimens/src/mod.py" in _overrides(target)
+
+
+ROOT_RULE = '\n[[rule]]\npattern = "root_hook.py"\nmodule = "core"\nkind = "managed"\n'
+
+
+def test_a_python_file_at_the_root_does_not_make_every_folder_one_below_it(
+    source: Path, target: Path, answers: Path, capsys
+) -> None:
+    """The root is no folder on the path the scan could confuse with ``tools/``: ``tools/local.py`` is still named."""
+    (source / "framework-manifest.toml").write_text(MANIFEST + ROOT_RULE, encoding="utf-8")
+    _write(source, {"root_hook.py": "X = 1\n", IMPORTER: "import local\n"})
+    _, data, _ = _adopt(source, target, answers, "--json", capsys=capsys)
+    report = json.loads(data)
+    assert report["depended_on"] == {"tools/local.py": [IMPORTER]} and report["depended_on_unknown"] == {}

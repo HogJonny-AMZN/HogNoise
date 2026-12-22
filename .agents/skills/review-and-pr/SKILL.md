@@ -33,8 +33,8 @@ reply that the checks and the reviews were not read, and read them from what the
    and `gh pr ready` after it. A later commit is staged and committed as step 5 says and pushed; the pull request
    already exists, so its description is brought up to date with `gh pr edit <n> --body-file <file>` rather than
    created again, and its checks are read (step 7) before `gh pr ready`.
-4. **The tier.** Run `uv run python tools/review_policy.py tier` after the last commit: it reads commits only, and
-   says so on standard error when the tree holds work not committed. Could-not-tell is `significant`. Raise it, never lower
+4. **The tier.** Run `uv run python tools/review_policy.py tier` after the last commit, and again at the head being
+   marked ready: it reads commits only, and says so on standard error when the tree holds work not committed. Could-not-tell is `significant`. Raise it, never lower
    it, for a contract change or anything you judge significant. `ordinary` and `significant` get the `deliberate-review`
    skill on the draft, before the pull request is marked ready, its table in *Review*.
 5. **Stage named paths**, not `git add -A`, and read `git status` first: a generated file or an unrelated reformat does not
@@ -56,8 +56,9 @@ reply that the checks and the reviews were not read, and read them from what the
    issue, so the merge closes it; "answers #N" leaves it open after the fix lands. **Every pull request, issue and file
    the description mentions is a link that opens**: a pull request or an issue by its address, a file by its address on
    this branch (on GitHub, `https://<host>/<owner>/<repo>/blob/<branch>/<path>`), the Board line included. A relative
-   link in a description opens nothing, since it is not resolved against the repository's files. `Closes #N` stays
-   bare. **Every number and every "cannot" in
+   link in a description opens nothing, since it is not resolved against the repository's files. A pull request or
+   an issue linked once may be bare after it, and so may the pull request's own number; `Closes #N` stays bare.
+   **Every number and every "cannot" in
    the body comes from a command run on the commit it names**, pasted, not recalled; read them again after each fix
    commit (the framework ledger's entry 46, *A fact in a pull request description written from memory*).
 7. **Read CI** on the pull request after pushing (`gh pr checks <n> --watch`): a claim of green comes after the run.
@@ -85,7 +86,10 @@ for again after a push.
 
 For every tier, every review that comes before the merge, asked for or not, is assessed as the next section says, and
 *Review* updated. Before merging, or asking a person to merge, run `uv run python tools/review_policy.py remedied <n>` and answer each
-line it prints.
+line it prints. Beside *Review* and the threads, it reads the checklist against the template at the head (every box
+there, each ticked or with its reason in parentheses), that *Verified* names the head when the `make check` box is
+ticked, that *Decisions* has at most eight rows when its box is ticked, and that the tier *Review* names is not below
+the tier worked out at the head. It reads ticks, not whether they are true.
 
 ## Assessing an automated review
 

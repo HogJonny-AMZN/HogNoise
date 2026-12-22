@@ -10,11 +10,24 @@ lists (``Docs/standards/definition-of-done.md``, "What the docs check catches") 
 Checks, in the order they run:
 
 - **corpus**: at least one markdown file was scanned (every other check passes vacuously over nothing), and every
-  file could be read
+  file could be read; a markdown file is a name ending in ``.md`` in any case (``README.MD`` and ``a.b.Md`` are
+  read, ``notes.md.txt`` is not)
 - **control-char**: no invisible control character anywhere in a file, code included: a C0 control but tab and line
   feed, DEL, a C1 control, a bidirectional embedding, override or isolate, the line or paragraph separator, the
   zero-width space, or a byte-order mark after the start (invisible on the page; the trace of a shell that mangled a
   backslash, or a line that displays other than it reads)
+- **conflict-marker**: no markdown file and no file git tracks holds a line git writes into a merge it could not
+  finish (``<<<<<<<``, ``|||||||`` or ``>>>>>>>`` opening a line, alone or before a space, or ``=======`` alone on
+  one), whatever the file's kind, code blocks included; git grep finds the tracked files to read (an untracked file
+  such as a ``*.orig`` backup is not read, nor is LFS content, and a file with a NUL byte is binary and skipped), and a
+  tracked file with a ``working-tree-encoding`` attribute is decoded from it and read (skipped when it is not in the
+  working tree), and one in an encoding Python does not know is a finding; a file git grep names and the check cannot
+  read is a finding, and a line from git grep it does not recognise stops the run (git runs untranslated, in the C
+  locale); a ``=======`` that is a title's rule (directly under a line of text, as a markdown or
+  reStructuredText heading's underline, or a reStructuredText over-and-under title's overline) is not a marker unless
+  it is inside a conflict; a file whose ``conflict-marker-size`` attribute is any positive size other than 7 is read
+  at that size, which is how a fixture opts out (a size below 7 is not searched for). Without git, the markdown files
+  are read (#581)
 - **links**: every relative markdown link, inline or reference-style, resolves to a file with that exact spelling (a
   case-insensitive disk says yes where Linux CI says no); code is skipped; a link may not climb above the root
 - **fences**: a fenced code block that never closes (without this, the links and status checks go silently vacuous
@@ -74,13 +87,22 @@ Checks, in the order they run:
   work starts; a Landed ticket has no unticked acceptance criterion and names its ``Proof``; a ``Question`` names who
   answers, and a Blocked ticket asks one; an activity-log line on the base is never edited or removed (read with git,
   skipped with none); a child ticket lives in its parent's folder and links it back; a declared line
-  (``[[ticket_field]]``, ``tools/ticket_schema.py``) holds its form and sections. A ticket written before them, with
-  none of the new lines, passes each, and a free-text ``State`` on it is a warning that does not fail the run: the
-  run prints one line with their count, and ``--ticket-status-list`` prints each, with the status it should open with
+  (``[[ticket_field]]``, ``tools/ticket_schema.py``) holds its form and sections; from ``checks.lane_rules_from``'s day,
+  a ticket's lane on the template's own ``Lane`` field is one of its owner's (a fork's own lane field off the row is a
+  warning, ``lane_value_warnings``), and once a row declares a lane, a field named ``Lane`` without ``lane = true`` is a
+  finding at ``framework.toml``. A ticket written before them, with
+  none of the new lines, passes each but ``ticket-status``: from 0.18.0 its free-text ``State`` fails as a new one's
+  does, and ``--ticket-status-list`` prints each such ticket, with the status it should open with
 - **ticket-stopped**: with ``checks.stream_rules_from`` a day in ``framework.toml``, a ticket in flight (``IN_FLIGHT``)
   whose newest dated activity-log line is on or after it carries ``## Where it stopped`` before its log, with its
   ``Line``, ``Half-built`` and ``Next`` lines once each, in that order, filled, and ``Line`` in its form; a gate, a
   parent and a ticket with no dated log line are not held (``where_it_stopped`` reads the section)
+- **deferral-ticket**: with ``checks.deferral_rules_from`` a day, a design, spec or plan (``terms_dirs``) git first
+  added on that day or later, or has never seen, gives each top-level list item of a deferral section (a ``##`` or
+  ``###`` heading that starts *Not in*, *Out of scope*, or *What ... does not do*) a link to a ticket file in
+  ``board_dir`` or a forge issue (``/issues/<n>``), or the words ``No ticket:`` and a reason; such a section in
+  prose, with no list, is reported once (#609). The day each document was added is read with git; without a work
+  tree, a commit's history or git itself, it is skipped and says so
 - **handoff**: the handoff exists, carries a real ``**Last updated:**`` date and is within ``handoff_max_lines``;
   a per-login handoff (``<handoff_people_dir>/<login>.md``, that person's session truth) is held to the same two rules,
   is named for a login that is on the roster when there is one, and nothing else lives in that directory but a lane
@@ -137,13 +159,15 @@ a fixture broken in exactly its rule.
 from __future__ import annotations
 
 import bisect
+import codecs
 import logging as _logging
 import os
 import posixpath
 import re
+import stat
 import subprocess
 import sys
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from functools import cached_property
@@ -157,8 +181,8 @@ import ticket_schema as ts
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_docs"
-__version__ = "0.9.2"
-__updated__ = "2026-12-14"
+__version__ = "0.14.0"
+__updated__ = "2026-12-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The closed set of document statuses. A reader must be able to tell a decision from a hypothesis and a live document
@@ -259,7 +283,7 @@ TICKET_SLUG_MAX = 60
 _TICKET_LINE_RE = re.compile(r"^\*\*(?P<name>[A-Za-z][A-Za-z ]*?)(?::\*\*|\*\*:)[ \t]*(?P<value>.*)$")
 #: The lines the pipeline's best added (the design *Tickets take the pipeline's best*, 1): optional on every section but
 #: a gate. A ticket that carries one of them, or one of ``NEW_TICKET_HEADINGS``, is written in the new form, and the
-#: rules that read a missing line (``ticket-proof``, ``ticket-question``, a free-text ``State``) hold it.
+#: rules that read a missing line (``ticket-proof``, ``ticket-question``) hold it.
 NEW_TICKET_NAMES = ("Kind", "Parent", "Depends on", "Pull request", "Proof", "Rules", "Tests", "Question")
 TICKET_NAMES = (
     "Section",
@@ -374,8 +398,22 @@ class Context:
     journal_rules_from: str | None = None
     #: ``checks.stream_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
     stream_rules_from: str | None = None
+    #: The tracked files in which git grep found a candidate line (``marker_candidates``), which ``conflict-marker``
+    #: reads beside the markdown corpus; ``None``: git gave no answer, so it reads the markdown files only.
+    marker_matched: tuple[str, ...] | None = None
+    #: A file's ``conflict-marker-size`` where git's attributes give it one other than 7 (``marker_sizes``).
+    marker_sizes: Mapping[str, int] = field(default_factory=dict)
+    #: A tracked file's ``working-tree-encoding`` where git's attributes give it one (``marker_encodings``): its
+    #: working-tree copy is in that encoding, which ``conflict-marker`` decodes, since git grep cannot see into it.
+    marker_encodings: Mapping[str, str] = field(default_factory=dict)
     #: ``checks.lane_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
     lane_rules_from: str | None = None
+    #: ``checks.deferral_rules_from`` as ``framework.toml`` has it: a day, ``off``, or ``None`` (no key).
+    deferral_rules_from: str | None = None
+    #: The UTC day git first added each design, spec and plan (``read_added_days``), by path; a document absent from
+    #: it has never been committed, so it is new. ``None``: git was not read, or gave no answer, so
+    #: ``deferral-ticket`` is skipped; ``main`` reads it, so a context built another way holds nothing.
+    added_days: Mapping[str, str] | None = None
     _listings: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
 
     def text(self, rel: str) -> str:
@@ -414,6 +452,13 @@ class Context:
         if day is None or day == fc.LANE_RULES_OFF or not self.module_on("journal"):
             return None
         return day
+
+    @property
+    def deferral_rules_day(self) -> str | None:
+        """The day from which ``deferral-ticket`` holds a design, spec or plan, as ``YYYY-MM-DD``; ``None`` when it
+        is silent: no key, or ``off``. No module condition: designs, specs and plans are the core's."""
+        day = self.deferral_rules_from
+        return None if day is None or day == fc.DEFERRAL_RULES_OFF else day
 
     @cached_property
     def board_is_directory(self) -> bool:
@@ -456,7 +501,9 @@ def _walk_error_recorder(root: Path, errors: dict[str, str] | None) -> Callable[
 
 
 def markdown_paths(root: Path, exclude_parts: tuple[str, ...], errors: dict[str, str] | None = None) -> list[str]:
-    """Every markdown file under ``root`` outside the excluded directories, as sorted relative POSIX paths.
+    """Every markdown file under ``root`` outside the excluded directories, as sorted relative POSIX paths. A markdown
+    file is a name ending in ``.md`` in any case: ``README.MD`` is one, since a document the walk passed over would be
+    governed by nothing.
 
     Excluded directories (the configured names and ``ALWAYS_EXCLUDED``, matched by name at any depth) are pruned while
     walking, not filtered afterwards: a virtual environment or a vendored tree can hold tens of thousands of files and
@@ -469,7 +516,7 @@ def markdown_paths(root: Path, exclude_parts: tuple[str, ...], errors: dict[str,
     for current, dirs, names in os.walk(root, onerror=_walk_error_recorder(root, errors)):
         dirs[:] = sorted(d for d in dirs if d not in skip)
         base = Path(current)
-        found += [(base / name).relative_to(root).as_posix() for name in names if name.endswith(".md")]
+        found += [(base / name).relative_to(root).as_posix() for name in names if name.lower().endswith(".md")]
     return sorted(found)
 
 
@@ -505,7 +552,7 @@ def load_context(root: Path) -> Context:
         config = fc.load_framework(config_path)
         docs, limit, modules, people = config.docs, config.handoff_max_lines, config.modules, config.people
         rules_from, stream_from = config.journal_rules_from, config.stream_rules_from
-        lane_from = config.lane_rules_from
+        lane_from, deferral_from = config.lane_rules_from, config.deferral_rules_from
         if rules_from is None:
             rules = "no journal rules day"
         else:
@@ -517,7 +564,7 @@ def load_context(root: Path) -> Context:
         )
     else:
         docs, limit, modules = fc.DocsConfig(), fc.DEFAULT_HANDOFF_MAX_LINES, {"core": "on", "journal": "on"}
-        people, rules_from, stream_from, lane_from = (), None, None, None
+        people, rules_from, stream_from, lane_from, deferral_from = (), None, None, None, None
         _LOGGER.info(f"no framework.toml under {root}: the framework's defaults apply (handoff limit {limit})")
     texts: dict[str, str] = {}
     unreadable: dict[str, str] = {}
@@ -536,7 +583,7 @@ def load_context(root: Path) -> Context:
             _LOGGER.warning(f"skipped {rel}: it could not be read ({type(e).__name__}); the corpus check reports it")
     excluded = ", ".join((*docs.exclude_parts, *ALWAYS_EXCLUDED, derived))
     _LOGGER.info(f"read {len(texts)} markdown file(s) under {root}, excluding {excluded}")
-    schema = load_ticket_schema(config_path).active(modules)
+    schema = load_ticket_schema(config_path, modules, people)
     return Context(
         root,
         docs,
@@ -551,13 +598,16 @@ def load_context(root: Path) -> Context:
         journal_rules_from=rules_from,
         stream_rules_from=stream_from,
         lane_rules_from=lane_from,
+        deferral_rules_from=deferral_from,
     )
 
 
-def load_ticket_schema(config_path: Path) -> ts.TicketSchema:
-    """The ticket declarations of the ``framework.toml`` at ``config_path``, every module's (``TicketSchema.active``
-    keeps those that apply); none when there is no file. Raises ``ConfigError``."""
-    return ts.load_schema(config_path, reserved=TICKET_NAMES, sections=BOARD_SECTIONS)
+def load_ticket_schema(config_path: Path, modules: Mapping[str, str], people: Sequence[fc.Person]) -> ts.TicketSchema:
+    """The ticket declarations of the ``framework.toml`` at ``config_path`` that apply under ``modules``
+    (``TicketSchema.active``), with the template's ``Lane`` field when ``people`` declares a lane and nothing else
+    holds one (``ticket_schema.with_core_lane``); none when there is no file. Raises ``ConfigError``."""
+    schema = ts.load_schema(config_path, reserved=TICKET_NAMES, sections=BOARD_SECTIONS).active(modules)
+    return ts.with_core_lane(schema, people)
 
 
 # -------------------------------------------------------------------------
@@ -849,7 +899,10 @@ def _session_files(ctx: Context) -> list[str]:
 
 
 def _is_session_file(rel: str) -> bool:
-    return journal_file_form(posixpath.basename(rel)) is not None
+    """A session file's shape, the suffix read in any case: ``2026-10-11-session-02.MD`` has it too, so that misnamed
+    file is ``journal-index``'s one finding, not a status and an orphan finding as well."""
+    name = posixpath.basename(rel)
+    return name.lower().endswith(".md") and journal_file_form(name[: -len(".md")] + ".md") is not None
 
 
 def _session_shaped_in_journal(ctx: Context, rel: str) -> bool:
@@ -978,6 +1031,186 @@ def check_control_chars(ctx: Context) -> list[Finding]:
                             f"and on the page; remove it ({hint})",
                         )
                     )
+    return findings
+
+
+#: How many characters git writes in each marker: its default ``conflict-marker-size``. A file whose attributes set
+#: another (``marker_sizes``) is read at its own, which is how a fixture that holds markers on purpose opts out.
+CONFLICT_MARKER_SIZE = 7
+#: A line that may be a marker at git's size or a larger one, as a POSIX extended expression for ``git grep``: a run of
+#: seven of one marker's characters at the start of a line. It finds candidates; ``conflict_markers`` decides.
+MARKER_GREP = "^(<{7}|[|]{7}|>{7}|={7})"
+#: The same candidate line, for a markdown file of the corpus, whose text is already read (``sized_candidates``).
+MARKER_RUN = re.compile(r"^(?:<{7}|\|{7}|>{7}|={7})", re.MULTILINE)
+#: How much of a file is looked at for a NUL byte, as git decides whether it merges a file as text.
+BINARY_SNIFF = 8000
+
+
+def conflict_markers(text: str, *, size: int = CONFLICT_MARKER_SIZE) -> list[tuple[int, str]]:
+    """The conflict-marker lines of ``text`` as git writes them at ``size`` (its ``conflict-marker-size``):
+    ``(line number, marker)``, the marker its ``size`` characters. Ours (``<<<<<<<``), the base's (``|||||||``, the
+    ``diff3`` style) and theirs (``>>>>>>>``) open their line, alone on it or followed by a space and a label; the
+    separator (``=======``) is alone on its line. A separator that is a title's rule (``_title_rule``: an underline
+    directly under a line of text, as a markdown heading or a reStructuredText title has, or the overline of a
+    reStructuredText over-and-under title) is not a marker, unless a ``<<<<<<<`` or ``|||||||`` above it is still open
+    (a ``>>>>>>>`` closes it). A markdown code fence is no exemption: git writes into a code block as anywhere, and a
+    conflict may span a fence's end. Lines split as ``split_lines`` splits them, so a ``\\r\\n`` file reads the same."""
+    lines = split_lines(text)
+    openers = tuple(char * size for char in "<|>")
+    separator = "=" * size
+    found: list[tuple[int, str]] = []
+    inside = False
+    for number, line in enumerate(lines, start=1):
+        if line.startswith(openers) and (len(line) == size or line[size] == " "):
+            found.append((number, line[:size]))
+            inside = line[0] != ">"
+        elif line == separator and (inside or not _title_rule(lines, number - 1)):
+            found.append((number, line))
+    return found
+
+
+def _title_rule(lines: list[str], index: int) -> bool:
+    """Whether the separator at ``lines[index]`` is a title's rule: an underline, directly under a line of text (a
+    markdown setext heading, a reStructuredText title), or an overline, whose next line is text and the one after it
+    the same separator (a reStructuredText over-and-under title, as a package scaffold's ``HISTORY.rst`` opens with).
+    Text is any line that is not blank."""
+    if index and lines[index - 1].strip():
+        return True
+    below = lines[index + 1 : index + 3]
+    return len(below) == 2 and bool(below[0].strip()) and below[1] == lines[index]
+
+
+def _read_matched(path: Path, *, sniff: bool = True) -> tuple[bytes | None, str]:
+    """The bytes of a file git named, or ``None`` and why it was skipped: ``link`` (not followed), ``not a regular
+    file`` (a submodule's folder) or ``binary`` (a NUL byte in its first ``BINARY_SNIFF``, a heuristic like the one
+    git uses to decide whether it merges a file as text, so no marker is looked for in it); only those bytes of a
+    binary file are read, and ``sniff=False`` reads a file whole (one in a working-tree encoding, whose NUL bytes are
+    text). Raises ``OSError`` when it cannot be read, its kind included: a file git named and the check cannot find
+    (``FileNotFoundError``) was not looked at either, so it is no skip."""
+    if fc.is_link(path):
+        return None, "link"
+    if not stat.S_ISREG(path.stat().st_mode):
+        return None, "not a regular file"
+    with path.open("rb") as handle:
+        head = handle.read(BINARY_SNIFF)
+        return (None, "binary") if sniff and b"\0" in head else (head + handle.read(), "")
+
+
+#: The Unicode encodings by the names git takes (iconv's), upper-cased with each ``-`` and ``_`` taken out, as the
+#: width of their code unit in bits and the byte order the name gives (``None``: it gives none). UCS-2 and UCS-4 are
+#: among them, which Python does not know by those names.
+UNICODE_ENCODINGS = {
+    f"{family}{width}{order}": (bits, order.lower() or None)
+    for family, width, bits in (("UCS", 2, 16), ("UCS", 4, 32), ("UTF", 16, 16), ("UTF", 32, 32))
+    for order in ("", "LE", "BE")
+}
+#: The byte-order marks, by code unit width: the mark a file opens with says its order.
+BYTE_ORDER_MARKS = {
+    16: {b"\xff\xfe": "le", b"\xfe\xff": "be"},
+    32: {b"\xff\xfe\x00\x00": "le", b"\x00\x00\xfe\xff": "be"},
+}
+
+
+def _decodings(data: bytes, encoding: str) -> tuple[str, ...]:
+    """``data`` decoded from git's ``working-tree-encoding`` ``encoding``, as each reading it may have. git's own
+    ``-BOM`` suffix (``UTF-16LE-BOM``) is the codec with a byte-order mark first, and a leading mark is no character of
+    the text. A UCS or UTF name (``UNICODE_ENCODINGS``) keeps an order it names; with none, a mark decides, and with no
+    mark both orders are readings: git writes these through its iconv, libiconv (which Git for Windows ships)
+    big-endian with no mark, glibc in the host's order, so the order depends on the platform and neither is assumed.
+    What does not decode is replaced (the markers are ASCII). Raises ``LookupError`` for an encoding Python does not
+    know, and ``UnicodeError`` for one whose codec cannot replace (``idna``, ``undefined``)."""
+    name = encoding[: -len("-BOM")] if encoding.upper().endswith("-BOM") else encoding
+    unicode = UNICODE_ENCODINGS.get(name.upper().replace("-", "").replace("_", ""))
+    if unicode is None:
+        return (data.decode(codecs.lookup(name).name, errors="replace").removeprefix("\ufeff"),)
+    bits, order = unicode
+    if order is None:
+        order = next((said for mark, said in BYTE_ORDER_MARKS[bits].items() if data.startswith(mark)), None)
+    orders = (order,) if order is not None else ("le", "be")
+    return tuple(data.decode(f"utf-{bits}-{each}", errors="replace").removeprefix("\ufeff") for each in orders)
+
+
+def check_conflict_markers(ctx: Context) -> list[Finding]:
+    """A line git writes into a merge it could not finish (``conflict_markers``): a ticket, a document or a module
+    committed with one passes every other check (#581). It reads the markdown corpus, always, and beside it every
+    tracked file in which git grep found a candidate line or could not read (``marker_candidates``), never an
+    untracked file, such as the ``*.orig`` backup ``git mergetool`` leaves, nor LFS content; a file with a NUL byte is
+    binary and skipped (``_read_matched``). A markdown file of the corpus is read as the corpus read it; a tracked file
+    with a ``working-tree-encoding`` (``marker_encodings``), whose markers git grep cannot see, is decoded from it,
+    in each reading it may have (``_decodings``), and read as its own bytes too when git grep matched them (an encoding
+    git's iconv does not know leaves the file as it is); the findings of the readings are joined. Any other from
+    disk, as UTF-8 with what does not decode replaced (the markers are ASCII). Each file is read at its own
+    ``conflict-marker-size`` (``marker_sizes``): a fixture that holds git's markers on purpose sets one other than 7 in
+    ``.gitattributes``, and its seven-character markers are then content; a size does not excuse a file in an encoding
+    Python does not know, which is read before its size is. A text file whose first ``BINARY_SNIFF`` bytes hold a NUL
+    is skipped as binary, even when git merged it as text. One finding per line; a file that
+    cannot be read, or that git grep named and is not there, is a finding, since it was not looked at. A file only
+    ``git ls-files`` named (``marker_encodings``) that is not in the working tree (deleted and not staged,
+    skip-worktree, left out of a sparse checkout) is skipped: with no working-tree copy there is no marker."""
+    findings: list[Finding] = []
+    matched, encodings = ctx.marker_matched, ctx.marker_encodings
+    corpus, more, encoded, sized = 0, 0, 0, 0
+    skipped: dict[str, int] = {"binary": 0, "link": 0, "not a regular file": 0, "not in the working tree": 0}
+    for rel in sorted({*ctx.files, *(matched or ()), *encodings}):
+        if rel in ctx.unreadable:
+            continue  # the corpus check reports it
+        if rel in ctx.texts:
+            texts, corpus = (ctx.texts[rel],), corpus + 1
+        else:
+            try:
+                data, why = _read_matched(ctx.root / rel, sniff=rel not in encodings)
+                as_bytes = () if data is None else (data.decode("utf-8", errors="replace"),)
+                if data is not None and rel in encodings:
+                    as_bytes = as_bytes if rel in (matched or ()) else ()
+                    texts, encoded = (*_decodings(data, encodings[rel]), *as_bytes), encoded + 1
+                elif data is not None:
+                    texts, more = as_bytes, more + 1
+            except (FileNotFoundError, NotADirectoryError):
+                if rel in encodings and rel not in (matched or ()):
+                    skipped["not in the working tree"] += 1
+                    continue
+                findings.append(
+                    Finding("conflict-marker", rel, "could not be read, so not checked: not there, though git named it")
+                )
+                continue
+            except OSError as e:
+                findings.append(
+                    Finding("conflict-marker", rel, f"could not be read, so not checked: {type(e).__name__}: {e}")
+                )
+                continue
+            except (LookupError, UnicodeError):  # unknown, or a codec that cannot replace (idna, undefined)
+                findings.append(
+                    Finding(
+                        "conflict-marker",
+                        rel,
+                        f"could not be read, so not checked: its working-tree-encoding {encodings[rel]} is not one "
+                        "Python knows; name the encoding in .gitattributes by a name Python knows, such as UTF-16LE (a "
+                        "conflict-marker-size does not opt it out)",
+                    )
+                )
+                continue
+            if data is None:
+                skipped[why] += 1
+                continue
+        size = ctx.marker_sizes.get(rel, CONFLICT_MARKER_SIZE)
+        sized += size != CONFLICT_MARKER_SIZE
+        for number, marker in sorted({found for text in texts for found in conflict_markers(text, size=size)}):
+            findings.append(
+                Finding(
+                    "conflict-marker",
+                    f"{rel}:{number}",
+                    f"a conflict marker (`{marker}`) as git writes it: the merge was not finished; resolve the "
+                    "conflict and remove the line (a file that holds markers on purpose, such as a test fixture, "
+                    "sets its own `conflict-marker-size` in .gitattributes)",
+                )
+            )
+    asked = "no git list" if matched is None else f"git grep matched {len(matched)} file(s)"
+    _LOGGER.info(
+        f"conflict-marker: {asked}; searched {corpus + more + encoded}: {corpus} of the markdown corpus, {more} more "
+        f"and {encoded} in a working-tree encoding; skipped {sum(skipped.values())} ({skipped['binary']} binary, "
+        f"{skipped['link']} link(s), {skipped['not a regular file']} not a regular file, "
+        f"{skipped['not in the working tree']} not in the working tree); {sized} at a conflict-marker-size of its own"
+    )
     return findings
 
 
@@ -2320,14 +2553,19 @@ class Ticket:
         return any(_heading_matches(h, wanted) for h in self.headings for wanted in NEW_TICKET_HEADINGS)
 
 
-def parse_ticket(rel: str, text: str, declared: Collection[str] = ()) -> Ticket:
+def parse_ticket(
+    rel: str, text: str, declared: Collection[str] = (), *, marker_size: int = CONFLICT_MARKER_SIZE
+) -> Ticket:
     """Read a ticket file: the title is the first ``# `` heading, the header the run of ``**Name:** value`` lines
     directly after it (blank lines before the first allowed; the first blank line after it ends the header), and the
     body is the rest. A missing title, an unknown name and a name given twice are problems the ``board`` check reports;
     the rules per section are ``ticket_problems``'s. ``declared`` are the names the modules declare (``ticket_field``),
     known as the core names are. A line in the body that reads as a header line with a known name is kept in
     ``below``, so a check that reads one header line can still find it there (#294) and the ``board`` check can refuse
-    it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept."""
+    it (#308); a line indented four spaces or a tab is code or a list's continuation, and is not kept. A conflict
+    marker (``conflict_markers``, at the ticket file's ``marker_size``, its ``conflict-marker-size``) is a problem
+    naming its line: a merge left unfinished in a ticket is not read as the ticket's text, so the board page lists it
+    among its warnings (#581)."""
     name = posixpath.basename(rel)
     day, slug = ticket_file_name(name) or ("", "")
     known = (*TICKET_NAMES, *declared)
@@ -2375,7 +2613,25 @@ def parse_ticket(rel: str, text: str, declared: Collection[str] = ()) -> Ticket:
         canonical = next((n for n in known if n.lower() == key.lower()), None)
         if canonical is not None:
             below.setdefault(canonical, match.group("value").strip())
+    problems += [
+        f"a conflict marker at line {number} (`{marker}`): the merge was not finished; resolve it"
+        for number, marker in conflict_markers(text, size=marker_size)
+    ]
     return Ticket(rel, day, slug, title, header, tuple(problems), below, tuple(headings))
+
+
+def ticket_marker_size(root: Path, rel: str, text: str, run: GitRunner | None = None) -> int:
+    """The ``conflict-marker-size`` to read the ticket file ``rel`` (its ``text``) at, for a reader with no
+    ``Context`` (the board page): git is asked (``marker_sizes``) only when the text has a candidate line
+    (``MARKER_RUN``), and a git that cannot answer (no work tree, a failure) leaves git's 7, at which the ticket's
+    markers are found, never hidden."""
+    if not MARKER_RUN.search(text):
+        return CONFLICT_MARKER_SIZE
+    try:
+        return marker_sizes(root, (rel,), run_git if run is None else run).get(rel, CONFLICT_MARKER_SIZE)
+    except BaseError as e:
+        _LOGGER.warning(f"{rel}: its conflict-marker-size is git's 7, since git could not say ({e})")
+        return CONFLICT_MARKER_SIZE
 
 
 def _login_problem(value: str, what: str, logins: set[str], *, none_allowed: bool) -> str | None:
@@ -2534,7 +2790,9 @@ def ticket_files(ctx: Context) -> list[str]:
 
 def read_ticket(ctx: Context, rel: str) -> Ticket:
     """``rel`` parsed with the lines the modules declare known."""
-    return parse_ticket(rel, ctx.text(rel), ctx.schema.field_names)
+    return parse_ticket(
+        rel, ctx.text(rel), ctx.schema.field_names, marker_size=ctx.marker_sizes.get(rel, CONFLICT_MARKER_SIZE)
+    )
 
 
 def _board_entries(ctx: Context) -> list[str]:
@@ -2614,7 +2872,9 @@ def _check_ticket_files(ctx: Context) -> list[Finding]:
                 "not a ticket file (`YYYY-MM-DD-<slug>.md`: a real day; the slug lowercase letters, digits and single "
                 "hyphens)"
             )
-            if name.lower().endswith(".md") and ticket_file_name(name.lower()) is not None:
+            if name.lower().endswith(".md") and ticket_file_name(name[: -len(".md")] + ".md") is not None:
+                detail = "not a ticket file: the suffix is `.md` in lower case"
+            elif name.lower().endswith(".md") and ticket_file_name(name.lower()) is not None:
                 detail = "not a ticket file: the slug is lowercase letters, digits and single hyphens"
             findings.append(
                 Finding(
@@ -3316,7 +3576,8 @@ def check_landed_docs(ctx: Context) -> list[Finding]:
 
 
 class BaseError(Exception):
-    """A base that should exist could not be read: the run cannot judge ``ticket-kept`` and must not skip it."""
+    """What git should answer could not be read: a base that should exist, so the run cannot judge ``ticket-kept``,
+    or git grep's search and the attributes ``conflict-marker`` reads by; either way the run must not skip it."""
 
 
 @dataclass(frozen=True)
@@ -3333,17 +3594,23 @@ class Base:
     ref: str | None = None  # the commit or ref the base is, for a check that reads a file there (ticket-log)
 
 
-#: Runs one git command and returns its exit code, standard output and standard error; raises ``OSError`` when git
-#: cannot be run at all.
-GitRunner = Callable[[list[str]], tuple[int, str, str]]
+#: Runs one git command, ``runner(argv)``, or ``runner(argv, stdin=data)`` to give it ``data`` on its standard input,
+#: and returns its exit code, standard output and standard error; raises ``OSError`` when git cannot be run at all.
+#: Since 0.18.0 a runner must take ``stdin=`` (``marker_sizes`` and ``marker_encodings`` pass it); every other call
+#: passes ``argv`` alone.
+GitRunner = Callable[..., tuple[int, str, str]]
 
 
-def run_git(argv: list[str]) -> tuple[int, str, str]:
-    """Run git; a run that takes longer than ``GIT_TIMEOUT`` seconds raises ``TimeoutError``, an ``OSError``, as a git
-    that cannot be run at all does. Its output is read as UTF-8 with ``\\r\\n`` made ``\\n`` and nothing else changed:
-    a lone ``\\r`` stays, where Python's text mode would make it a line break and number a file's lines unlike git."""
+def run_git(argv: list[str], *, stdin: bytes | None = None) -> tuple[int, str, str]:
+    """Run git, with ``stdin`` on its standard input (an empty one when ``None``); a run that takes longer than
+    ``GIT_TIMEOUT`` seconds raises ``TimeoutError``, an ``OSError``, as a git that cannot be run at all does. Its
+    output is read as UTF-8 with ``\\r\\n`` made ``\\n`` and nothing else changed: a lone ``\\r`` stays, where Python's
+    text mode would make it a line break and number a file's lines unlike git. git runs in the C locale with its
+    tracing off (``GIT_ENV``), so what it writes is in the English the checks read, never a catalogue's translation,
+    and its standard error holds no trace among the lines read from it."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().startswith(GIT_ENV_DROPPED)} | GIT_ENV
     try:
-        proc = subprocess.run(argv, capture_output=True, check=False, stdin=subprocess.DEVNULL, timeout=GIT_TIMEOUT)
+        proc = subprocess.run(argv, capture_output=True, check=False, input=stdin or b"", timeout=GIT_TIMEOUT, env=env)
     except subprocess.TimeoutExpired as e:
         raise TimeoutError(f"git did not answer in {GIT_TIMEOUT} s: {' '.join(argv)}") from e
     out, err = (stream.decode("utf-8", errors="replace").replace("\r\n", "\n") for stream in (proc.stdout, proc.stderr))
@@ -3352,6 +3619,186 @@ def run_git(argv: list[str]) -> tuple[int, str, str]:
 
 #: Seconds one git command may take before the docs check gives up on it.
 GIT_TIMEOUT = 60
+#: What ``run_git`` sets in git's environment, after taking out ``GIT_ENV_DROPPED``. ``LC_ALL=C``, so git's messages
+#: are untranslated: a German git words ``error: failed to stat 'a.txt'`` as ``Fehler: ...``, and the check would not
+#: know the file went unread. ``GIT_TRACE2``, ``GIT_TRACE2_PERF`` and ``GIT_TRACE2_EVENT`` at ``0``, which override a
+#: ``trace2.normalTarget``, ``perfTarget`` or ``eventTarget`` in git's configuration, so no trace lands on the
+#: standard error the check reads.
+GIT_ENV = {"LC_ALL": "C", "GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
+#: The variables taken out of git's environment, by the start of their names: ``LANGUAGE``, which a translated git
+#: reads before ``LC_ALL``, and every ``GIT_TRACE*`` (``GIT_TRACE``, ``GIT_TRACE_SETUP``, ``GIT_TRACE2_*`` and the
+#: rest), each of which writes to the standard error when set.
+GIT_ENV_DROPPED = ("LANGUAGE", "GIT_TRACE")
+
+
+#: The settings ``marker_candidates`` gives git grep, so a person's own configuration cannot change what it reads:
+#: names quoted (ASCII, each byte past it an octal escape), relative to the root, no submodule entered, no colour, and
+#: outside a work tree an error, never a search of every file under the root.
+MARKER_GREP_SETTINGS = (
+    "core.quotePath=true",
+    "grep.fullName=false",
+    "grep.fallbackToNoIndex=false",
+    "submodule.recurse=false",
+    "color.grep=never",
+)
+
+
+#: What git grep searches: every file under the root but LFS content, which the hygiene check skips too: a texture or
+#: a mesh, too large to read and never merged as text.
+MARKER_GREP_PATHSPEC = (".", ":(exclude,attr:filter=lfs)")
+#: A line git grep writes to its standard error for a file it could not read, and goes on: ``error:``, then a
+#: message holding the file's name in single quotes (``error: failed to stat 'a.txt': Permission denied``).
+GREP_UNREAD = re.compile(r"^error: .*?'(?P<path>.+?)'(?::|$)")
+
+
+def marker_candidates(root: Path, run: GitRunner) -> tuple[tuple[str, ...] | None, str]:
+    """The tracked files under ``root`` with a candidate line (``MARKER_GREP``), and those git grep could not read,
+    sorted and relative to ``root``, and who answered; ``conflict-marker`` reads them. git grep searches the
+    working-tree copy of each file in the index, so a new file is searched once it is staged (and CI reads what was
+    committed); it never reads an untracked one (``*.orig``, a build's output), nor LFS content
+    (``MARKER_GREP_PATHSPEC``). It searches binary files too, since a file whose attributes say ``-diff`` (a lockfile,
+    often) is still merged as text; the check skips one with a NUL byte. A file git grep says it could not read
+    (``GREP_UNREAD``) is a candidate, so the check's own read of it is a finding or a look, never a pass; an
+    ``error:`` that names no file is a ``BaseError``. git names such a file from the top of the work tree, not from
+    ``root``, so the prefix from the top to ``root`` (``_show_prefix``) is taken off it, and a file it names outside
+    ``root`` (under another prefix, or climbing with ``..``) is a ``BaseError``. A ``warning:`` line is logged; any
+    other line git grep writes is a ``BaseError``, since a file it could not read in words the check does not know
+    would otherwise pass (``run_git`` runs git untranslated, a runner of its own may not). Exit 1 is git grep's "no line
+    matched". No git installed and no work tree are absent answers: ``None`` and the reason, and the check reads the
+    markdown files. Any other failure, a timeout included, is a ``BaseError``: a search git failed to make is not a
+    tree with nothing in it. Names come quoted, so one that is not UTF-8 keeps its bytes (``fc.path_text``)."""
+    settings = [word for setting in MARKER_GREP_SETTINGS for word in ("-c", setting)]
+    argv = ["git", "-C", str(root), *settings, "grep", "-l", "-E", "-e", MARKER_GREP, "--", *MARKER_GREP_PATHSPEC]
+    try:
+        code, out, err = run(argv)
+    except FileNotFoundError as e:
+        return None, f"git could not be run ({type(e).__name__}: {e})"
+    except OSError as e:
+        raise BaseError(f"git grep failed in {root} ({type(e).__name__}: {e})") from e
+    if code not in (0, 1):
+        if "not a git repository" in err.lower():
+            return None, f"{root} is not a git work tree"
+        raise BaseError(f"git grep failed in {root} (exit {code}): {err.strip()[:200]}")
+    unread: set[str] = set()
+    for line in err.splitlines():
+        if not line.strip():
+            continue
+        if line.startswith("warning:"):
+            _LOGGER.warning(f"git grep in {root} said: {line.strip()[:200]}")
+            continue
+        if not line.startswith("error:"):
+            raise BaseError(
+                f"git grep in {root} wrote a line the check does not recognise, so a file may be unread: "
+                f"{line.strip()[:200]}"
+            )
+        found = GREP_UNREAD.match(line)
+        if found is None:
+            raise BaseError(f"git grep failed in {root} on a file it does not name: {line.strip()[:200]}")
+        unread.add(found.group("path"))
+    if unread:
+        prefix = _show_prefix(root, run)
+        outside = sorted(path for path in unread if not path.startswith(prefix) or ".." in path.split("/"))
+        if outside:
+            raise BaseError(f"git grep could not read {outside[0]}, which is outside {root} (under {prefix})")
+        unread = {path[len(prefix) :] for path in unread}
+    for rel in sorted(unread):
+        _LOGGER.warning(
+            f"git grep could not read {rel} in {root}; the check tries to read it itself, and if it cannot either, "
+            "that is a conflict-marker finding"
+        )
+    names = {fc.path_text(git_path_bytes(line)) for line in out.split("\n") if line} if code == 0 else set()
+    return tuple(sorted(names | unread)), "git grep"
+
+
+def _show_prefix(root: Path, run: GitRunner) -> str:
+    """The path from the top of the work tree to ``root``, ending in ``/``, or empty at the top
+    (``git rev-parse --show-prefix``). A failure is a ``BaseError``: a name git gave cannot be placed under ``root``
+    without it."""
+    argv = ["git", "-C", str(root), "rev-parse", "--show-prefix"]
+    try:
+        code, out, err = run(argv)
+    except OSError as e:
+        raise BaseError(f"git rev-parse --show-prefix failed in {root} ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise BaseError(f"git rev-parse --show-prefix failed in {root} (exit {code}): {err.strip()[:200]}")
+    return out.rstrip("\n")
+
+
+def sized_candidates(ctx: Context, matched: Collection[str] | None) -> tuple[str, ...]:
+    """The files whose ``conflict-marker-size`` is worth asking git for: each file git grep matched, and each file of
+    the markdown corpus with a candidate line, and each file in a working-tree encoding, which git grep cannot see
+    into. A file with no run of seven marker characters at a line's start has no marker at git's size or a larger one,
+    so its size changes nothing (and a size below 7 is not searched for)."""
+    corpus = (rel for rel, text in ctx.texts.items() if MARKER_RUN.search(text))
+    return tuple(sorted({*(matched or ()), *corpus, *ctx.marker_encodings}))
+
+
+def marker_sizes(root: Path, paths: Collection[str], run: GitRunner) -> dict[str, int]:
+    """Each of ``paths`` whose ``conflict-marker-size`` attribute is a size other than git's 7, from one
+    ``git check-attr --stdin`` for all of them: a positive number is the size, and anything else (unspecified, set,
+    unset, a word, a digit that is not ASCII) leaves git's default, as git reads it (``MARKER_SIZE_VALUE``: ``+9``
+    and ``009`` are 9, ``12abc``, ``0`` and ``-3`` are 7). No path asks nothing. A failure is a ``BaseError``: a size
+    not known is not git's default."""
+    if not paths:
+        return {}
+    argv = ["git", "-C", str(root), "check-attr", "-z", "--stdin", "conflict-marker-size"]
+    try:
+        code, out, err = run(argv, stdin=b"".join(os.fsencode(path) + b"\0" for path in paths))
+    except OSError as e:
+        raise BaseError(f"git check-attr failed in {root} ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise BaseError(f"git check-attr failed in {root} (exit {code}): {err.strip()[:200]}")
+    values = out.split("\0")[2::3]  # path, attribute, value, for each path in the order given
+    if len(values) != len(paths):
+        raise BaseError(f"git check-attr in {root} gave {len(values)} answer(s) for {len(paths)} path(s)")
+    sizes = {path: int(value) for path, value in zip(paths, values, strict=True) if MARKER_SIZE_VALUE.match(value)}
+    return {path: size for path, size in sizes.items() if size > 0 and size != CONFLICT_MARKER_SIZE}
+
+
+#: A ``conflict-marker-size`` git reads as a number: ASCII digits, a sign and leading blanks allowed, nothing after.
+#: git's merge, tried on each, wrote nine-character markers for ``+9``, ``009`` and a vertical tab or form feed then
+#: ``9`` (the only blanks ``.gitattributes`` keeps in a value), and seven for ``12abc``, ``9`` then a vertical tab,
+#: ``0`` and ``-3``.
+MARKER_SIZE_VALUE = re.compile(r"\A[ \t\n\v\f\r]*[+-]?[0-9]+\Z")
+
+
+#: What ``marker_encodings`` lists: each tracked file under the root with a ``working-tree-encoding`` attribute, LFS
+#: content left out as git grep leaves it out (``MARKER_GREP_PATHSPEC``).
+ENCODED_PATHSPEC = (".", ":(exclude,attr:!working-tree-encoding)", ":(exclude,attr:filter=lfs)")
+
+
+def marker_encodings(root: Path, run: GitRunner) -> dict[str, str]:
+    """Each tracked file under ``root`` whose ``working-tree-encoding`` attribute names an encoding, and that
+    encoding, relative to ``root``. git keeps such a file as UTF-8 in the index and writes its working-tree copy, a
+    merge's markers included, in the encoding: UTF-16 has a NUL byte in every ASCII character, so git grep finds no
+    marker in it, and ``conflict-marker`` decodes and reads it whatever it holds. One ``git ls-files`` lists them and
+    one ``git check-attr --stdin`` gives their encodings, asked only when there is one. A failure is a
+    ``BaseError``."""
+    argv = ["git", "-C", str(root), "-c", "core.quotePath=true", "ls-files", "--", *ENCODED_PATHSPEC]
+    try:
+        code, out, err = run(argv)
+    except OSError as e:
+        raise BaseError(f"git ls-files failed in {root} ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise BaseError(f"git ls-files failed in {root} (exit {code}): {err.strip()[:200]}")
+    paths = sorted({fc.path_text(git_path_bytes(line)) for line in out.split("\n") if line})  # once if unmerged
+    if not paths:
+        return {}
+    argv = ["git", "-C", str(root), "check-attr", "-z", "--stdin", "working-tree-encoding"]
+    try:
+        code, out, err = run(argv, stdin=b"".join(os.fsencode(path) + b"\0" for path in paths))
+    except OSError as e:
+        raise BaseError(f"git check-attr failed in {root} ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise BaseError(f"git check-attr failed in {root} (exit {code}): {err.strip()[:200]}")
+    values = out.split("\0")[2::3]
+    if len(values) != len(paths):
+        raise BaseError(f"git check-attr in {root} gave {len(values)} answer(s) for {len(paths)} path(s)")
+    return {
+        path: value
+        for path, value in zip(paths, values, strict=True)
+        if value not in ("unspecified", "unset", "set", "")
+    }
 
 
 def _base_tickets(git: Callable[..., tuple[int, str, str]], base: str, board_dir: str) -> frozenset[str] | None:
@@ -3518,6 +3965,14 @@ def unquote_git_path(text: str) -> str:
     read as UTF-8 bytes."""
     if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
         return text
+    return git_path_bytes(text).decode("utf-8", errors="replace")
+
+
+def git_path_bytes(text: str) -> bytes:
+    """The bytes of a path as git printed it, C-quoted or not (``unquote_git_path``): a name that is not UTF-8 is
+    given back exactly, for ``fc.path_text``."""
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return text.encode("utf-8", errors="surrogateescape")
     body, out, i = text[1:-1], bytearray(), 0
     while i < len(body):
         char = body[i]
@@ -3533,7 +3988,7 @@ def unquote_git_path(text: str) -> str:
         else:
             out += char.encode("utf-8")
             i += 1
-    return out.decode("utf-8", errors="replace")
+    return bytes(out)
 
 
 def _session_file_day(rel: str, journal_dir: str) -> date | None:
@@ -4246,9 +4701,9 @@ def check_adr_refs(ctx: Context) -> list[Finding]:
 
 # -------------------------------------------------------------------------
 # the pipeline's best (the design *Tickets take the pipeline's best*, 1.1 to 1.6). A ticket written before the change
-# has none of the new lines and passes every rule below: each fails only on a line that exists, and a rule that reads
-# a missing line (``ticket-proof``, ``ticket-question``, a ``State`` that opens with no status) holds a ticket in the
-# new form only (``Ticket.new_form``). On an old ticket a free-text ``State`` is a warning (``ticket_status_warnings``).
+# has none of the new lines and passes every rule below but ``ticket-status``: each fails only on a line that exists,
+# and a rule that reads a missing line (``ticket-proof``, ``ticket-question``) holds a ticket in the new form only
+# (``Ticket.new_form``). A ``State`` that opens with no status fails on every ticket, from 0.18.0.
 _LEVEL_ONE_OR_TWO_RE = re.compile(r" {0,3}#{1,2}(?:[ \t]|$)")
 #: The roster logins a ``Question`` opens with, then a colon: who answers it.
 _QUESTION_RE = re.compile(rf"^(?P<logins>@{fc.LOGIN_PATTERN}(?:,[ \t]*@{fc.LOGIN_PATTERN})*)[ \t]*:[ \t]*\S")
@@ -4329,8 +4784,8 @@ def check_ticket_status(ctx: Context) -> list[Finding]:
     """A ticket's ``State`` opens with a ticket status that fits its section (``TICKET_STATUSES``).
 
     A gate is not read: it closes by a person's decision, in place. ``Landed`` outside *Now* is ``board-state``'s
-    finding, not a second one here. A ``State`` that opens with no status fails on a ticket in the new form; on a ticket
-    written before the change it is a warning (``ticket_status_warnings``), which prints and does not fail the run.
+    finding, not a second one here. A ``State`` that opens with no status fails, on a ticket written before the
+    statuses as on one in the new form: until 0.18.0 the old ticket's was a warning (``free_text_states`` lists them).
     """
     findings: list[Finding] = []
     for ticket in _new_tickets(ctx):
@@ -4338,8 +4793,7 @@ def check_ticket_status(ctx: Context) -> list[Finding]:
             continue
         status = ticket.status
         if status is None:
-            if ticket.new_form:
-                findings.append(Finding("ticket-status", ticket.rel, _free_text_detail(ticket)))
+            findings.append(Finding("ticket-status", ticket.rel, _free_text_detail(ticket)))
             continue
         if status != "Landed" and ticket.section not in TICKET_STATUSES[status]:
             fits = ", ".join(TICKET_STATUSES[status])
@@ -4354,37 +4808,26 @@ def check_ticket_status(ctx: Context) -> list[Finding]:
     return findings
 
 
-def ticket_status_warnings(ctx: Context) -> list[str]:
-    """One line for each ticket written before the change whose ``State`` opens with no ticket status. A warning, not a
-    finding: it passes until a release says otherwise in its notes, and names the word to write."""
-    return [
-        f"ticket-status: warning: {ticket.rel}: {_free_text_detail(ticket)} (it passes for now; a release that makes "
-        "it fail says so in its notes)"
+def free_text_states(ctx: Context) -> list[str]:
+    """One line for each ticket whose ``State`` opens with no ticket status, naming the status to write: the list the
+    0.18.0 hand step works through (``TICKET_STATUS_LIST``). Each is also a ``ticket-status`` finding. A file or folder
+    in the board directory that could not be read has a line too, and so does the directory when it, or a folder above
+    it, could not be listed: an empty list means none is left, never that a ticket went unread (the ``corpus`` check's
+    finding). The unread are read whatever the board's form, which is decided from the files that could be read."""
+    board_dir = ctx.docs.board_dir
+    free = [
+        f"ticket-status: {ticket.rel}: {_free_text_detail(ticket)}"
         for ticket in _new_tickets(ctx)
-        if ticket.section in BOARD_SECTIONS
-        and ticket.section != "gate"
-        and ticket.state
-        and ticket.status is None
-        and not ticket.new_form
+        if ticket.section in BOARD_SECTIONS and ticket.section != "gate" and ticket.state and ticket.status is None
     ]
+    unread = [rel for rel in sorted(ctx.unreadable) if _in_scope(rel, board_dir, True)]
+    if not unread and _unreadable_at(ctx, board_dir):
+        unread = [board_dir]
+    return free + [f"ticket-status: {rel}: could not be read, so this list may be incomplete" for rel in unread]
 
 
-#: The option that prints ``ticket_status_warnings`` one line a ticket; the ordinary run prints their count.
+#: The option that prints ``free_text_states``, one line a ticket, exit 0: no other check runs.
 TICKET_STATUS_LIST = "--ticket-status-list"
-
-
-def ticket_status_summary(warnings: list[str]) -> list[str]:
-    """The ordinary run's one line for ``ticket_status_warnings``: how many tickets, and the command that lists them; no
-    line when there are none. One line each made the template's own board print 82 (the owner, 2026-12-07)."""
-    if not warnings:
-        return []
-    count = len(warnings)
-    noun = "ticket" if count == 1 else "tickets"
-    return [
-        f"ticket-status: warning: {count} {noun} written before ticket statuses open `State` with free text; each "
-        "passes for now, and a release that makes them fail says so in its notes. The list, "
-        f"with the status each should open with: uv run python tools/check_docs.py {TICKET_STATUS_LIST}"
-    ]
 
 
 def _cycles(graph: Mapping[str, list[str]]) -> list[list[str]]:
@@ -4770,6 +5213,266 @@ def check_ticket_stopped(ctx: Context) -> list[Finding]:
     return findings
 
 
+# ---- deferral-ticket (#609): deferred work is tied to the board
+#: A deferral section's heading: ``##`` or ``###``, its text starting *Not in*, *Out of scope*, or
+#: *What ... does not do* (whole words, case ignored). *What does not change* and *What this does not decide*
+#: are not deferrals.
+_DEFERRAL_TITLE_RE = re.compile(r"(?:not\s+in|out\s+of\s+scope|what(?:\s+\S+)*?\s+does\s+not\s+do)\b", re.IGNORECASE)
+#: What a heading's text may open with before its words: emphasis markers and a section number (``10.``, ``2.3``),
+#: in either order (``**10. Out of scope**``, ``10. *Out of scope*``).
+_HEADING_PREFIX_RE = re.compile(r"^[*_]*(?:\d+(?:\.\d+)*\.?\s+)?[*_]*")
+#: An ATX heading of any level, up to three spaces in, with its optional closing sequence: its level and text.
+_ATX_HEADING_RE = re.compile(r"^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$")
+#: A thematic break (``---``, ``* * *``, ``___``): a rule across the page, not a list item.
+_THEMATIC_BREAK_RE = re.compile(r"^([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+#: A deferred item's first line: a bullet or an ordered marker at the margin, then a space or tab, or nothing.
+_ITEM_RE = re.compile(r"^((?:[-*+]|\d{1,9}[.)]))(?:([ \t]+)(.*))?$")
+#: A link to one forge issue: ``https://<host>/<path>/issues/<number>``, a comment's fragment allowed.
+_ISSUE_URL_RE = re.compile(r"https?://\S+/issues/\d+(?:[/?#]\S*)?$")
+#: A URL anywhere in an item's text, outside code spans (an autolink or a bare URL is a link on GitHub), and the
+#: path that makes it one issue's: read apart, one URL at a time, so a text of many ``http://`` stays linear.
+_URL_IN_TEXT_RE = re.compile(r"(?<![\w/])https?://[^\s<>()]+")
+_ISSUE_PATH_RE = re.compile(r"/issues/\d+(?!\w)")
+#: The words that answer for an item with no ticket, and its reason.
+_NO_TICKET_RE = re.compile(r"No ticket:[ \t]*\S")
+#: How many characters of an item, or of a heading, a finding quotes.
+DEFERRAL_QUOTE = 60
+DEFERRAL_UNTICKETED = (
+    "deferred work names no ticket: link its board ticket or forge issue, or end it `No ticket: <reason>`"
+)
+DEFERRAL_PROSE = (
+    "a deferral section written as prose: make each deferred item a list item at the margin, with its ticket or "
+    "`No ticket:`"
+)
+
+
+@dataclass(frozen=True)
+class Deferral:
+    """One thing a deferral section holds: a top-level list item (``kind`` ``"item"``, its lines joined in
+    ``text``) or, for a section with no list, the section itself (``"prose"``, its heading's text); ``line`` is
+    where it starts."""
+
+    kind: str
+    line: int
+    text: str
+
+
+def deferrals(text: str) -> list[Deferral]:
+    """The deferral sections of ``text`` read into their items, outside fenced code.
+
+    A section starts at a ``##`` or ``###`` ATX heading ``_DEFERRAL_TITLE_RE`` matches, up to three spaces in, and
+    runs to the next ATX heading of the same or a higher level; a deeper heading inside it does not end it. An
+    underlined (setext) heading is not read as one.
+
+    The reading is the workflow's own, not CommonMark's, so a writer can predict it (#609). An item is a line at the
+    margin that starts with a list marker (``-``, ``*``, ``+``, or a number and ``.`` or ``)``) and a space or tab,
+    or is the marker alone; a rule is no item. Its text is that line and every line after it up to the next item, a
+    heading, a rule at the margin, a fenced block that opens at the margin, or a line at the margin after a blank line.
+    So an indented line, a nested list, an indented fence and a line straight after the item's text are all the
+    item's. A comment counts as a blank line, and a fence in the item as one too. A list indented from the margin is no
+    item: it is the section's prose. A section with prose and no item is one ``"prose"`` deferral; an empty one is
+    nothing.
+    """
+    raw = split_lines(text)
+    found: list[Deferral] = []
+    level: int | None = None  # the open section's heading level
+    heading, heading_line, items, prose_seen = "", 0, 0, False
+    item: list[str] | None = None
+    texts: dict[int, list[str]] = {}  # each item's lines, by its place in ``found``, joined once at the end
+    blank_before = False  # a blank line, a comment or a fence since the last line of text
+    previous = 0  # the last line read: a gap after it is a fenced block ``prose_lines`` took out
+
+    def close() -> None:
+        if level is not None and items == 0 and prose_seen:
+            found.append(Deferral("prose", heading_line, heading))
+
+    for number, line in prose_lines(text)[0]:
+        if number > previous + 1:  # a fenced block was taken out: one that opens at the margin ends the item
+            if item is not None and not raw[previous][:1].isspace():
+                item = None
+            blank_before = True
+        previous = number
+        head = _ATX_HEADING_RE.match(line)
+        if head:
+            depth, title = len(head.group(1)), (head.group(2) or "").strip()
+            if level is not None and depth <= level:
+                close()
+                level = None
+            words = _HEADING_PREFIX_RE.sub("", title, count=1)
+            if level is None and depth in (2, 3) and _DEFERRAL_TITLE_RE.match(words):
+                level, heading, heading_line, items, prose_seen = depth, title, number, 0, False
+            item, blank_before = None, False
+            continue
+        if level is None:
+            continue
+        if not line.strip():  # blank, or a comment's lines
+            blank_before = True
+            continue
+        if _THEMATIC_BREAK_RE.match(line):  # at the margin, as both patterns are
+            item = None
+            continue
+        marker = _ITEM_RE.match(line)
+        if marker:
+            item = [marker.group(3)] if marker.group(3) else []
+            found.append(Deferral("item", number, ""))
+            texts[len(found) - 1] = item
+            items += 1
+        elif item is not None and not (blank_before and not line[:1].isspace()):
+            item.append(line.strip())
+        else:
+            item, prose_seen = None, True
+        blank_before = False
+    close()
+    for at, parts in texts.items():
+        found[at] = Deferral("item", found[at].line, " ".join(parts))
+    return found
+
+
+def deferral_tied(rel: str, item: str, doc_text: str, board_dir: str) -> bool:
+    """The item links a ticket file in ``board_dir`` (its README is an index, not a ticket), inline or by a reference
+    ``doc_text`` defines, or names one forge issue by its URL (a link, an autolink or bare), or carries ``No ticket:``
+    and a reason; a link or URL in a code span is none."""
+    code_free = _blank_code_spans(item)
+    if _NO_TICKET_RE.search(code_free) or any(
+        _ISSUE_PATH_RE.search(url.group(), url.group().index("//") + 3) for url in _URL_IN_TEXT_RE.finditer(code_free)
+    ):
+        return True
+    links, _ = header_line_links(rel, item, doc_text)
+    for destination, path in links:
+        if path is None:
+            if _ISSUE_URL_RE.match(destination):
+                return True
+        elif _in_dir(path, board_dir) and path.endswith(".md") and posixpath.basename(path).lower() != "readme.md":
+            return True
+    return False
+
+
+def check_deferral_ticket(ctx: Context) -> list[Finding]:
+    """With ``checks.deferral_rules_from`` a day, a design, spec or plan git first added on it or after, or has never
+    seen, ties each deferred item to the board (``deferral_tied``), and writes a deferral section as a list. Silent
+    with no day, and when git gave no answer (``added_days`` ``None``: ``main`` says why)."""
+    day = ctx.deferral_rules_day
+    if day is None or ctx.added_days is None:
+        return []
+    findings: list[Finding] = []
+    for rel in ctx.files:
+        name = posixpath.basename(rel).lower()
+        if name == "readme.md" or not any(_in_dir(rel, d) for d in ctx.docs.terms_dirs):
+            continue
+        added = ctx.added_days.get(rel)
+        if added is not None and added < day:
+            continue
+        text = ctx.text(rel)
+        for deferral in deferrals(text):
+            quoted = f"`{deferral.text[:DEFERRAL_QUOTE].strip()}`"
+            if deferral.kind == "prose":
+                findings.append(Finding("deferral-ticket", f"{rel}:{deferral.line}", f"{quoted} {DEFERRAL_PROSE}"))
+            elif not deferral_tied(rel, deferral.text, text, ctx.docs.board_dir):
+                findings.append(Finding("deferral-ticket", f"{rel}:{deferral.line}", f"{quoted} {DEFERRAL_UNTICKETED}"))
+    return findings
+
+
+#: The git log that names each file a commit added under the folders asked, with the commit's committer time: merges
+#: diffed against their first parent (a file first added in a merge is otherwise never listed), renames not paired (a
+#: renamed file is added under its new name), names relative to the root and NUL-separated (``-z`` writes them
+#: unquoted, whatever ``core.quotepath`` says, and no colour reaches this format), no signature lines, and the root
+#: commit's files listed whatever ``log.showRoot`` the machine sets.
+_ADDED_LOG = (
+    "-c",
+    "log.showSignature=false",
+    "-c",
+    "log.showRoot=true",
+    "log",
+    "-z",
+    "--diff-merges=first-parent",
+    "--diff-filter=A",
+    "--no-renames",
+    "--relative",
+    "--format=%x01%ct",
+    "--name-only",
+)
+
+
+#: A commit's full object name, SHA-1 or SHA-256, as git writes it in ``MERGE_HEAD``.
+_OBJECT_NAME_RE = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _merge_heads(path: Path) -> list[str]:
+    """The commits a merge not yet committed brings in: one per line of git's ``MERGE_HEAD`` file, every head of an
+    octopus merge (``rev-parse MERGE_HEAD`` names only the first), and none when there is no such file. A file that
+    cannot be read, or holds anything but commit names, is a ``BaseError``: what it brings in would read as new.
+    """
+    try:
+        names = path.read_text(encoding="ascii").split()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as e:
+        raise BaseError(f"{path} could not be read ({type(e).__name__}: {e})") from e
+    if not names or not all(_OBJECT_NAME_RE.fullmatch(name) for name in names):
+        raise BaseError(f"{path} names no merge head the check can read: {' '.join(names)[:80]!r}")
+    return names
+
+
+def read_added_days(root: Path, dirs: tuple[str, ...], run: GitRunner) -> tuple[dict[str, str] | None, str]:
+    """The UTC day git first added each file under ``dirs``, by root-relative path, and ``""``; or ``None`` and why
+    not: no git, no work tree or a shallow clone. With no commit yet, nothing was added (``{}``). Any other git failure,
+    a timeout or a refusal included, and output that is not in git log's shape (no record, or a record whose time no
+    day holds), is a ``BaseError``: a document whose day is unknown would read as new. Stated limits: a file is dated
+    by the earliest commit in the branch's history that adds it (``%ct``), with every merged head's history while a
+    merge is not yet committed: a merged branch's own commit, a rename's commit, the commit that lands it by a squash,
+    rebase or cherry-pick, and a file deleted and added back by its first add.
+    """
+
+    def git(*args: str) -> tuple[int, str, str]:
+        return run(["git", "-C", str(root), *args])
+
+    try:
+        code, out, err = git("rev-parse", "--is-inside-work-tree")
+        if code != 0 and "not a git repository" not in err.lower():
+            raise BaseError(f"git rev-parse --is-inside-work-tree failed in {root} (exit {code}): {err.strip()[:200]}")
+        if code != 0 or out.strip() == "false":  # outside a repository, or inside its .git folder
+            return None, f"{root} is not a git work tree"
+        if out.strip() != "true":
+            raise BaseError(f"git rev-parse --is-inside-work-tree in {root} answered {out.strip()[:80]!r}")
+        if _answer(git, "rev-parse", "--verify", "--quiet", "HEAD") is None:
+            return {}, ""
+        shallow = _answer(git, "rev-parse", "--is-shallow-repository")
+        if shallow == "true":
+            return None, "a shallow clone: history is cut, so the day each document was added is unknown"
+        if shallow != "false":
+            raise BaseError(f"git rev-parse --is-shallow-repository in {root} answered {(shallow or '')[:80]!r}")
+        # a merge not yet committed (the commit hook's case): what it brings in is in the merged branches' history
+        code, out, err = git("rev-parse", "--git-path", "MERGE_HEAD")
+        if code != 0:
+            raise BaseError(f"git rev-parse --git-path MERGE_HEAD failed in {root} (exit {code}): {err.strip()[:200]}")
+        if not out.strip():
+            raise BaseError(f"git rev-parse --git-path MERGE_HEAD in {root} answered no path")
+        heads = _merge_heads(root / out.strip())
+        code, out, err = git(*_ADDED_LOG, "HEAD", *heads, "--", *dirs)
+    except FileNotFoundError as e:
+        return None, f"git could not be run ({type(e).__name__}: {e})"
+    except OSError as e:
+        raise BaseError(f"git failed in {root} ({type(e).__name__}: {e})") from e
+    if code != 0:
+        raise BaseError(f"git log failed in {root} (exit {code}): {err.strip()[:200]}")
+    days: dict[str, str] = {}
+    if out.strip() and not out.startswith("\x01"):
+        raise BaseError(f"git log wrote no record the check can read in {root}: {out[:80]!r}")
+    for record in out.split("\x01")[1:]:  # the earliest add wins, whatever order a skewed clock gives the log
+        stamp, *names = record.split("\0")
+        try:
+            day = datetime.fromtimestamp(int(stamp.strip()), UTC).date().isoformat()
+        except (ValueError, OverflowError, OSError) as e:
+            # could not tell which day: the documents it names would read as new, so the run stops instead
+            raise BaseError(f"a record of git log that the check cannot read in {root}: {stamp[:40]!r}") from e
+        for name in names:
+            name = name.strip("\n")
+            if name:
+                days[name] = min(day, days.get(name, day))
+    _LOGGER.info(f"read the add day of {len(days)} file(s) under {', '.join(dirs)}")
+    return days, ""
+
+
 def check_ticket_parent(ctx: Context) -> list[Finding]:
     """A child ticket's ``Parent`` line links its folder's ticket, a ticket outside a folder has no ``Parent``, and a
     folder named for a ticket id has that ticket beside it."""
@@ -4821,7 +5524,10 @@ def check_ticket_parent(ctx: Context) -> list[Finding]:
 
 def check_ticket_field(ctx: Context) -> list[Finding]:
     """A declared line (``[[ticket_field]]``) is in a section its declaration names and holds its form; ``Kind`` is a
-    core kind or a declared one; ``Pull request`` names one; ``Proof``, ``Rules`` and ``Tests`` are not empty.
+    core kind or a declared one; ``Pull request`` names one; ``Proof``, ``Rules`` and ``Tests`` are not empty. The
+    template's own ``Lane`` (``ticket_schema.CORE_LANE_FIELD``) is a lane of the ticket's owner (``_lane_off_row``); a
+    field named ``Lane`` that is not a lane field, once the roster declares a lane, is one finding at
+    ``framework.toml`` (``_lane_not_a_lane``).
 
     A line nothing declares is refused by the ``board`` check, as before; so is a declared line whose module is off.
     """
@@ -4858,7 +5564,89 @@ def check_ticket_field(ctx: Context) -> list[Finding]:
             findings.append(
                 Finding("ticket-field", ticket.rel, "`Pull request` names no pull request (`#N` or a `/pull/N` link)")
             )
-    return findings
+        off = _lane_off_row(ctx, ticket) if ctx.schema.lane_field is ts.CORE_LANE_FIELD else None
+        if off is not None:
+            value, person = off
+            live = ", ".join(person.lanes) or "none"
+            findings.append(
+                Finding(
+                    "ticket-field",
+                    ticket.rel,
+                    f"`Lane` is '{_lane_cut(value)}', not a lane of @{person.login} (lanes on its [[people]] row: "
+                    f"{live})",
+                )
+            )
+    return [*_lane_not_a_lane(ctx), *findings]
+
+
+#: How much of a ticket's lane value a finding or a warning quotes before ``...``.
+_LANE_VALUE_CUT = 40
+
+
+def _lane_cut(value: str) -> str:
+    """``value``, cut to ``_LANE_VALUE_CUT`` characters and ``...`` when longer."""
+    return value if len(value) <= _LANE_VALUE_CUT else value[:_LANE_VALUE_CUT] + "..."
+
+
+def _lane_not_a_lane(ctx: Context) -> list[Finding]:
+    """One finding at ``framework.toml`` when the roster declares a lane and a field named ``Lane`` (any case) is
+    declared without ``lane = true``: it keeps the template from declaring its own, so no ticket can carry a lane."""
+    declared = ctx.schema.field(ts.CORE_LANE_FIELD.name)
+    if not ts.roster_declares_lanes(ctx.people) or ctx.schema.lane_field is not None or declared is None:
+        return []
+    return [
+        Finding(
+            "ticket-field",
+            "framework.toml",
+            f"`{declared.name}` is declared by {declared.module} without lane = true, and the roster declares lanes, "
+            "so no ticket can carry one: mark it lane = true ([[ticket_field]], form text or choice), or rename it",
+        )
+    ]
+
+
+def _lane_off_row(ctx: Context, ticket: Ticket) -> tuple[str, fc.Person] | None:
+    """The ticket's lane, stripped, and its owner's roster row, when the lane is not on that row; else ``None``.
+
+    Held only when ``lane_rules_from`` is a day (``Context.lane_rules_day``), a row declares a lane, a lane field is
+    declared, the ticket is in one of that field's sections, its line is there and not empty (an empty one is the
+    form's finding), and its ``Owner`` is ``@login`` of a roster row (``none``, a missing or malformed ``Owner`` and a
+    login off the roster are the ``board`` check's to judge). A retired lane is on the row."""
+    field = ctx.schema.lane_field
+    if ctx.lane_rules_day is None or field is None or not ts.roster_declares_lanes(ctx.people):
+        return None
+    if ticket.section not in field.sections:
+        return None
+    value = next((v for k, v in ticket.lines.items() if k.casefold() == field.name.casefold()), "").strip()
+    if not value or not ticket.owner.startswith("@"):
+        return None
+    login = ticket.owner[1:].strip().lower()
+    person = next((p for p in ctx.people if p.login.lower() == login), None)
+    if person is None or person.lane_status(value) is not None:
+        return None
+    return value, person
+
+
+def lane_value_warnings(ctx: Context) -> list[str]:
+    """For a fork's own lane field (any but ``ticket_schema.CORE_LANE_FIELD``), one line for each distinct owner and
+    value, both compared without case, that ``_lane_off_row`` finds off the owner's row: a warning, not a finding,
+    until a release makes it one. In the order of each pair's first ticket's path, with that ticket's spelling."""
+    if ctx.schema.lane_field is None or ctx.schema.lane_field is ts.CORE_LANE_FIELD:
+        return []
+    pairs: dict[tuple[str, str], tuple[str, str, fc.Person, int]] = {}
+    for ticket in sorted(_new_tickets(ctx), key=lambda t: t.rel):
+        off = _lane_off_row(ctx, ticket)
+        if off is None:
+            continue
+        value, person = off
+        key = (person.login.casefold(), value.casefold())
+        rel, first, _, count = pairs.get(key, (ticket.rel, value, person, 0))
+        pairs[key] = (rel, first, person, count + 1)
+    return [
+        f"ticket-field: warning: {rel}: @{person.login}'s lane '{_lane_cut(value)}' is on {count} ticket(s) and not on "
+        f"@{person.login}'s row; add it to lanes or retired_lanes in [[people]] (it passes for now; a release that "
+        "makes it fail says so in its notes)"
+        for rel, value, person, count in pairs.values()
+    ]
 
 
 def read_base_logs(root: Path, ref: str, board_dir: str, run: GitRunner) -> dict[str, tuple[str, ...]]:
@@ -4926,6 +5714,7 @@ def check_named(name: str) -> tuple[str, Check]:
 CHECKS: dict[str, Check] = {
     "corpus": check_corpus,
     "control-char": check_control_chars,
+    "conflict-marker": check_conflict_markers,
     "links": check_links,
     "fences": check_fences,
     "status": check_status,
@@ -4955,6 +5744,7 @@ CHECKS: dict[str, Check] = {
     "ticket-log": check_ticket_log,
     "ticket-stopped": check_ticket_stopped,
     "ticket-parent": check_ticket_parent,
+    "deferral-ticket": check_deferral_ticket,
     "ticket-field": check_ticket_field,
     "handoff": check_handoff,
     "glossary-row": check_glossary_row,
@@ -5003,7 +5793,7 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         for line in exempt_report(ctx) if report else []:
             print(line)
         if listing:
-            found = ticket_status_warnings(ctx)
+            found = free_text_states(ctx)
             for line in found or ["ticket-status: no ticket opens its State with free text"]:
                 print(line)
         return 0
@@ -5031,6 +5821,29 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
             return 2
     elif ctx.board_is_directory:
         print(f"ticket-log: skipped: {base.note or 'no base'}")
+    if ctx.deferral_rules_day is not None:
+        try:
+            added, why = read_added_days(root, ctx.docs.terms_dirs, run_git if git is None else git)
+        except BaseError as e:
+            print(f"docs check: cannot run: {e}", file=sys.stderr)
+            return 2
+        if added is None:
+            print(f"deferral-ticket: skipped: {why}")
+        ctx = replace(ctx, added_days=added)
+    try:
+        matched, source = marker_candidates(root, run_git if git is None else git)
+        encodings = {} if matched is None else marker_encodings(root, run_git if git is None else git)
+        ctx = replace(ctx, marker_encodings=encodings)
+        sizes = (
+            {}
+            if matched is None
+            else marker_sizes(root, sized_candidates(ctx, matched), run_git if git is None else git)
+        )
+    except BaseError as e:
+        print(f"docs check: cannot run: {e}", file=sys.stderr)
+        return 2
+    if matched is None:
+        print(f"conflict-marker: reading the markdown files only: {source}")
     ctx = replace(
         ctx,
         base_tickets=base.tickets,
@@ -5038,12 +5851,14 @@ def main(argv: list[str] | None = None, *, env: Mapping[str, str] | None = None,
         branch_authors=base.authors,
         branch_staged=base.staged,
         base_logs=base_logs,
+        marker_matched=matched,
+        marker_sizes=sizes,
     )
     findings = run(ctx)
     for finding in findings:
         print(finding)
     midnight = journal_midnight(ctx, base, run_git if git is None else git)
-    for warning in (*exemption_warnings(ctx), *ticket_status_summary(ticket_status_warnings(ctx)), *midnight):
+    for warning in (*exemption_warnings(ctx), *lane_value_warnings(ctx), *midnight):
         print(warning)
     if findings:
         print(f"docs check: {len(ctx.files)} files, {len(findings)} finding(s)")

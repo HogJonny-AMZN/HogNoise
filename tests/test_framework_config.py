@@ -2425,6 +2425,45 @@ def test_the_streams_range_is_the_one_the_message_names() -> None:
     assert fc.STALLED_DAYS_RANGE == (1, 365)
 
 
+# --------------------------------------------------------------------------- [ci] check_pr_attribution (#551)
+def test_the_description_s_attribution_rule_is_on_by_default_and_writes_no_table(framework_data: dict) -> None:
+    assert fc.parse_framework(framework_data).check_pr_attribution is True
+    framework_data["ci"] = {"check_pr_attribution": True}
+    config = fc.parse_framework(framework_data)
+    assert config.check_pr_attribution is True
+    assert "[ci]" not in fc.dump_framework(config)
+
+
+def test_the_description_s_attribution_rule_switched_off_round_trips(framework_data: dict) -> None:
+    framework_data["ci"] = {"check_pr_attribution": False}
+    config = fc.parse_framework(framework_data)
+    assert config.check_pr_attribution is False
+    text = fc.dump_framework(config)
+    assert "\n[ci]\ncheck_pr_attribution = false\n" in text
+    assert fc.parse_framework_text(text) == config
+
+
+@pytest.mark.parametrize("bad", ["false", "off", 0, 1, None, ["false"]])
+def test_an_attribution_switch_that_is_not_true_or_false_is_refused(bad: object, framework_data: dict) -> None:
+    framework_data["ci"] = {"check_pr_attribution": bad}
+    error = _refused(fc.parse_framework, framework_data, "ci.check_pr_attribution")
+    assert error.args[1] == "must be true or false"
+
+
+@pytest.mark.parametrize("bad", [False, "off", ["x"]])
+def test_a_ci_table_must_be_a_table(bad: object, framework_data: dict) -> None:
+    # ``ci = false`` at the top level is not the switch: it is refused, never read as the default (#551's review 2)
+    framework_data["ci"] = bad
+    error = _refused(fc.parse_framework, framework_data, "ci")
+    assert error.args[1] == "must be an object (a table in TOML)"
+
+
+@pytest.mark.parametrize("key", ["check_pr_description", "check_attribution"])
+def test_the_ci_table_takes_no_other_key(key: str, framework_data: dict) -> None:
+    framework_data["ci"] = {key: False}  # the first build's name among them: it switched more than attribution off
+    _refused(fc.parse_framework, framework_data, f"ci.{key}")
+
+
 # --------------------------------------------------------------------------- is_branch_name
 @pytest.mark.parametrize("name", ["feat/x", "main", "feat/work-streams", "a.b/c_d"])
 def test_a_branch_name_git_takes_is_one(name: str) -> None:

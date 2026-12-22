@@ -21,8 +21,9 @@ command from the PowerShell tool reads a backquote as PowerShell's escape charac
 text, and one before a newline continues the line), not as a substitution, and a backslash as text. Neither is
 parsed in full, only as far as finding the Python a command starts.
 
-Wired in ``.claude/settings.json`` as a ``PreToolUse`` hook on ``Bash|PowerShell`` (``updating.md``, 0.11.0). Run
-standalone with the hook's JSON on stdin (exit code 0 allowed, 2 refused)::
+Wired in ``.claude/settings.json`` as a ``PreToolUse`` hook on ``Bash|PowerShell`` (``updating.md``, 0.11.0), run
+by ``run_with_uv.sh``, which finds a uv the harness's path does not reach (0.18.0). Run standalone with the hook's
+JSON on stdin (exit code 0 allowed, 2 refused)::
 
     uv run --no-project python .claude/hooks/no_inline_python.py < payload.json
 """

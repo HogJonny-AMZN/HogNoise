@@ -80,6 +80,11 @@ increment is a pull request that is not ready, not a note for whoever merges.
 **Leave out your own summary of the change and your reasoning for it**: the reviewer judges the code, and a curated account
 contaminates exactly the fresh eyes this review exists for.
 
+**Tell it to set `UV_NO_SYNC=1` in the environment of every command it runs**, the gate included: the gate's and the
+hooks' own `uv run` calls sync the environment you share with it, and a `--no-sync` on its outer command does not
+reach them ([tooling.md](../../../Docs/standards/tooling.md)). When it returns, run the fast stages before trusting the
+next result.
+
 Instruct it to score every applicable metric 1 to 10, mark inapplicable ones `n/a`, justify every sub-7 score with a
 `file:line` anchor and a concrete fix, not inflate scores to be agreeable, **run the code where it can** (a probe beats a
 reading), not modify tracked files, and return the filled output template as its final result. **Fill the template's

@@ -1,5 +1,5 @@
 [framework]
-template_version = "0.17.0"
+template_version = "0.18.0"
 upstream = "HogJonny-AMZN/ai-first-template"
 
 [modules]
@@ -21,6 +21,8 @@ enabled = ["claude", "copilot"]
 handoff_max_lines = 150
 journal_rules_from = "2026-12-11"
 stream_rules_from = "2026-12-15"
+lane_rules_from = "2026-12-23"
+deferral_rules_from = "2026-12-23"
 
 [layers]
 order = ["hog_noise", "hog_noise_tools"]

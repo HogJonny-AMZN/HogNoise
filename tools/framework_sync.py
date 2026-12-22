@@ -111,8 +111,8 @@ import process_tree as pt
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_sync"
-__version__ = "0.4.2"
-__updated__ = "2026-12-16"
+__version__ = "0.5.0"
+__updated__ = "2026-12-17"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1291,6 +1291,9 @@ def _decide(
     plan.toml_text, lane_note = _add_lane_rules(plan.toml_text, today)
     if lane_note is not None:
         plan.notes.append(lane_note)
+    plan.toml_text, deferral_note = _add_deferral_rules(plan.toml_text, today)
+    if deferral_note is not None:
+        plan.notes.append(deferral_note)
     changed = sum(1 for p in plan.write if p in old)
     plan.counts = (changed, len(plan.write) - changed, len(plan.delete))
     guide = plan.payload / "Docs" / "standards" / "updating.md" if plan.payload else None
@@ -1374,8 +1377,10 @@ def _message(plan: UpdatePlan, signoff: str) -> str:
     a, b = plan.old_tag, plan.tag
     lines = [f"chore(framework): take template {b} (from {a})", ""]
     lines += [
+        # framework.toml and framework.lock are in every such commit, counted apart from the managed files (#608)
         f"{changed} managed file(s) changed, {added} added, {removed} removed; {len(plan.seeds)} project-owned "
-        "seed(s) added.",
+        "seed(s) added;",
+        "framework.toml and framework.lock updated.",
         "",
     ]
 
@@ -1388,7 +1393,14 @@ def _message(plan: UpdatePlan, signoff: str) -> str:
         lines.extend(tail or [])
         lines.append("")
 
-    kept = [f"- {p}: {r}\n  see: git diff {a} {b} -- payload/{p}, in a clone of the template" for p, r in plan.kept]
+    # the diff says what the release changed; carrying it into the kept copy is a three-way merge, which a CRLF
+    # working copy against LF blobs turns into one conflict of the whole file (#601)
+    merge = f"  merge: git merge-file <your copy> <its {a}> <its {b}>, all three with the same line endings"
+    kept = [
+        f"- {p}: {r}\n  see: git diff {a} {b} -- payload/{p}, in a clone of the template\n{merge}\n"
+        "  (updating.md, step 4)"
+        for p, r in plan.kept
+    ]
     others = (
         [f"{plan.kept_unchanged} other override(s) in force, unchanged by this release."] if plan.kept_unchanged else []
     )
@@ -1599,6 +1611,39 @@ def _add_lane_rules(text: str, today: datetime.date) -> tuple[str, str | None]:
             "is rewritten the day it works"
         )
     return edited, f'framework.toml: lane_rules_from = "{day}" added: {held} (Docs/standards/journal.md)'
+
+
+def _add_deferral_rules(text: str, today: datetime.date) -> tuple[str, str | None]:
+    """``framework.toml``'s text with ``checks.deferral_rules_from`` set to the day after ``today``, and the note that
+    says so; run after ``_add_lane_rules``, on its result (#609).
+
+    Wherever the file has no such key, with no module condition: a day or ``off`` there is the repository's own
+    answer, and both come back as they were with no note. Where the line cannot be added by plain lines, the text
+    comes back as it was with a note that says to add it by hand: the update is never refused for it.
+    """
+    config = fc.parse_framework_text(text)
+    if config.deferral_rules_from is not None:
+        return text, None
+    by_hand = (
+        "framework.toml: deferral_rules_from could not be added by a plain edit; add it by hand "
+        "(Docs/standards/updating.md)"
+    )
+    try:
+        day = fc.day_after(today.isoformat())
+        edited = fc.with_checks_key(text, "deferral_rules_from", day)
+        same = edited is not None and fc.parse_framework_text(edited) == dataclasses.replace(
+            config, deferral_rules_from=day
+        )
+    except (ValueError, fc.ConfigError):  # no day after the last one; a result that does not parse
+        return text, by_hand
+    if not same or edited is None:
+        return text, by_hand
+    note = (
+        f'framework.toml: deferral_rules_from = "{day}" added: from that day a design, spec or plan git adds ties '
+        "each item of its deferral sections to a board ticket or issue, or says `No ticket:` and why "
+        "(Docs/standards/workflow.md)"
+    )
+    return edited, note
 
 
 def _executable_in_tree(repo: Path, tag: str, git: str) -> set[str]:
@@ -1839,6 +1884,25 @@ def _marked_steps(text: str, version: str, newest: str) -> list[str]:
     return lines
 
 
+#: The files whose change makes a sync needed: a manifest, or the lock uv syncs from.
+SYNCED_FROM = ("pyproject.toml", "uv.lock")
+
+
+def _sync_lines(plan: UpdatePlan) -> list[str]:
+    """The ``next:`` lines on the sync: asked for only when this commit changed a manifest or ``uv.lock`` (#601), since
+    a sync is not free (an exact one removes what is installed beside the lock)."""
+    synced = sorted({p for p in [*plan.write, *plan.seeds, *plan.delete] if PurePosixPath(p).name in SYNCED_FROM})
+    if not synced:
+        return [
+            "next: no sync: this commit changed no pyproject.toml or uv.lock (when a hand step changes one, sync",
+            "      as your CI syncs, extras included; make sync syncs the dev group only and removes them),",
+        ]
+    return [
+        f"next: this commit changed {', '.join(synced)}: sync as your CI syncs, extras included (make sync syncs",
+        "      the dev group only and removes them),",
+    ]
+
+
 def _report(plan: UpdatePlan) -> list[str]:
     """Step 9: the message, each hand step's text, then where the release is and what is next."""
     lines = plan.message.rstrip("\n").splitlines()
@@ -1860,9 +1924,10 @@ def _report(plan: UpdatePlan) -> list[str]:
     lines += [
         f"release: https://{qualified(plan.upstream)}/releases/tag/{plan.tag}",
         f"branch: {plan.branch}, one commit, not pushed",
-        # make sync first: a fresh clone's environment is not CI's until it is synced the way CI syncs it, extras
-        # included (a downstream update of 0.11.1: make sync alone uninstalled them and make check skipped their tests)
-        "next: sync as your CI syncs, extras included (make sync syncs the dev group only and removes them),",
+        # a sync, when the commit changed a manifest or the lock, is CI's own, extras included (a downstream update of
+        # 0.11.1: make sync alone uninstalled them and make check skipped their tests); with neither changed, an
+        # environment synced before the update is already the lock's
+        *_sync_lines(plan),
         # the branch's one commit brings no session file (#303). Staged, not committed alone: the hook runs the
         # whole docs check, and a release's new findings would refuse a commit of the entry by itself
         "      then write and stage your journal entry (the branch's one commit has none: journal-branch),",

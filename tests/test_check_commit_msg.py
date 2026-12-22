@@ -6,6 +6,8 @@ Package: tests/test_check_commit_msg
 
 from __future__ import annotations
 
+import inspect
+import io
 import os
 import shutil
 import subprocess
@@ -1338,6 +1340,147 @@ def test_the_range_mode_rejects_a_description_with_a_footer_and_clean_commits(tm
     assert "commit-msg: 1 commit(s) checked, 0 rejected; the description: rejected" in out
 
 
+# ---- [ci] check_pr_attribution = false: the description's attribution rule alone is off (#551)
+ATTRIBUTION_OFF = "attribution not checked: [ci] check_pr_attribution is false"
+#: A Board line that names no ticket, with its reason, so a description is read for the rule a test is about.
+BOARD_NONE = "**Board:** none (a test of the switch)\n\n"
+
+
+def _switch(root: Path, value: str) -> None:
+    """``root``'s ``framework.toml``, built here, with ``[ci] check_pr_attribution = <value>`` as TOML text."""
+    text = _framework_with() + f"\n[ci]\ncheck_pr_attribution = {value}\n"
+    (root / "framework.toml").write_text(text, encoding="utf-8")
+
+
+def test_with_the_switch_off_a_description_s_footer_is_accepted_and_said_so(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _switch(repo, "false")
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    body = f"{BOARD_NONE}A fix.\n\n{FOOTER}\n\n{TRAILER}\n"
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+    assert (code, err) == (0, "")
+    assert "the description: accepted (the board is " in out and f"; {ATTRIBUTION_OFF}" in out
+
+
+def test_with_the_switch_on_a_description_s_footer_is_rejected_as_by_default(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _switch(repo, "true")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"{BOARD_NONE}A fix.\n\n{FOOTER}\n")))
+    assert code == 1 and "a 'Generated with/by' footer naming an AI" in err
+    assert ATTRIBUTION_OFF not in out
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (f"A fix.\n\n{FOOTER}\n", "no Board line"),
+        (f"{BOARD_NONE}## Open questions\n\nQ1 (@ada): ship it?\n\n{FOOTER}\n", "Q1 (@ada) has no answer"),
+        ("**Board:** none\n\n", "none"),  # a none with no reason, still named
+    ],
+)
+def test_with_the_switch_off_the_description_s_other_rules_still_hold(
+    tmp_path: Path, capsys, body: str, reason: str
+) -> None:
+    repo, base = _repo(tmp_path)
+    _switch(repo, "false")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, body)))
+    assert code == 1 and "the description: rejected" in out
+    told = [line for line in err.splitlines() if line.startswith("[commit-msg] the pull request's description: ")]
+    assert any(reason in line for line in told), err
+    assert "Generated with/by" not in err and "attribution" not in err
+
+
+def test_with_the_switch_off_each_commit_is_still_held_to_attribution_and_the_sign_off(tmp_path: Path, capsys) -> None:
+    repo, base = _repo(tmp_path)
+    _switch(repo, "false")
+    _commit(repo, f"One\n\n{TRAILER}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert code == 1 and "1 commit(s) checked, 1 rejected" in out
+    assert "an AI attribution trailer is not allowed" in err and "the sign-off is missing" in err
+    message = _message(tmp_path, f"Add\n\n{FOOTER}\n")  # and at the hook, where a commit is made
+    assert ccm.main(["--root", str(repo), str(message)]) == 1
+    assert "naming an AI" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("value", ['"false"', "0"])
+def test_a_switch_that_is_not_true_or_false_cannot_run(tmp_path: Path, capsys, value: str) -> None:
+    repo, base = _repo(tmp_path)
+    _switch(repo, value)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert code == 2 and "ci.check_pr_attribution" in err and "checked" not in out
+
+
+def _base_with(repo: Path, text: str | None) -> str:
+    """A new base commit whose tree holds ``framework.toml`` as ``text`` (none at all for ``None``); its sha."""
+    if text is not None:
+        (repo / "framework.toml").write_text(text, encoding="utf-8")
+        _git(repo, "add", "framework.toml")
+    return _commit(repo, f"Base with its framework.toml\n\n{SIGNOFF}\n")
+
+
+def _head_turns_it_off(repo: Path) -> None:
+    """A head commit whose tree holds ``framework.toml`` with the switch off: committed, not only in the working tree,
+    so a check that read the head's file in place of the base's would be seen to (round 3 of #551's review)."""
+    _switch(repo, "false")
+    _git(repo, "add", "framework.toml")
+    _commit(repo, f"Turn the description's attribution rule off\n\n{SIGNOFF}\n")
+
+
+@pytest.mark.parametrize("at_base", [None, "", "\n[ci]\ncheck_pr_attribution = true\n"])
+def test_a_pull_request_that_turns_the_switch_off_is_told_so(tmp_path: Path, capsys, at_base: str | None) -> None:
+    # The job runs the pull request's own framework.toml, so a pull request can turn its own check off: the count
+    # line says so, for whoever merges it (#551's second review), where the base has no file, no key, or the key on.
+    repo, _ = _repo(tmp_path)
+    base = _base_with(repo, None if at_base is None else _framework_with() + at_base)
+    _head_turns_it_off(repo)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert (code, err) == (0, "")
+    assert f"{ATTRIBUTION_OFF}, and {ccm.TURNED_OFF})" in out and ccm.TURNED_OFF == "this pull request turns it off"
+
+
+def test_a_pull_request_that_does_not_turn_it_off_is_not_told_so(tmp_path: Path, capsys) -> None:
+    repo, _ = _repo(tmp_path)
+    base = _base_with(repo, _framework_with() + "\n[ci]\ncheck_pr_attribution = false\n")  # off at the base already
+    _head_turns_it_off(repo)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert (code, err) == (0, "")
+    assert f"{ATTRIBUTION_OFF})" in out and "turns it off" not in out
+
+
+#: Round 3 of #551's review: not knowing whether the base had the rule on is said, never taken for "it did not".
+UNTOLD = "whether this pull request turns it off could not be told"
+
+
+def test_a_base_whose_file_is_not_valid_is_said_not_to_tell_and_fails_nothing(tmp_path: Path, capsys) -> None:
+    repo, _ = _repo(tmp_path)
+    base = _base_with(repo, _framework_with() + "\nci = false\n")
+    _head_turns_it_off(repo)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert (code, err) == (0, "")
+    assert f"{ATTRIBUTION_OFF}, and {UNTOLD})" in out and ccm.UNTOLD == UNTOLD
+
+
+def test_a_base_git_cannot_read_is_said_not_to_tell_and_fails_nothing(tmp_path: Path, capsys, monkeypatch) -> None:
+    repo, base = _repo(tmp_path)
+    _head_turns_it_off(repo)
+    real = ccm._blob
+
+    def refused(root: Path, revision: str, rel: str) -> str | None:
+        if rel == "framework.toml":
+            raise ccm.RangeError("git ls-tree failed: a stand-in for a base git cannot read")
+        return real(root, revision, rel)
+
+    monkeypatch.setattr(ccm, "_blob", refused)
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, BOARD_NONE)))
+    assert (code, err) == (0, "")
+    assert f"{ATTRIBUTION_OFF}, and {UNTOLD})" in out
+
+
+def test_the_range_mode_s_description_arguments_are_keyword_only() -> None:
+    kinds = {name: arg.kind for name, arg in inspect.signature(ccm._check_range).parameters.items()}
+    assert {kinds[name] for name in ("pr_body", "board_dir", "attribution")} == {inspect.Parameter.KEYWORD_ONLY}
+
+
 def test_an_empty_description_is_its_missing_board_line_and_nothing_else(tmp_path: Path, capsys) -> None:
     """Empty, it breaks no attribution and asks no question; it names no ticket, which a person's description must."""
     repo, base = _repo(tmp_path)
@@ -1396,6 +1539,353 @@ def test_a_footer_in_a_fence_under_a_block_tag_that_ends_a_paragraph_is_found(ta
 
 def test_a_fence_under_an_inline_tag_that_follows_a_paragraph_is_still_a_fence() -> None:
     assert ccm.check_description(f"Text.\n<span>\n```\n{NAMED}\n```\n") == []  # the control: both answers exist
+
+
+# ---- the description's links (#390's *Not covered*): a warning, read outside code, never a refusal
+PR = "https://github.com/o/r/pull/12"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Fixed in #12.\n",
+        "- see (#12) and the rest\n",
+        "> quoted, #12\n",
+        "| a | #12 |\n",
+        "## #12 is done\n",
+        "**#12**\n",
+        "A `span`, then #12\n",
+        "An unclosed ` backtick, then #12\n",
+        "Text\n    more of the paragraph, #12\n",
+        "```\ncode\n```\n#12\n",
+        "[a link](https://example.org) and #12\n",
+        "The prefix #12\n",
+        "_#12_\n",
+        "[the next one](https://github.com/o/r/pull/13) and #12\n",
+        "`https://github.com/o/r/pull/12` and #12\n",
+        "A span `<!--` then #12, and `-->` closes nothing.\n",
+    ],
+    ids=[
+        "prose", "parentheses", "quote", "table", "heading", "bold", "after-a-span", "unclosed-span",
+        "paragraph-indented", "after-a-fence", "after-a-link", "not-a-keyword", "emphasis",
+        "another-number-linked", "linked-only-in-code", "comment-opening-in-a-span",
+    ],
+)  # fmt: skip
+def test_a_bare_number_outside_code_is_warned_of(body: str) -> None:
+    found = ccm.description_warnings(body)
+    assert len(found) == 1 and "a bare number" in found[0] and "'#12'" in found[0], found
+
+
+def test_text_after_a_pre_element_on_its_line_is_prose() -> None:
+    found = ccm.description_warnings("<pre>#12</pre> and #13\n")
+    assert len(found) == 1 and "'#13'" in found[0], found
+
+
+def test_a_pull_request_s_own_number_is_not_warned_of() -> None:
+    """The owner, 2026-12-17: the pull request naming itself is no reference to go looking for."""
+    found = ccm.description_warnings("This is #12; see #13.\n", own=12)
+    assert len(found) == 1 and "'#13'" in found[0], found
+    assert len(ccm.description_warnings("This is #12; see #13.\n")) == 2  # the control: no number, no exemption
+
+
+NOT_A_BARE_NUMBER = {
+    "code-span": "Run `gh pr view #12` first.\n",
+    "double-backtick-span": "Run ``a ` #12`` first.\n",
+    "span-over-two-lines": "Run `gh pr\nview #12` first.\n",
+    "fence": "```\ngh pr view #12\n```\n",
+    "fence-with-a-language": "```bash\ngh pr view #12\n```\n",
+    "tilde-fence": "~~~\n#12\n~~~\n",
+    "unclosed-fence": "Text.\n\n```\n#12\n",
+    "fence-in-a-list-item": "- item\n\n  ```\n  #12\n  ```\n",
+    "fence-in-a-quote": "> ```\n> #12\n> ```\n",
+    "indented-code": "Text.\n\n    gh pr view #12\n",
+    "indented-code-in-a-list-item": "- item\n\n      #12\n",
+    "pre": "<pre>\n#12\n</pre>\n",
+    "url-fragment": "See https://example.org/page?q=#12 and <https://example.org/?q=#12>.\n",
+    "link-text": f"Landed in [#12]({PR}).\n",
+    "reference-link": f"Landed in [#12][pr].\n\n[pr]: {PR}\n",
+    "shortcut-reference": f"Landed in [#12].\n\n[#12]: {PR}\n",
+    "heading": "## Q1\n\n# 12 things\n",
+    "c-sharp": "Written in C# and F#.\n",
+    "ordinal": "The #1st and #2nd tries.\n",
+    "character-reference": "A &#123; brace.\n",
+    "escaped": "Item \\#12 is not a reference.\n",
+    "another-repository": "Fixed in owner/repo#12.\n",
+    "closes": "Closes #12\ncloses #13\nFixes: #14\nResolved #15\n",
+    "html-comment": "<!-- see #12 and [x](Docs/x.md) -->\nText.\n",
+    "no-digits": "A #hash and a # alone.\n",
+    "html-link": '<p>Names (<a href="https://example.org/pull/12">#12</a>, <A HREF="x">#13</A>)</p>\n',
+    "html-code": "<li>Run <code>gh pr view #12</code> and <kbd>#13</kbd></li>\n",
+    "linked-elsewhere": f"Fixed in [the pull request]({PR}); #12 again.\n",
+    "linked-by-an-address": f"See {PR}/files and #12.\n",
+    "linked-by-a-definition": f"#12, then [x][pr].\n\n[pr]: {PR}\n",
+    "linked-by-an-html-link": f'<a href="{PR}">it</a> and #12\n',
+    "linked-as-an-issue": "See https://github.com/o/r/issues/12#issuecomment-1 and #12.\n",
+    "parentheses-in-an-address": "See [#12](https://en.wikipedia.org/wiki/A_(b)).\n",
+}
+
+
+@pytest.mark.parametrize("body", NOT_A_BARE_NUMBER.values(), ids=NOT_A_BARE_NUMBER.keys())
+def test_a_number_in_code_a_link_or_a_closes_line_is_not_warned_of(body: str) -> None:
+    assert ccm.description_warnings(body) == []
+
+
+RELATIVE = {
+    "path": ("[the standard](Docs/standards/ci.md)", "Docs/standards/ci.md"),
+    "up": ("[y](../y)", "../y"),
+    "here": ("[z](./z.md#part)", "./z.md#part"),
+    "root": ("[r](/Docs/x.md)", "/Docs/x.md"),
+    "angle-brackets": ("[a](<Docs/a b.md>)", "Docs/a b.md"),
+    "titled": ('[t](Docs/t.md "the title")', "Docs/t.md"),
+    "image": ("![a picture](pics/a.png)", "pics/a.png"),
+    "definition": ("[x][ref]\n\n[ref]: Docs/x.md", "Docs/x.md"),
+    "query": ("[q](?tab=files)", "?tab=files"),
+    "number-as-its-text": ("[#12](../pull/12)", "../pull/12"),
+    "text-over-two-lines": ("[the\nstandard](Docs/x.md)", "Docs/x.md"),
+    "parentheses": ("[p](Docs/a_(b).md)", "Docs/a_(b).md"),
+    "definition-with-a-title": ('[x][r]\n\n[r]: Docs/x.md "a title"', "Docs/x.md"),
+    "definition-with-a-parenthesised-title": ("[x][r]\n\n[r]: <Docs/x y.md> (a title)", "Docs/x y.md"),
+    "definition-after-a-definition": ("[a]: https://example.org\n[r]: Docs/x.md", "Docs/x.md"),
+    "definition-under-a-heading": ("## Links\n[r]: Docs/x.md", "Docs/x.md"),
+    "definition-after-blank-lines": ("Intro\n\n\n[x]: Docs/y.md", "Docs/y.md"),
+    "definition-after-a-fence": ("Intro\n```\ncode\n```\n[x]: Docs/y.md", "Docs/y.md"),
+    "definition-after-a-comment": ("Intro\n\n<!--\na comment\n-->\n[x]: Docs/y.md", "Docs/y.md"),
+    "definition-under-a-setext-heading": ("Title\n=====\n[x]: Docs/y.md", "Docs/y.md"),
+    "definition-after-a-thematic-break": ("Intro\n***\n[x]: Docs/y.md", "Docs/y.md"),
+}
+
+
+@pytest.mark.parametrize("body, target", RELATIVE.values(), ids=RELATIVE.keys())
+def test_a_relative_link_outside_code_is_warned_of(body: str, target: str) -> None:
+    found = ccm.description_warnings(body + "\n")
+    assert len(found) == 1 and "a relative link" in found[0] and repr(target) in found[0], found
+
+
+NOT_RELATIVE = {
+    "address": "[ci.md](https://github.com/o/r/blob/main/Docs/standards/ci.md)",
+    "fragment": "[below](#decisions)",
+    "mailto": "[mail](mailto:a@example.org)",
+    "host-relative": "[h](//example.org/x)",
+    "in-a-code-span": "`[x](Docs/x.md)`",
+    "in-a-fence": "```markdown\n[x](Docs/x.md)\n```",
+    "in-indented-code": "Text.\n\n    [x](Docs/x.md)",
+    "definition-address": "[x][ref]\n\n[ref]: https://example.org/x",
+    "not-a-link": "A (Docs/x.md) path and [a bracket] (Docs/y.md).",
+    "footnote": "A claim.[^1]\n\n[^1]: Measured on the head.",
+    "a-label-and-prose": "[WIP]: still drafting",
+    "under-a-paragraph": "Intro\n[x]: y z",
+    "definition-under-a-paragraph": "Intro\n[x]: Docs/y.md",
+    "definition-under-a-code-span-line": "Intro\n`code`\n[x]: Docs/y.md",
+    "definition-under-an-indented-hash": "Intro\n    # H\n[x]: Docs/y.md",
+    "a-span-as-a-destination": "[x](`Docs/x.md`)",
+    "a-span-as-a-definition-s-destination": "[y]: `Docs/y.md`",
+}
+
+
+@pytest.mark.parametrize("body", NOT_RELATIVE.values(), ids=NOT_RELATIVE.keys())
+def test_an_address_a_fragment_or_a_link_in_code_is_not_warned_of(body: str) -> None:
+    assert ccm.description_warnings(body + "\n") == []
+
+
+def test_each_warning_is_given_once() -> None:
+    found = ccm.description_warnings("#12 and [x](a.md), #12 again.\n\n[y](a.md), then #3.\n")
+    assert len(found) == 3, found
+    assert sum("'#12'" in r for r in found) == 1 and sum("'a.md'" in r for r in found) == 1
+    assert sum("'#3'" in r for r in found) == 1
+
+
+def test_a_long_target_or_number_is_quoted_cut_short() -> None:
+    """A description is text someone else controls: a warning quotes at most ``QUOTED`` characters of it."""
+    target, number = "Docs/" + "x" * 300 + ".md", "#" + "1" * 300
+    relative, bare = ccm.description_warnings(f"[x]({target}) and {number}\n")
+    assert repr(target[: ccm.QUOTED] + "...") in relative and len(relative) < len(ccm.RELATIVE_LINK) + 140, relative
+    assert repr(number[: ccm.QUOTED] + "...") in bare and len(bare) < len(ccm.BARE_NUMBER) + 140, bare
+    assert "'Docs/x.md'" in ccm.description_warnings("[x](Docs/x.md)\n")[0]  # the control: a short one is whole
+
+
+def test_a_warning_says_what_to_link_instead() -> None:
+    relative, bare = ccm.description_warnings("[x](Docs/x.md) and #12\n")
+    assert "by its address on its branch" in relative, relative
+    assert "by its address" in bare and "after Closes, Fixes or Resolves stays bare" in bare, bare
+
+
+@pytest.mark.parametrize(
+    "body",
+    [f"```\n#12\n{NAMED}\n", f"Text.\n\n    #12\n    {NAMED}\n", f"<pre>\n#12\n{NAMED}\n</pre>\n"],
+    ids=["unclosed-fence", "indented-code", "pre"],
+)
+def test_the_attribution_rule_still_reads_what_the_warning_reads_as_code(body: str) -> None:
+    """The warning reads each of these as code; the attribution rule, sharing the reader, keeps reading them."""
+    assert ccm.description_warnings(body) == [] and len(ccm.check_description(body)) == 1
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "[" * 200_000,
+        "x" + "".join("`" * k + "y" for k in range(1, 600)),
+        "`a" * 100_000,
+        "](<" * 100_000,
+        "](" * 100_000 + "x",
+        "[a](b" + " " * 200_000,
+        '[a](b "' * 50_000,
+        "<!--" * 100_000 + "-->",
+        "-->" + "<!--" * 100_000,
+        "#" + "1" * 200_000 + "a",
+        "<a>" * 100_000,
+        "<code>" * 100_000 + "</code>",
+        "x Closes" * 50_000 + " #1" * 50_000,
+        "<a " * 100_000,
+        "https://" * 100_000,
+        "[a](" + "(a" * 100_000,
+        "`<!--` " * 50_000 + "-->",
+        "/pull/1" * 100_000 + " #1",
+        "[l]: x\n" * 100_000,
+        "# h\n[l]: x\n" * 50_000,
+        "[a]: b (" + "(" * 200_000,
+    ],
+    ids=[
+        "brackets", "backtick-runs", "unmatched-backticks", "angle-destinations", "destinations", "blanks",
+        "titles", "comment-openings", "unclosed-comments", "long-number", "unclosed-elements", "elements",
+        "keywords", "tags", "schemes", "nested-parentheses", "comments-in-spans", "addresses", "definitions",
+        "definitions-under-headings", "a-title-s-parentheses",
+    ],
+)  # fmt: skip
+def test_a_long_hostile_description_is_warned_of_in_linear_time(body: str) -> None:
+    """A description is text someone else controls: no reading of it may grow faster than its length (#344)."""
+    start = time.perf_counter()
+    ccm.description_warnings(body)
+    assert time.perf_counter() - start < 30
+
+
+WARNED = "[commit-msg] warning: the pull request's description:"
+COUNTED = "[commit-msg] the pull request's description: {} warning(s) of its links, which fail nothing"
+
+
+@pytest.fixture
+def off_ci(monkeypatch) -> None:
+    """No GitHub Actions, so no annotation and no pull request's number, whatever runs the suite."""
+    monkeypatch.delenv("GITHUB_ACTIONS", raising=False)
+    monkeypatch.delenv("GITHUB_REF", raising=False)
+
+
+@pytest.mark.parametrize("rejected", [False, True], ids=["accepted", "rejected"])
+def test_the_range_mode_warns_of_the_links_and_its_exit_is_the_same(
+    tmp_path: Path, capsys, off_ci, rejected: bool
+) -> None:
+    """A warning is never a refusal: the same description without the links it warns of ends the same way."""
+    repo, base = _repo(tmp_path)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    plain = f"{NONE}A fix.\n" + (f"\n{FOOTER}\n" if rejected else "")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, plain)))
+    assert WARNED not in err and code == int(rejected), err
+    linked = plain + "\nFixed in #12; see [x](Docs/x.md).\n"
+    warned_code, warned_out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, linked)))
+    assert warned_code == code and warned_out == out, (warned_out, out)
+    warned = [line for line in err.splitlines() if line.startswith(WARNED)]
+    assert len(warned) == 2 and "'#12'" in err and "'Docs/x.md'" in err, err
+    assert err.splitlines().count(COUNTED.format(2)) == 1, err
+
+
+@pytest.mark.parametrize(
+    "ref, warned", [("refs/pull/12/merge", False), ("refs/heads/main", True), (None, True)], ids=["pr", "push", "none"]
+)
+def test_the_pull_request_s_own_number_is_read_from_ci_s_ref(
+    tmp_path: Path, capsys, off_ci, monkeypatch, ref: str | None, warned: bool
+) -> None:
+    """On a pull request GitHub sets ``GITHUB_REF`` to ``refs/pull/<n>/merge``; elsewhere no number is known, and
+    none is exempt."""
+    if ref is not None:
+        monkeypatch.setenv("GITHUB_REF", ref)
+    repo, base = _repo(tmp_path)
+    code, _, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"{NONE}This is #12.\n")))
+    assert code == 0 and (WARNED in err) is warned, err
+
+
+def test_a_warning_that_cannot_be_read_is_one_warning_and_the_exit_is_the_same(
+    tmp_path: Path, capsys, caplog, off_ci, monkeypatch
+) -> None:
+    """The warning reads text someone else wrote: a fault in reading it says so once, and fails nothing."""
+    repo, base = _repo(tmp_path)
+    body = str(_with_body(repo, f"{NONE}This is #12.\n"))
+    code, out, _ = _range(repo, base, capsys, "--pr-body", body)
+
+    def broken(text: str, own: int | None = None) -> list[str]:
+        raise RecursionError("the reading broke")
+
+    monkeypatch.setattr(ccm, "description_warnings", broken)
+    with caplog.at_level("WARNING", logger=ccm._MODULE_NAME):
+        broken_code, broken_out, err = _range(repo, base, capsys, "--pr-body", body)
+    assert (broken_code, broken_out) == (code, out), (broken_out, out)
+    assert [line for line in err.splitlines() if line.startswith(WARNED)] == [f"{WARNED} {ccm.LINKS_UNREAD}"], err
+    assert "RecursionError: the reading broke" in caplog.text, caplog.text
+
+
+@pytest.mark.parametrize("actions", [False, True], ids=["elsewhere", "github-actions"])
+def test_past_the_forge_s_limit_the_annotations_end_in_one_that_counts_the_rest(
+    tmp_path: Path, capsys, off_ci, monkeypatch, actions: bool
+) -> None:
+    """GitHub shows at most ten warning annotations for a step: the tenth says how many more the log lists."""
+    if actions:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    repo, base = _repo(tmp_path)
+    numbers = " ".join(f"#{n}" for n in range(1, 13))
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"{NONE}{numbers}\n")))
+    annotations = [line for line in out.splitlines() if line.startswith("::")]
+    lines = [line for line in err.splitlines() if line.startswith(WARNED)]
+    assert code == 0 and err.splitlines().count(COUNTED.format(12)) == 1, err
+    if not actions:
+        assert annotations == [] and len(lines) == 12, (out, err)
+        return
+    assert len(annotations) == ccm.ANNOTATION_LIMIT and len(lines) == 12 - 9, (out, err)
+    assert "'#9'" in annotations[8], annotations
+    assert annotations[9].endswith("3 more warning(s) of the description's links, in the job's log"), annotations
+    assert "'#10'" in lines[0], err
+
+
+def test_a_description_a_bot_opened_is_not_warned_of(tmp_path: Path, capsys, off_ci) -> None:
+    """Dependabot writes the upstream's release notes, whose numbers are another repository's: nobody here can link
+    them, as nobody writes its Board line."""
+    repo, base = _repo(tmp_path)
+    body = str(_with_body(repo, "Bumps x. Fixes a crash (#12).\n"))
+    _, _, err = _range(repo, base, capsys, "--pr-body", body, "--opened-by", "dependabot[bot]")
+    assert WARNED not in err, err
+    _, _, err = _range(repo, base, capsys, "--pr-body", body, "--opened-by", "ada")
+    assert WARNED in err, err  # the control: a person's description with the same text is warned of
+
+
+@pytest.mark.parametrize("actions", [True, False], ids=["github-actions", "elsewhere"])
+def test_a_warning_is_written_to_a_stream_that_cannot_encode_it(
+    tmp_path: Path, off_ci, monkeypatch, actions: bool
+) -> None:
+    """A runner's stream need not be UTF-8: a target it cannot encode is escaped, never an exception that fails the
+    check (review round 2)."""
+    if actions:
+        monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    streams = {name: io.TextIOWrapper(io.BytesIO(), encoding="ascii", errors="strict") for name in ("out", "err")}
+    monkeypatch.setattr(sys, "stdout", streams["out"])
+    monkeypatch.setattr(sys, "stderr", streams["err"])
+    repo, base = _repo(tmp_path)
+    body = _with_body(repo, f"{NONE}See [x](\u6587\u6863.md).\n")
+    code = ccm.main(["--root", str(repo), f"--range={base}..HEAD", "--pr-body", str(body)])
+    written = {name: (s.flush(), s.buffer.getvalue().decode("ascii"))[1] for name, s in streams.items()}
+    assert code == 0, written
+    said = written["out" if actions else "err"]
+    assert "\\u6587\\u6863.md" in said and "a relative link" in said, written
+
+
+def test_on_github_actions_a_warning_is_an_annotation(tmp_path: Path, capsys, off_ci, monkeypatch) -> None:
+    """The run's page shows an annotation; a line in a green job's log is read by nobody. ``%`` is escaped, as a
+    workflow command's message needs."""
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    repo, base = _repo(tmp_path)
+    _commit(repo, f"One\n\n{SIGNOFF}\n")
+    code, out, err = _range(repo, base, capsys, "--pr-body", str(_with_body(repo, f"{NONE}See [x](a%20b.md).\n")))
+    assert code == 0 and err.splitlines() == [COUNTED.format(1)], err
+    annotations = [line for line in out.splitlines() if line.startswith("::")]
+    assert len(annotations) == 1, out
+    assert annotations[0].startswith(f"::warning title={ccm.WARNING_TITLE}::the pull request's description: a relative")
+    assert "'a%2520b.md'" in annotations[0], annotations
 
 
 # ---- the description names its ticket and changes it (the design *Tickets take the pipeline's best*, section 2)

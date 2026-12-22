@@ -154,9 +154,13 @@ def test_the_entry_file_carries_the_gist_rule() -> None:
 
 @pins("AGENTS.md")
 def test_the_entry_file_says_know_your_lane_then_reads_the_lane_s_handoff_before_the_login_s() -> None:
-    """A session learns its lane from the person, and reads its lane's handoff before its login's own."""
+    """A session learns its lane from the person, and reads its lane's handoff before its login's own.
+
+    It asks only where the roster declares lanes for its login: with none, the only answer is the bare login.
+    """
     flat = " ".join((ROOT / "AGENTS.md").read_text(encoding="utf-8").split())
-    assert "Know your lane." in flat
+    assert "Know your lane, when the roster declares lanes for your login" in flat
+    assert "With no lanes declared for you, you are the bare login: do not ask." in flat
     assert '"None" is the bare login. Never choose one yourself.' in flat
     lane, login = flat.find("`Docs/handoffs/people/<login>.<lane>.md`"), flat.find("`Docs/handoffs/people/<login>.md`")
     assert -1 < flat.find("Docs/handoffs/CURRENT.md") < lane < login, (lane, login)
@@ -179,6 +183,26 @@ def test_the_definition_of_done_s_handoff_row_names_the_lane_s_file() -> None:
     (row,) = [line for line in dod.splitlines() if line.startswith("| 6 |")]
     assert "`Docs/handoffs/people/<login>.<lane>.md`" in row
     assert "A lane handoff moves its `Last updated` lead each day its lane works" in row
+
+
+@pins("Docs/plan/board/README.md")
+def test_the_board_readme_says_the_template_declares_lane_itself_when_the_roster_declares_lanes() -> None:
+    """A fork reads here why a `Lane` line passes with no declaration of its own, and what holds its value."""
+    flat = " ".join((ROOT / "Docs" / "plan" / "board" / "README.md").read_text(encoding="utf-8").split())
+    assert "the template declares `Lane` itself (text, in Now, Next and Blocked)" in flat
+    assert "its value must be a lane of the ticket's `Owner`" in flat
+    assert "once a row declares a lane it is a finding at `framework.toml`" in flat
+
+
+@pins(".agents/skills/pick-up-where-it-stopped/SKILL.md")
+def test_the_pick_up_skills_brief_passes_the_sessions_lane() -> None:
+    """A lane's session reads its own stream as its own, and "since" from its own lane's last session."""
+    skill = ROOT / ".agents" / "skills" / "pick-up-where-it-stopped" / "SKILL.md"
+    flat = " ".join(skill.read_text(encoding="utf-8").split())
+    assert "`--lane <your lane>` when the session has one" in flat
+    assert (
+        "The lane line (`Lane`, or the line the repository marks `lane = true`) becomes the new holder's lane" in flat
+    )
 
 
 @pins("Docs/standards/workflow.md")
@@ -283,6 +307,30 @@ def test_the_workflow_holds_the_two_standing_rules_the_defect_scan_added() -> No
     assert "A spec lists, for every framework file it adds or changes" in workflow
     assert "project's own files are in no manifest" in workflow  # #93: the rule is not asked of them
     assert "A script or a patch that contains backslashes or quotes is written to a file and the file run" in workflow
+
+
+@pins("Docs/standards/testing.md")
+def test_the_testing_standard_says_a_fake_matches_only_the_part_of_a_path_it_owns() -> None:
+    """A fake that read a word anywhere in its path failed when pytest's random folder held the word (issue 615)."""
+    flat = " ".join((STANDARDS / "testing.md").read_text(encoding="utf-8").split())
+    assert "**A fake matches only the part of a path it owns.**" in flat
+    assert "the file's name, never the whole path" in flat
+
+
+@pins("Docs/standards/tooling.md")
+def test_tooling_says_no_sync_on_the_outer_command_does_not_reach_the_gates_own_uv_run() -> None:
+    """A subagent's gate run synced the shared environment through the hooks' own ``uv run`` (issue 614)."""
+    flat = " ".join((STANDARDS / "tooling.md").read_text(encoding="utf-8").split())
+    assert "`--no-sync` on the outer command does not reach them" in flat
+
+
+@pins(".agents/skills/deliberate-review/SKILL.md")
+def test_the_deliberate_reviews_brief_sets_uv_no_sync_for_the_reviewer() -> None:
+    """The reviewer's gate run must not sync the environment the author shares (issue 614)."""
+    skill = ROOT / ".agents" / "skills" / "deliberate-review" / "SKILL.md"
+    flat = " ".join(skill.read_text(encoding="utf-8").split())
+    assert "set `UV_NO_SYNC=1` in the environment of every command it runs" in flat
+    assert "run the fast stages before trusting the next result" in flat
 
 
 @pins("Docs/standards/tooling.md")

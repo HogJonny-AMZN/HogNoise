@@ -141,7 +141,7 @@ workflow checked out, which for a pull request is the forge's merge of it and no
 | --- | --- | --- | --- | --- |
 | `lint` | `uv run ruff check .` | core | yes | The Python standard is broken |
 | `format` | `uv run ruff format --check .` | core | yes | A file is not formatted; fix with `make format` |
-| `docs` | `uv run python tools/check_docs.py` | core | yes | Documentation has drifted ([definition-of-done.md](definition-of-done.md) lists each check) |
+| `docs` | `uv run python tools/check_docs.py` | core | yes | Documentation has drifted, or a markdown file or a file git tracks holds a conflict marker (`conflict-marker`, code included) ([definition-of-done.md](definition-of-done.md) lists each check) |
 | `hygiene` | `uv run python tools/check_hygiene.py` | hygiene | yes | An identifier on the project's list is in a tracked file |
 | `log-format` | `uv run python tools/check_log_format.py` | python-uv | yes | A log call is not an f-string |
 | `graph` | `uv run python tools/render_framework_graph.py --check` | graph | yes | The framework graph is malformed or its page is stale |
@@ -218,8 +218,61 @@ The `tests` stage runs `pytest` with a temp folder of its own (`--basetemp`), ma
 failed run keeps it and prints where. A root inside a git repository (it, or a folder above it or above where its links lead, holds a `.git`) fails
 the stage, naming both: a test that runs git without a `git init` of its own would find that repository
 ([#461](https://github.com/HogJonny-AMZN/ai-first-template/issues/461)). Several sessions on one machine, each running a suite, otherwise share pytest's
-one folder per user, and a run could fail there with every test passed. `uv run pytest` typed by hand still uses the
-shared folder: give it a `--basetemp` of its own when another suite is running.
+one folder per user, and a run could fail there with every test passed.
+
+**A kept folder goes after a week.** A run holds a lock on a file in its folder, `in-use.lock`, from the moment the
+folder is made until the run ends. One instant is left unheld, between the folder being made and its lock being
+taken: the clean-up assumes no gate's clock is more than 7 days ahead of the one that made a folder, which is all
+that would make a folder that young look old in that instant.
+
+When the stage starts, it removes the folders earlier runs of the same stage kept more than 7 days ago (`KEPT_DAYS`
+in `tools/check.py`), from the same temp root, and says how many in one line. It does so only when that root is the
+system's temp folder, the one Python's `tempfile.gettempdir()` names (from `TMPDIR`, `TEMP` or `TMP`, else the
+system's default): under a folder `PYTEST_DEBUG_TEMPROOT` names instead, it removes nothing and says `kept
+folders are not cleaned up under <root>`. On Windows the system's temp folder is the user's own (not for an
+account whose `TEMP` is a shared folder, such as a service's `C:\Windows\Temp`: run the gate there under a
+`PYTEST_DEBUG_TEMPROOT` of its own), and the clean-up assumes no one else writes in its root while it runs: `shutil.rmtree` there does not guard against a folder
+swapped for a junction while it walks a tree, and would remove what the junction leads to. On POSIX, where `/tmp`
+is shared, the removal goes through descriptors of the folder it looked at, which a swap cannot redirect. A
+folder is removed only when all of
+these hold: its name is the gate's own, `check-<stage>-` and eight of the letters, digits and underscore Python's
+`tempfile` uses; it is a folder, not a link or a junction; on POSIX it is the user's own (Windows has no owner check:
+each user's temp folder there is their own); it holds only what a run leaves (`t`, `result.xml`, the lock file); its
+date is more than 7 days before the clock (a date ahead of the clock is not old); and no process holds its lock. A
+folder another gate is using is never removed, however old it looks and whatever the clock says, since the lock
+goes only with that gate's process; a folder from a gate before the lock has none, and its date alone decides. A
+link inside a kept folder is removed and never followed, and a read-only file with a hard link outside the folder is
+never made writable, since the link outside shares its mode: it is left, the rest of the folder still goes, and one
+note names what was left. Such a folder stays, with the same note on each run, until the file is removed by hand: the
+safe side. The folder removed is the one looked at: one replaced by a link or by another folder after the look is
+a note, and nothing is removed through it or counted. On Windows the lock file a removal holds open pins the folder,
+which cannot be renamed while a file in it is open; on POSIX the lock file is opened, and the removal goes, through a
+descriptor of the folder itself, opened without following a link. The lock file goes last, while it is still held:
+on POSIX through that descriptor, on Windows by its name while the folder is pinned (a claim opens it sharing delete;
+a running gate holds its own without, so that one can never be removed). The last step then removes only the emptied
+folder, by its name, after one more look: one swapped for a link by then is a note. What the clean-up cannot read or
+remove (a file held open on Windows, a folder it cannot list) is a note, and the stage goes on.
+
+The clean-up runs beside the stage's command, since removing what a suite that makes repositories left can take
+minutes a folder, and the stage waits for it at most a minute after the command ends (`SWEEP_WAIT`); one still
+going then goes on until the gate ends, and says so; a note it makes after that is logged as a warning, which
+reaches standard error without `-v`. A folder it removes is first renamed with `.removing` at the end of its name,
+so a removal cut short is finished by a later run whatever its date, which the removal moves to now.
+
+Several gates' clean-ups can meet over one temp root. A renamed folder is removed only by the clean-up that holds its
+lock, which it takes for the removal and gives back last, so two never remove one folder together (on Windows the
+second delete of a file is refused while the first is pending), and only the one whose removal took the folder away
+counts it. Windows also refuses to rename a folder while another gate's look at it holds it open for an instant: a
+refused rename is asked about again, and passed over in silence when another gate now holds the folder, and tried
+again for about a second (`SHARED_RETRIES`) before it is a note. A renamed folder, or its lock file, that another
+clean-up is deleting is refused to everyone on Windows until the delete ends: such a refusal is looked at again for
+about a second, and is no note when the folder is then gone.
+
+**`make test` is the stage alone**: `uv run python tools/check.py --only tests`, with the same folder and the same
+clean-up. `uv run pytest` typed by hand still uses pytest's shared folder: give it a `--basetemp` of its own, outside
+the repository, when another suite is running. The pytest configuration does not set one: a fixed `--basetemp`
+would be one folder for every run in the checkout, and pytest empties it when it starts, so two runs at once would
+delete each other's files.
 
 `FRAMEWORK_TESTS=all` in the environment makes the stage run the tests the release proved, which it otherwise
 skips with the reason shown ([testing.md](testing.md), *A test the release proved*).
@@ -361,7 +414,7 @@ gate: two of its commands ask the forge.
 | --- | --- | --- |
 | `uv run python tools/review_policy.py tier [--base REF]` | Names the review tier from the diff between the merge base and the head (`BASE` and `HEAD` from the environment, else `origin/<default branch>`); on a checkout's own head, a line on stderr when the tree holds work not committed, which the answer does not count | 0 the tier and its reason; 2 could not tell |
 | `uv run python tools/review_policy.py request <n>` | Asks the forge's automated review once, after every check passed. A forge write | 0 `requested`, or `refused: <reason>`; 1 `waiting`, `failed` or `already`; 2 could not tell |
-| `uv run python tools/review_policy.py remedied <n>` | Reads *Review* in the pull request's body and its review threads. Changes nothing | 0 `remedied`; 1 a line for each thing missing (`no tier`, `not posted`, `no reply`); 2 could not tell |
+| `uv run python tools/review_policy.py remedied <n>` | Reads *Review* in the pull request's body and its review threads; at the head, the checklist against `.github/pull_request_template.md`, *Verified* naming the head when the `make check` box is ticked, at most eight *Decisions* rows when its box is ticked, and the tier worked out. Changes nothing, and fetches nothing | 0 `remedied`; 1 a line for each thing missing (`no tier`, `not posted`, `low tier`, `no checklist`, `no box`, `unticked`, `stale gate`, `too many decisions`, `no reply`); 2 could not tell, a head or base not in the clone among it |
 
 A forge read that fails is tried once more; a request is never sent twice. "Could not tell" is never an answer.
 
@@ -383,7 +436,9 @@ the machine. Stopping the server (*Ruff: Stop Server*) does not hold: the extens
 sometimes before the next sync. The extension's Ruff moves with the extension and the gate's with `uv.lock`, so the
 two can format a line differently when one moves first; the gate's is the one that decides. `UV_NO_SYNC=1` skips the
 re-sync for one shell; it also reaches any repository a tool launches from that shell, so unset it before a proof that
-makes one.
+makes one. The gate, the pre-commit hook and the pre-push hook each start `uv run` themselves, and `--no-sync` on the
+outer command does not reach them: only `UV_NO_SYNC=1` in the environment does. A sync stopped part-way on `ruff.exe`
+can leave the environment without the workspace's own packages, and every command after it fails on an import.
 
 ## What is deliberately not here
 

@@ -52,7 +52,8 @@ which cases, or leave the line out.
 
 The header has the plan's `Status` (the docs check requires it), its `**Board:**` line and a link to its spec,
 and the plan carries a *Terms introduced* section ([the workflow](../../../Docs/standards/workflow.md),
-*Standing rules at every stage*).
+*Standing rules at every stage*). What the plan leaves for later goes under *Not in this plan*, each item with its
+board ticket or issue, or `No ticket: <reason>` (the workflow, *Deferred work is tied to the board*).
 
 The close-out is tasks too, the last ones: the plan's ticks with their verification, the spec amended with what
 the build found, the journal, the handoff, the board. Opening the pull request is

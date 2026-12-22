@@ -209,8 +209,8 @@ the commit that gave it its current name, because git sees a rename as an add of
 
 ## Lanes
 
-A person who runs several agent sessions at once gives each a **lane**: a named work stream of their login, with its
-own journal files and its own handoff, so two sessions never write one file. A lane is a name on the person's roster
+A person who runs several agent sessions at once gives each a **lane**: a named role of their login, with its own
+work stream, its own journal files and its own handoff, so two sessions never write one file. A lane is a name on the person's roster
 row, 1 to 24 lower-case letters, digits or single hyphens, neither first nor last; `none` is not one, nor a name Windows
 reserves. A session that works no lane is the **bare login**, as every session was before lanes.
 
@@ -220,6 +220,11 @@ lane; that is the person's to keep.
 
 **Its session files** carry `**Lane:** <lane>` in the header, directly after `**Status:**`. The file name stays
 `YYYY-MM/YYYY-MM-DD-<login>-HHMM.md`: a lane changes no name.
+
+**Its tickets** carry `**Lane:** <lane>` too, on the line the template declares once the roster declares a lane, or on
+the field a repository marks `lane = true` ([the board README](../plan/board/README.md), *A ticket's lane*). A ticket
+with no lane line is its owner's bare login's. The streams show each lane as a stream of its own, and the brief takes
+`--lane` so a lane's session reads its own stream as its own.
 
 **Its handoff** is `Docs/handoffs/people/<login>.<lane>.md`, beside the person's own `people/<login>.md`, in the same
 shape: a `**Status:**` line, a `**Last updated:**` line, and a `## Mid-build` section whose last paragraph is
@@ -249,11 +254,13 @@ ignoring case, as the login is:
   repository with no roster are not held.
 
 **The key.** `checks.lane_rules_from` in `framework.toml`, as [the intent rules'](#the-intent-rules) key: a quoted
-day from which `journal-author` reads the `Lane` line and `lane-handoff` holds the handoffs; `"off"`, or no key,
-holds nothing, and neither does a day while the `journal` module is off. `init new` and `init adopt` write it as
-the day after the run; an update adds it where it is missing, as the day after the update, and says so in a `note:`
-line. `journal-day`'s lane handoffs and the open-`Outcome` key need no day: a repository with no `Lane` line and no
-lane handoff sees no change.
+day from which `journal-author` reads the `Lane` line, `lane-handoff` holds the handoffs, and `ticket-field` holds a
+ticket's lane on the template's `Lane` line to its owner's row (a ticket has no day: every ticket, from then);
+`"off"`, or no key, holds nothing, and neither does a day while the `journal` module is off. `init new` and
+`init adopt` write it as the day after the run; an update adds it where it is missing, as the day after the update,
+and says so in a `note:` line. `journal-day`'s lane handoffs and the open-`Outcome` key need no day, and nor does the
+`ticket-field` finding at `framework.toml` for a field named `Lane` without `lane = true`, which needs only a row
+that declares a lane: a repository with no `Lane` line, no lane handoff and no lanes on its roster sees no change.
 
 ## Two sessions that start in the same minute
 

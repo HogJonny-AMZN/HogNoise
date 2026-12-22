@@ -61,8 +61,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_hygiene"
-__version__ = "0.3.2"
-__updated__ = "2026-11-14"
+__version__ = "0.3.3"
+__updated__ = "2026-12-15"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: Always allowed: the file that holds the identifiers.
@@ -119,7 +119,7 @@ def candidate_paths(root: Path, unlisted: list[Finding] | None = None) -> tuple[
         proc = None
         reason = f"git could not be run ({type(e).__name__}: {e})"
     if proc is not None and proc.returncode == 0:
-        names = [_path_text(n) for n in proc.stdout.split(b"\0") if n]
+        names = [fc.path_text(n) for n in proc.stdout.split(b"\0") if n]
         return sorted(set(names)), "git"
     if proc is not None:
         reason = proc.stderr.decode("utf-8", errors="replace").strip() or f"git exited {proc.returncode}"
@@ -176,17 +176,7 @@ def lfs_paths(root: Path, paths: list[str]) -> set[str]:
     if proc.returncode != 0:
         return set()
     fields = proc.stdout.split(b"\0")  # path, attribute, value, ...
-    return {_path_text(fields[i]) for i in range(0, len(fields) - 2, 3) if fields[i + 2] == b"lfs"}
-
-
-def _path_text(raw: bytes) -> str:
-    """A path git printed, as the file system names it: a name that is not valid UTF-8 keeps its bytes (as surrogate
-    escapes) instead of being replaced, so ``root / name`` still finds the file and an identifier in the name still
-    matches."""
-    try:
-        return os.fsdecode(raw)
-    except UnicodeDecodeError:  # Windows decodes names strictly; keep the bytes the same way
-        return raw.decode("utf-8", errors="surrogateescape")
+    return {fc.path_text(fields[i]) for i in range(0, len(fields) - 2, 3) if fields[i + 2] == b"lfs"}
 
 
 def _allowed_by(path: str, allowed: tuple[str, ...]) -> str | None:

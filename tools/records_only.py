@@ -24,8 +24,8 @@ unknown is never a skip:
 5. Every entry's new mode is ``100644``, and its old mode is ``100644`` or, for an added file, ``000000``. A
    symbolic link, a submodule and an executable file are false.
 6. Every path is under one of ``records_dirs``, matched on whole path segments and with exact case.
-7. Every path ends in ``.md``, in lower case. The docs check reads no other suffix (``NOTES.MD`` is not checked),
-   and a record is skipped past the suite because the docs check judges it.
+7. Every path ends in ``.md``, in any case. The docs check reads that suffix in any case (``NOTES.MD`` is checked
+   as ``notes.md`` is), and a record is skipped past the suite because the docs check judges it.
 8. Rules 3 to 7 hold again for ``<BASE>`` against ``HEAD``, the commit that is checked out. On a pull request the
    job tests the merge of the branch into its base, not the branch: where the base renamed a record to a place a
    test reads, git carries the branch's edit there, and only this second diff shows it. A job that checks out the
@@ -59,8 +59,8 @@ import process_tree as pt
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.records_only"
-__version__ = "0.1.0"
-__updated__ = "2026-12-03"
+__version__ = "0.2.0"
+__updated__ = "2026-12-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -156,14 +156,14 @@ def _fault(entry: Entry, records_dirs: tuple[str, ...]) -> str | None:
         return f"{shown} is not an ordinary file before and after (modes {entry.old_mode} and {entry.new_mode})"
     if not any(path.startswith(folder + "/") for folder in records_dirs):
         return f"{shown} is not under a records folder"
-    if not path.endswith(".md"):
+    if not path.lower().endswith(".md"):
         return f"{shown} is not a .md file"
     return None
 
 
 def decide(entries: list[Entry], records_dirs: tuple[str, ...]) -> Verdict:
-    """True when there is at least one entry and each adds or modifies an ordinary ``.md`` file under one of
-    ``records_dirs``; for a false, the reason names the first entry that decided it."""
+    """True when there is at least one entry and each adds or modifies an ordinary ``.md`` file (the suffix in any
+    case) under one of ``records_dirs``; for a false, the reason names the first entry that decided it."""
     if not records_dirs:
         return Verdict(False, len(entries), "records_dirs is empty, so nothing is a record")
     if not entries:

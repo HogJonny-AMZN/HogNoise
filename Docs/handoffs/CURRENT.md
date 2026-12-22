@@ -3,13 +3,12 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-12-21 (UTC): **the C# port is in flight**: its
-[design](../design/2026-12-20-a-csharp-port.md) Accepted in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131),
-its [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and [csharp.md](../standards/csharp.md) in
-[PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), and
-[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md) in
-[PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133); increment 1, 85 hog cases bit for bit, is in review in
-[PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136). Metal landed on 2026-12-20
+**Last updated:** 2026-12-22 (UTC): **the C# port's increment 1 has landed**: the library at
+`packages/csharp/HogNoise/`, the smooth noises and three fractals, 85 hog cases bit for bit in Debug and Release, in
+[PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136), from its
+[design](../design/2026-12-20-a-csharp-port.md), [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and
+[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md). Template 0.18.0 is taken between
+increments; increment 2's plan is next. Metal landed on 2026-12-20
 ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
@@ -30,9 +29,9 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
   numpy. [README.md](../../README.md) is the public story; [PROVENANCE.md](../../PROVENANCE.md) is where it came from.
 - **Published** at [https://github.com/HogJonny-AMZN/HogNoise](https://github.com/HogJonny-AMZN/HogNoise), a fresh
   public history; the filtered history stays on the private local branches `main`, `stage2/stand-alone` and
-  `stage3/publish-ready`, never pushed. On `ai-first-template` 0.17.0
+  `stage3/publish-ready`, never pushed. On `ai-first-template` 0.18.0
   ([ADR-001](../decisions/ADR-001-adopt-the-framework.md)) with one override in `framework.toml`: the live-layers test in
-  `tests/test_boundaries.py` leaves cargo's `target/` out of its copy, until a release carries
+  `tests/test_boundaries.py` leaves the build folders `target/`, `bin/` and `obj/` out of its copy, until a release carries
   [ai-first-template#649](https://github.com/HogJonny-AMZN/ai-first-template/issues/649). Gate G2 is closed: the
   [north-star roadmap](../design/2026-11-01-north-star-roadmap.md) is Accepted.
 - **The GPU rung:** every feature on wgpu in WGSL ([PR #22](https://github.com/HogJonny-AMZN/HogNoise/pull/22)); HLSL,
@@ -50,7 +49,7 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
   crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
   the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119));
-  the C# library `packages/csharp/HogNoise`, increment 1 of 3, in review in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
+  the C# library `packages/csharp/HogNoise`, increment 1 of 3, landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136).
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight

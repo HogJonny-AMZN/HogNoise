@@ -14,6 +14,8 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -962,12 +964,14 @@ def page(nodes: list[dict], more: bool = False, cursor: str | None = "c1") -> st
 
 
 class Forge:
-    """A runner that answers git's and gh's calls from ``answers``, and records every call."""
+    """A runner that answers git's and gh's calls from ``answers``, and records every call. A git call other than
+    the two that read the origin runs for real, unless ``git`` is given an answer: the repository is ``--root``."""
 
-    def __init__(self, **answers: Answer | list[Answer]) -> None:
-        self.answers: dict[str, Answer | list[Answer]] = {
+    def __init__(self, **answers: Answer | list[Answer] | None) -> None:
+        self.answers: dict[str, Answer | list[Answer] | None] = {
             "origin": "https://github.com/acme/widget.git\n",
             "toplevel": "",  # filled by go()
+            "git": None,  # real git
             "pr": json.dumps({"head": {"sha": SHA}, "body": ""}),
             "runs": json.dumps(RUNS_488),
             "timeline": "[]",
@@ -980,7 +984,9 @@ class Forge:
     def key(argv: list[str]) -> str:
         joined = " ".join(argv)
         if argv[0] == "git":
-            return "origin" if "get-url" in argv else "toplevel"
+            if "get-url" in argv:
+                return "origin"
+            return "toplevel" if "--show-toplevel" in argv else "git"
         if "graphql" in argv:
             return "threads"
         for key, marker in (
@@ -997,9 +1003,13 @@ class Forge:
     def sent(self, key: str) -> list[list[str]]:
         return [c for c in self.calls if self.key(c) == key]
 
-    def __call__(self, argv: list[str], **_: object) -> subprocess.CompletedProcess[bytes]:
+    def __call__(self, argv: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
         self.calls.append(argv)
         answer = self.answers[self.key(argv)]
+        if answer is None:
+            return rp.run_ended(argv, **kw)  # type: ignore[arg-type]
+        if callable(answer):
+            return answer(argv, **kw)
         if isinstance(answer, list):
             answer = answer.pop(0) if len(answer) > 1 else answer[0]
         if isinstance(answer, BaseException):
@@ -1148,9 +1158,9 @@ def test_request_asks_the_forge_of_an_enterprise_origin_on_its_own_host(tmp_path
 
 
 @pytest.mark.parametrize("origin", ENTERPRISE_ORIGINS)
-def test_remedied_reads_the_forge_of_an_enterprise_origin_on_its_own_host(tmp_path: Path, origin: str) -> None:
-    forge = Forge(origin=origin, pr=json.dumps({"body": body("Tier: none"), "head": {"sha": SHA}}), threads=page([]))
-    assert go(tmp_path, forge, "remedied", "5") == (0, ["remedied"])
+def test_remedied_reads_the_forge_of_an_enterprise_origin_on_its_own_host(pulls: Pulls, origin: str) -> None:
+    forge = Forge(origin=origin, pr=pull(pulls, "Tier: none"), threads=page([]))
+    assert go(pulls.root, forge, "remedied", "5") == (0, ["remedied"])
     assert _hosts(forge) == {"ghe.example.com"}
 
 
@@ -1236,12 +1246,12 @@ def test_an_origin_git_cannot_give_is_could_not_tell_and_the_forge_is_not_asked(
 @pytest.mark.parametrize("origin", ENTERPRISE_ORIGINS)
 @pytest.mark.parametrize("read", ["pr", "threads"])
 def test_a_failed_read_from_an_enterprise_forge_is_could_not_tell_never_remedied(
-    tmp_path: Path, origin: str, read: str
+    pulls: Pulls, origin: str, read: str
 ) -> None:
     failed = (1, "", "gh: Bad Gateway (HTTP 502)")
-    answers = {"pr": json.dumps({"body": body("Tier: none"), "head": {"sha": SHA}}), "threads": page([]), read: failed}
+    answers = {"pr": pull(pulls, "Tier: none"), "threads": page([]), read: failed}
     forge = Forge(origin=origin, **answers)
-    code, out = go(tmp_path, forge, "remedied", "5")
+    code, out = go(pulls.root, forge, "remedied", "5")
     assert code == 2 and out[0].startswith("could not tell: ") and "remedied" not in out
 
 
@@ -1249,48 +1259,113 @@ def test_a_failed_read_from_an_enterprise_forge_is_could_not_tell_never_remedied
 TEMPLATE_COMMENT = "<!--\nWhich review runs: never delete this section.\n-->"
 
 
-def body(review: str | None) -> str:
+# The fixture's pull request template: four boxes, two of them the ones the tick checks read, and a comment whose
+# parenthesis is removed with the comment.
+TEMPLATE_TEXT = """## What changed
+
+---
+
+<!--
+A box left unticked has its reason on its line: "(not run: no CI for this repository)".
+-->
+
+- [ ] `make check` passes locally, **run unpiped**: the commit it names is this pull request's head, or *Verified*
+      says what changed since
+- [ ] New terms: every word this coins (a module, type) has its glossary row (or says None)
+- [ ] Review: `tools/review_policy.py tier` run, and `tools/review_policy.py remedied` passes
+- [ ] Every two-way-door decision is in *Decisions*, and there are no more than 8
+"""
+CHECKLIST = TEMPLATE_TEXT.split("---\n", 1)[1]
+FILLED = CHECKLIST.replace("- [ ] ", "- [x] ")
+
+
+@dataclass(frozen=True)
+class Pulls:
+    """The fixture repository and its commits, as full hashes: a base holding the template, and four heads on it."""
+
+    root: Path
+    base: str
+    docs: str  # a Markdown file changed: tier none
+    code: str  # a new tools/x.py of 250 lines: significant
+    bare: str  # the template deleted
+    boxless: str  # the template with its boxes taken out
+
+
+@pytest.fixture(scope="module")
+def pulls(tmp_path_factory: pytest.TempPathFactory) -> Pulls:
+    root = tmp_path_factory.mktemp("pulls")
+    git(root, "init", "-q", "-b", "main")
+    write(root, ".github/pull_request_template.md", TEMPLATE_TEXT)
+    write(root, "README.md", "# A repository\n")
+    base = commit_sha(root, "base")
+
+    def head(change: Callable[[], None]) -> str:
+        git(root, "checkout", "-q", "--detach", base)
+        change()
+        return commit_sha(root)
+
+    docs = head(lambda: write(root, "README.md", "# A repository\n\nMore words.\n"))
+    code = head(lambda: write(root, "tools/x.py", lines(250)))
+    bare = head(lambda: (root / ".github/pull_request_template.md").unlink())
+    boxless = head(lambda: write(root, ".github/pull_request_template.md", TEMPLATE_TEXT.split("- [ ]", 1)[0]))
+    return Pulls(root, base, docs, code, bare, boxless)
+
+
+def body(review: str | None, head: str = "", checklist: str | None = FILLED) -> str:
+    """A pull request's body: *Verified* naming ``head``, *Review* holding ``review``, and ``checklist`` below the
+    last rule (none when ``None``)."""
     text = "## What changed\n\nStuff.\n\n"
+    if head:
+        text += f"## Verified\n\n- `make check` at {head[:7]}: all stages passed.\n\n"
     if review is not None:
         text += f"## Review\n\n{review}\n\n"
-    return text + "## Not covered\n\nNothing.\n"
+    text += "## Not covered\n\nNothing.\n"
+    return text if checklist is None else f"{text}\n---\n\n{checklist}"
 
 
-def remedied(tmp_path: Path, review: str | None, *threads: str) -> tuple[int, list[str]]:
-    forge = Forge(pr=json.dumps({"body": body(review), "head": {"sha": SHA}}), threads=list(threads) or [page([])])
-    return go(tmp_path, forge, "remedied", "5")
+def pull(pulls: Pulls, review: str | None, head: str | None = None, **parts: object) -> str:
+    """The forge's answer for a pull request at ``head`` (the fixture's ``docs`` by default) on its base."""
+    at = pulls.docs if head is None else head
+    return json.dumps({"body": body(review, at, **parts), "head": {"sha": at}, "base": {"sha": pulls.base}})  # type: ignore[arg-type]
 
 
-def test_no_review_heading_is_no_tier(tmp_path: Path) -> None:
-    assert remedied(tmp_path, None) == (1, ["no tier: *Review* names no tier"])
+def remedied(
+    pulls: Pulls, review: str | None, *threads: str, head: str | None = None, **parts: object
+) -> tuple[int, list[str]]:
+    forge = Forge(pr=pull(pulls, review, head, **parts), threads=list(threads) or [page([])])
+    return go(pulls.root, forge, "remedied", "5")
+
+
+def test_no_review_heading_is_no_tier(pulls: Pulls) -> None:
+    assert remedied(pulls, None) == (1, ["no tier: *Review* names no tier"])
 
 
 @pytest.mark.parametrize("review", [TEMPLATE_COMMENT, f"{TEMPLATE_COMMENT}\nTier: big (x)"])
-def test_no_tier_line_or_a_word_that_is_not_a_tier_is_no_tier(tmp_path: Path, review: str) -> None:
-    assert remedied(tmp_path, review) == (1, ["no tier: *Review* names no tier"])
+def test_no_tier_line_or_a_word_that_is_not_a_tier_is_no_tier(pulls: Pulls, review: str) -> None:
+    assert remedied(pulls, review) == (1, ["no tier: *Review* names no tier"])
 
 
-def test_an_ordinary_tier_with_only_the_template_s_text_is_not_posted(tmp_path: Path) -> None:
+def test_an_ordinary_tier_with_only_the_template_s_text_is_not_posted(pulls: Pulls) -> None:
     review = f"{TEMPLATE_COMMENT}\nTier: ordinary (5 changed lines of code)\nReviewers: deliberate review\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: *Review* has no review in it"])
+    assert remedied(pulls, review) == (1, ["not posted: *Review* has no review in it"])
 
 
-def test_a_filled_review_is_remedied(tmp_path: Path) -> None:
+def test_a_filled_review_is_remedied(pulls: Pulls) -> None:
     review = (
         f"{TEMPLATE_COMMENT}\nTier: significant (a new tool: tools/x.py)\nReviewers: deliberate review\n\n"
         "| Metric | Score |\n| --- | --- |\n| Design | 8 |\n\n1. A finding: fixed in abc1234.\n"
     )
-    assert remedied(tmp_path, review, page([ANSWERED])) == (0, ["remedied"])
+    assert remedied(pulls, review, page([ANSWERED])) == (0, ["remedied"])
 
 
 @pytest.mark.parametrize("who", ["owed", "no AI review"])
-def test_an_owed_review_is_not_posted(tmp_path: Path, who: str) -> None:
+def test_an_owed_review_is_not_posted(pulls: Pulls, who: str) -> None:
     review = f"Tier: ordinary (5 changed lines of code)\nReviewers: {who}\n\nThe review comes later.\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+    assert remedied(pulls, review) == (1, ["not posted: the review is owed"])
 
 
-def test_the_none_tier_needs_nothing_more(tmp_path: Path) -> None:
-    assert remedied(tmp_path, "Tier: none (no code changed by hand)\nReviewers: no AI review") == (0, ["remedied"])
+def test_the_none_tier_needs_nothing_more(pulls: Pulls) -> None:
+    assert remedied(pulls, "Tier: none (no code changed by hand)\nReviewers: no AI review") == (0, ["remedied"])
 
 
 @pytest.mark.parametrize(
@@ -1302,94 +1377,92 @@ def test_the_none_tier_needs_nothing_more(tmp_path: Path) -> None:
         "Tier: ``none``",
     ],
 )
-def test_a_tier_written_in_code_is_read(tmp_path: Path, line: str) -> None:
+def test_a_tier_written_in_code_is_read(pulls: Pulls, line: str) -> None:
     # Issue 510: the template's comment shows the line in code, which invites a backticked tier.
-    assert remedied(tmp_path, f"{TEMPLATE_COMMENT}\n{line}\nReviewers: no AI review") == (0, ["remedied"])
+    assert remedied(pulls, f"{TEMPLATE_COMMENT}\n{line}\nReviewers: no AI review") == (0, ["remedied"])
 
 
-def test_a_backticked_ordinary_tier_is_still_held_to_a_posted_review(tmp_path: Path) -> None:
+def test_a_backticked_ordinary_tier_is_still_held_to_a_posted_review(pulls: Pulls) -> None:
     review = "`Tier: ordinary` (5 changed lines of code)\n`Reviewers:` deliberate review\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: *Review* has no review in it"])
+    assert remedied(pulls, review) == (1, ["not posted: *Review* has no review in it"])
 
 
 @pytest.mark.parametrize("who", ["Reviewers: `owed`", "Reviewers: `no AI review`", "`Reviewers: owed`"])
-def test_an_owed_review_in_code_is_not_posted(tmp_path: Path, who: str) -> None:
+def test_an_owed_review_in_code_is_not_posted(pulls: Pulls, who: str) -> None:
     # Before issue 510 a backticked "owed" was read as a reviewer's name, and the review counted as posted.
     review = f"Tier: ordinary (x)\n{who}\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+    assert remedied(pulls, review) == (1, ["not posted: the review is owed"])
 
 
-def test_a_reviewers_label_in_code_with_a_review_is_posted(tmp_path: Path) -> None:
+def test_a_reviewers_label_in_code_with_a_review_is_posted(pulls: Pulls) -> None:
     review = "`Tier: significant` (x)\n`Reviewers:` deliberate review\n\n"
     review += "| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
-    assert remedied(tmp_path, review) == (0, ["remedied"])
+    assert remedied(pulls, review) == (0, ["remedied"])
 
 
-def test_a_raised_label_in_code_is_not_a_review(tmp_path: Path) -> None:
+def test_a_raised_label_in_code_is_not_a_review(pulls: Pulls) -> None:
     review = "Tier: ordinary (x)\n`raised:` the owner asked\nReviewers: deliberate review\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: *Review* has no review in it"])
+    assert remedied(pulls, review) == (1, ["not posted: *Review* has no review in it"])
 
 
-def test_a_word_in_backticks_that_is_not_a_tier_is_still_no_tier(tmp_path: Path) -> None:
-    assert remedied(tmp_path, "Tier: `big` (x)") == (1, ["no tier: *Review* names no tier"])
+def test_a_word_in_backticks_that_is_not_a_tier_is_still_no_tier(pulls: Pulls) -> None:
+    assert remedied(pulls, "Tier: `big` (x)") == (1, ["no tier: *Review* names no tier"])
 
 
 @pytest.mark.parametrize(
     "line", ["Tier: **none** (no code changed by hand)", "**Tier:** none (x)", "**Tier: `none`**", "Tier: *none*"]
 )
-def test_a_tier_written_in_bold_is_read(tmp_path: Path, line: str) -> None:
+def test_a_tier_written_in_bold_is_read(pulls: Pulls, line: str) -> None:
     # Issue 515: emphasis, like code formatting, is read through.
-    assert remedied(tmp_path, f"{line}\nReviewers: no AI review") == (0, ["remedied"])
+    assert remedied(pulls, f"{line}\nReviewers: no AI review") == (0, ["remedied"])
 
 
-def test_a_bold_significant_tier_is_still_held_to_a_posted_review(tmp_path: Path) -> None:
+def test_a_bold_significant_tier_is_still_held_to_a_posted_review(pulls: Pulls) -> None:
     review = "Tier: **significant** (x)\n**Reviewers:** owed\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+    assert remedied(pulls, review) == (1, ["not posted: the review is owed"])
 
 
-def test_a_bold_reviewers_line_naming_a_reviewer_is_read_as_posted(tmp_path: Path) -> None:
+def test_a_bold_reviewers_line_naming_a_reviewer_is_read_as_posted(pulls: Pulls) -> None:
     table = "| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
     review = f"Tier: **ordinary** (x)\n**Reviewers:** deliberate review\n\n{table}"
-    assert remedied(tmp_path, review) == (0, ["remedied"])
+    assert remedied(pulls, review) == (0, ["remedied"])
 
 
-def test_a_word_in_bold_that_is_not_a_tier_is_still_no_tier(tmp_path: Path) -> None:
-    assert remedied(tmp_path, "Tier: **big** (x)") == (1, ["no tier: *Review* names no tier"])
+def test_a_word_in_bold_that_is_not_a_tier_is_still_no_tier(pulls: Pulls) -> None:
+    assert remedied(pulls, "Tier: **big** (x)") == (1, ["no tier: *Review* names no tier"])
 
 
-def test_a_thread_with_no_reply_is_named(tmp_path: Path) -> None:
-    assert remedied(tmp_path, "Tier: none (x)", page([ANSWERED, UNANSWERED])) == (
+def test_a_thread_with_no_reply_is_named(pulls: Pulls) -> None:
+    assert remedied(pulls, "Tier: none (x)", page([ANSWERED, UNANSWERED])) == (
         1,
         ["no reply: src/a.py:7 https://x/r1"],
     )
 
 
-def test_a_thread_replied_and_left_open_is_not_missing(tmp_path: Path) -> None:
+def test_a_thread_replied_and_left_open_is_not_missing(pulls: Pulls) -> None:
     left_open = {**ANSWERED, "isResolved": False}
-    assert remedied(tmp_path, "Tier: none (x)", page([left_open, *THREADS_487])) == (0, ["remedied"])
+    assert remedied(pulls, "Tier: none (x)", page([left_open, *THREADS_487])) == (0, ["remedied"])
 
 
-def test_every_page_of_threads_is_read_with_the_end_cursor_variable(tmp_path: Path) -> None:
+def test_every_page_of_threads_is_read_with_the_end_cursor_variable(pulls: Pulls) -> None:
     forge = Forge(
-        pr=json.dumps({"body": body("Tier: none (x)")}),
+        pr=pull(pulls, "Tier: none (x)"),
         threads=page([ANSWERED], more=True) + "\n" + page([UNANSWERED]),
     )
-    assert go(tmp_path, forge, "remedied", "5") == (1, ["no reply: src/a.py:7 https://x/r1"])
+    assert go(pulls.root, forge, "remedied", "5") == (1, ["no reply: src/a.py:7 https://x/r1"])
     (call,) = forge.sent("threads")
     assert "--paginate" in call and any("$endCursor" in a for a in call)
 
 
-def test_a_read_that_times_out_once_is_asked_again(tmp_path: Path) -> None:
-    forge = Forge(
-        pr=json.dumps({"body": body("Tier: none (x)")}), threads=[subprocess.TimeoutExpired("gh", 30), page([])]
-    )
-    assert go(tmp_path, forge, "remedied", "5") == (0, ["remedied"])
+def test_a_read_that_times_out_once_is_asked_again(pulls: Pulls) -> None:
+    forge = Forge(pr=pull(pulls, "Tier: none (x)"), threads=[subprocess.TimeoutExpired("gh", 30), page([])])
+    assert go(pulls.root, forge, "remedied", "5") == (0, ["remedied"])
     assert len(forge.sent("threads")) == 2
 
 
-def test_remedied_retries_a_read_once(tmp_path: Path) -> None:
-    forge = Forge(pr=json.dumps({"body": body("Tier: none (x)")}), threads=[(1, "", "gh: X (HTTP 502)"), page([])])
-    assert go(tmp_path, forge, "remedied", "5") == (0, ["remedied"])
+def test_remedied_retries_a_read_once(pulls: Pulls) -> None:
+    forge = Forge(pr=pull(pulls, "Tier: none (x)"), threads=[(1, "", "gh: X (HTTP 502)"), page([])])
+    assert go(pulls.root, forge, "remedied", "5") == (0, ["remedied"])
 
 
 @pytest.mark.parametrize(
@@ -1402,16 +1475,259 @@ def test_remedied_retries_a_read_once(tmp_path: Path) -> None:
         [json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": "x"}}}}})],
     ],
 )
-def test_remedied_could_not_tell_and_never_remedied(tmp_path: Path, threads: list) -> None:
-    forge = Forge(pr=json.dumps({"body": body("Tier: none (x)")}), threads=threads)
-    code, out = go(tmp_path, forge, "remedied", "5")
+def test_remedied_could_not_tell_and_never_remedied(pulls: Pulls, threads: list) -> None:
+    forge = Forge(pr=pull(pulls, "Tier: none (x)"), threads=threads)
+    code, out = go(pulls.root, forge, "remedied", "5")
     assert code == 2 and out[0].startswith("could not tell: ")
 
 
-def test_remedied_writes_nothing(tmp_path: Path) -> None:
-    forge = Forge(pr=json.dumps({"body": body("Tier: none (x)")}), threads=page([ANSWERED]))
-    go(tmp_path, forge, "remedied", "5")
+def test_remedied_writes_nothing(pulls: Pulls) -> None:
+    forge = Forge(pr=pull(pulls, "Tier: none (x)"), threads=page([ANSWERED]))
+    go(pulls.root, forge, "remedied", "5")
     assert not any(a in ("POST", "-X", "--method") for c in forge.calls for a in c)
+
+
+# --------------------------------------------------------------------------- remedied: the tier at the head
+def test_a_tier_lower_than_the_head_s_is_low_tier(pulls: Pulls) -> None:
+    reason = "250 changed lines of code outside tests; a new tool: tools/x.py"
+    low = f"low tier: *Review* says none; at the head, {pulls.code[:7]}, it is significant: {reason}"
+    assert remedied(pulls, "Tier: none (x)", head=pulls.code) == (1, [low])
+
+
+def test_a_higher_tier_named_is_not_a_finding(pulls: Pulls) -> None:
+    review = "Tier: ordinary (x)\nReviewers: deliberate review\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    assert remedied(pulls, review) == (0, ["remedied"])
+
+
+def test_none_named_where_none_is_worked_out_passes(pulls: Pulls) -> None:
+    assert remedied(pulls, "Tier: none (no code changed by hand)") == (0, ["remedied"])
+
+
+def test_a_commit_not_in_the_clone_is_could_not_tell(pulls: Pulls) -> None:
+    missing = "d" * 40
+    code, out = remedied(pulls, "Tier: none (x)", head=missing)
+    assert (code, out) == (2, [f"could not tell: {missing} is not in this clone; fetch it"])
+
+
+def test_a_base_not_in_the_clone_is_could_not_tell(pulls: Pulls) -> None:
+    missing = "e" * 40
+    pr = json.dumps({"body": body(NONE, pulls.docs), "head": {"sha": pulls.docs}, "base": {"sha": missing}})
+    code, out = go(pulls.root, Forge(pr=pr, threads=page([])), "remedied", "5")
+    assert (code, out) == (2, [f"could not tell: {missing} is not in this clone; fetch it"])
+
+
+def test_a_commit_lookup_git_fails_is_could_not_tell_never_fetch_it(pulls: Pulls) -> None:
+    def broken_lookup(argv: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
+        if "--quiet" in argv:
+            return subprocess.CompletedProcess(argv, 128, b"", b"fatal: not a git repository")
+        return rp.run_ended(argv, **kw)  # type: ignore[arg-type]
+
+    forge = Forge(pr=pull(pulls, NONE), threads=page([]), git=broken_lookup)
+    code, out = go(pulls.root, forge, "remedied", "5")
+    assert code == 2 and len(out) == 1
+    assert out[0].startswith(f"could not tell: git could not read the commit {pulls.docs}")
+    assert "fetch it" not in out[0]
+
+
+@pytest.mark.parametrize("pr", [{"head": {"sha": SHA}}, {"head": {"sha": "abc"}, "base": {"sha": SHA}}, {}])
+def test_a_pull_request_with_no_base_is_could_not_tell(pulls: Pulls, pr: dict) -> None:
+    forge = Forge(pr=json.dumps({"body": body("Tier: none (x)", SHA), **pr}), threads=page([]))
+    code, out = go(pulls.root, forge, "remedied", "5")
+    assert (code, out) == (2, ["could not tell: the pull request's head or base is not a commit hash"])
+
+
+# --------------------------------------------------------------------------- remedied: the checklist
+NONE = "Tier: none (x)"
+SHIPPED = ROOT / ".github" / "pull_request_template.md"
+
+
+def answer(pulls: Pulls, text: str, head: str | None = None) -> tuple[int, list[str]]:
+    """``remedied`` on a body written out in full."""
+    at = pulls.docs if head is None else head
+    forge = Forge(pr=json.dumps({"body": text, "head": {"sha": at}, "base": {"sha": pulls.base}}), threads=page([]))
+    return go(pulls.root, forge, "remedied", "5")
+
+
+def test_a_description_with_every_box_ticked_is_remedied(pulls: Pulls) -> None:
+    assert remedied(pulls, NONE) == (0, ["remedied"])
+
+
+def test_a_description_with_no_box_is_no_checklist(pulls: Pulls) -> None:
+    line = "no checklist: the description has none of the 4 boxes of .github/pull_request_template.md"
+    assert remedied(pulls, NONE, checklist=None) == (1, [line])
+
+
+def test_a_box_deleted_is_no_box(pulls: Pulls) -> None:
+    left = "".join(line for line in FILLED.splitlines(keepends=True) if "New terms" not in line)
+    assert remedied(pulls, NONE, checklist=left) == (1, ["no box: New terms"])
+
+
+def test_a_box_unticked_with_no_reason_is_unticked(pulls: Pulls) -> None:
+    checklist = FILLED.replace("- [x] New terms", "- [ ] New terms")
+    assert remedied(pulls, NONE, checklist=checklist) == (1, ["unticked: New terms"])
+
+
+@pytest.mark.parametrize(
+    "change",
+    [("glossary row (or says None)", "glossary row (or says None) ()"), ("(or says None)", "(Or Says None)")],
+    ids=["empty", "the-template-s-own-in-another-case"],
+)
+def test_an_empty_or_recased_parenthesis_is_no_reason(pulls: Pulls, change: tuple[str, str]) -> None:
+    checklist = FILLED.replace("- [x] New terms", "- [ ] New terms").replace(*change)
+    assert remedied(pulls, NONE, checklist=checklist) == (1, ["unticked: New terms"])
+
+
+def test_the_two_tick_labels_are_labels_of_the_shipped_template() -> None:
+    labels = {box.label for box in rp._boxes(SHIPPED.read_text(encoding="utf-8"))}
+    assert {rp.GATE_LABEL, rp.DECISIONS_LABEL} <= labels  # exact: _tick_findings compares them so
+
+
+@pytest.mark.parametrize(
+    "reason", ["(not done: next)", "(not run: no CI)", "(round 4 failed; the owner reviews at merge)"]
+)
+def test_a_reason_in_any_wording_passes(pulls: Pulls, reason: str) -> None:
+    review = "Review: `tools/review_policy.py tier` run, and `tools/review_policy.py remedied` passes"
+    checklist = FILLED.replace(f"- [x] {review}", f"- [ ] {review} {reason}")
+    assert remedied(pulls, NONE, checklist=checklist) == (0, ["remedied"])
+
+
+@pytest.mark.parametrize("template", [TEMPLATE_TEXT, SHIPPED.read_text(encoding="utf-8")], ids=["fixture", "shipped"])
+def test_the_template_s_own_parentheses_are_not_a_reason(template: str) -> None:
+    boxes = rp._boxes(template)
+    checklist = template.split("\n---\n")[-1].replace("- [ ] ", "- [x] ").replace("- [x] New terms", "- [ ] New terms")
+    assert rp._checklist_findings(f"## What changed\n\n---\n{checklist}", boxes) == ["unticked: New terms"]
+
+
+def test_a_reason_after_the_label_still_matches(pulls: Pulls) -> None:
+    checklist = FILLED.replace("- [x] New terms:", "- [ ] New terms (not done: nothing coined):")
+    assert remedied(pulls, NONE, checklist=checklist) == (0, ["remedied"])
+
+
+def test_a_reason_inside_the_label_is_no_box(pulls: Pulls) -> None:
+    checklist = FILLED.replace("- [x] New terms:", "- [ ] New (not done: nothing coined) terms:")
+    assert remedied(pulls, NONE, checklist=checklist) == (1, ["no box: New terms"])
+
+
+def test_boxes_above_the_last_rule_are_not_the_checklist(pulls: Pulls) -> None:
+    left = "".join(line for line in FILLED.splitlines(keepends=True) if "- [x] Review:" not in line)
+    text = body(NONE, pulls.docs, checklist=left).replace("Stuff.\n", "Stuff.\n\n- [x] Review the plan\n", 1)
+    assert answer(pulls, text) == (1, ["no box: Review"])
+
+
+@pytest.mark.parametrize("which", ["bare", "boxless"])
+def test_no_template_or_a_template_with_no_box_is_no_checklist_finding(pulls: Pulls, which: str) -> None:
+    assert remedied(pulls, NONE, head=getattr(pulls, which), checklist=None) == (0, ["remedied"])
+
+
+@pytest.mark.parametrize(
+    ("verb", "path", "answer", "said"),
+    [
+        ("cat-file", None, (128, b""), "git could not read .github/pull_request_template.md"),
+        (
+            "ls-tree",
+            ".github/pull_request_template.md",
+            (128, b""),
+            "git could not read .github/pull_request_template.md",
+        ),
+        ("ls-tree", ".github", (128, b""), "git could not read .github at"),
+        (
+            "ls-tree",
+            ".github/pull_request_template.md",
+            (0, b"truncated"),
+            "git's ls-tree of .github/pull_request_template.md",
+        ),
+        ("ls-tree", ".github/pull_request_template.md", (0, b"100644 blob nothex\tx\0"), "git's ls-tree of"),
+    ],
+    ids=["cat-file-fails", "ls-tree-fails", "folder-ls-tree-fails", "ls-tree-truncated", "ls-tree-not-a-hash"],
+)
+def test_a_template_git_cannot_read_is_could_not_tell(
+    pulls: Pulls, verb: str, path: str | None, answer: tuple[int, bytes], said: str
+) -> None:
+    def twisted(argv: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
+        if verb in argv and (path is None or argv[-1] == path):
+            return subprocess.CompletedProcess(argv, answer[0], answer[1], b"fatal: broken")
+        return rp.run_ended(argv, **kw)  # type: ignore[arg-type]
+
+    posted = (
+        "Tier: significant (x)\nReviewers: deliberate review\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    )
+    forge = Forge(pr=pull(pulls, posted), threads=page([]), git=twisted)
+    code, out = go(pulls.root, forge, "remedied", "5")
+    assert code == 2 and len(out) == 1 and out[0].startswith(f"could not tell: {said}")
+
+
+@pytest.mark.parametrize("link", [".github/pull_request_template.md", ".github"], ids=["template", "folder"])
+def test_a_template_through_a_symbolic_link_is_could_not_tell(tmp_path: Path, link: str) -> None:
+    root = tmp_path / "linked"
+    root.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    write(root, "docs/pull_request_template.md", TEMPLATE_TEXT)
+    base = commit_sha(root, "base")
+    target = tmp_path / "target"
+    target.write_bytes(b"docs" if link == ".github" else b"../docs/pull_request_template.md")
+    blob = git(root, "hash-object", "-w", "--", str(target))
+    # the link is made in the index, so the test needs no right to make one on disk
+    git(root, "update-index", "--add", "--cacheinfo", f"120000,{blob},{link}")
+    git(root, "commit", "-q", "-m", "link")
+    head = git(root, "rev-parse", "HEAD")
+    pr = json.dumps({"body": body(NONE, head), "head": {"sha": head}, "base": {"sha": base}})
+    code, out = go(root, Forge(pr=pr, threads=page([])), "remedied", "5")
+    assert (code, out) == (2, [f"could not tell: {link} at {head[:12]} is a symbolic link"])
+
+
+def test_a_template_that_is_not_utf8_is_could_not_tell(pulls: Pulls) -> None:
+    def latin1_blobs(argv: list[str], **kw: object) -> subprocess.CompletedProcess[bytes]:
+        if "cat-file" in argv:
+            return subprocess.CompletedProcess(argv, 0, b"- [ ] caf\xe9 is not UTF-8\n", b"")
+        return rp.run_ended(argv, **kw)  # type: ignore[arg-type]
+
+    posted = (
+        "Tier: significant (x)\nReviewers: deliberate review\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
+    )
+    forge = Forge(pr=pull(pulls, posted), threads=page([]), git=latin1_blobs)
+    code, out = go(pulls.root, forge, "remedied", "5")
+    assert (code, out[0]) == (
+        2,
+        f"could not tell: .github/pull_request_template.md at {pulls.docs[:12]} is not UTF-8 text",
+    )
+
+
+# --------------------------------------------------------------------------- remedied: the two tick checks
+DECISIONS_HEAD = "## Decisions\n\n| Decision | Alternative | Why | Reverse cost |\n| --- | --- | --- | --- |\n"
+
+
+def decided(text: str, rows: int, blank: bool = False) -> str:
+    """``text`` with a *Decisions* table of ``rows`` rows, and a row of blank cells when ``blank``."""
+    table = DECISIONS_HEAD + "".join(f"| d{i} | a | w | c |\n" for i in range(rows)) + ("| | | | |\n" if blank else "")
+    return text.replace("## Not covered", f"{table}\n## Not covered", 1)
+
+
+def test_a_ticked_gate_box_with_verified_not_naming_the_head_is_stale_gate(pulls: Pulls) -> None:
+    line = f"stale gate: *Verified* does not name the head, {pulls.docs[:7]}"
+    assert answer(pulls, body(NONE, pulls.base)) == (1, [line])
+
+
+def test_verified_naming_the_head_on_any_line_passes(pulls: Pulls) -> None:
+    text = body(NONE, pulls.base).replace(
+        "all stages passed.\n", f"all stages passed.\n- The head, {pulls.docs[:7]}, adds a record only.\n", 1
+    )
+    assert answer(pulls, text) == (0, ["remedied"])
+
+
+def test_an_unticked_gate_box_with_a_reason_is_not_checked(pulls: Pulls) -> None:
+    checklist = FILLED.replace(
+        "- [x] `make check` passes locally,", "- [ ] `make check` passes locally (not run: none),"
+    )
+    assert answer(pulls, body(NONE, "", checklist)) == (0, ["remedied"])
+
+
+def test_nine_decisions_is_too_many(pulls: Pulls) -> None:
+    text = decided(body(NONE, pulls.docs), 9)
+    assert answer(pulls, text) == (1, ["too many decisions: *Decisions* has 9 rows, more than 8"])
+
+
+def test_eight_decisions_and_a_blank_row_pass(pulls: Pulls) -> None:
+    assert answer(pulls, decided(body(NONE, pulls.docs), 8, blank=True)) == (0, ["remedied"])
 
 
 # --------------------------------------------------------------------------- the deliberate review's findings
@@ -1492,9 +1808,9 @@ def test_an_update_with_no_manifest_sets_nothing_aside_by_rule_5(made: Path) -> 
     assert tier(made) == (0, f"ordinary: {5 + MANIFEST.count(chr(10))} changed lines of code")
 
 
-def test_an_empty_answer_is_could_not_tell_never_remedied(tmp_path: Path) -> None:
-    forge = Forge(pr=json.dumps({"body": body("Tier: none (x)")}), threads=[""])
-    code, out = go(tmp_path, forge, "remedied", "5")
+def test_an_empty_answer_is_could_not_tell_never_remedied(pulls: Pulls) -> None:
+    forge = Forge(pr=pull(pulls, "Tier: none (x)"), threads=[""])
+    code, out = go(pulls.root, forge, "remedied", "5")
     assert code == 2 and out[0].startswith("could not tell: ")
 
 
@@ -1505,32 +1821,32 @@ def test_an_empty_answer_to_request_is_could_not_tell_and_nothing_is_asked(tmp_p
     assert code == 2 and out[0].startswith("could not tell: ") and not forge.sent("post")
 
 
-def test_a_body_that_is_not_text_is_could_not_tell(tmp_path: Path) -> None:
+def test_a_body_that_is_not_text_is_could_not_tell(pulls: Pulls) -> None:
     forge = Forge(pr=json.dumps({"body": 5, "head": {"sha": SHA}}), threads=page([]))
-    code, out = go(tmp_path, forge, "remedied", "5")
+    code, out = go(pulls.root, forge, "remedied", "5")
     assert code == 2 and out[0].startswith("could not tell: ")
 
 
-def test_a_thread_with_no_comment_count_is_could_not_tell(tmp_path: Path) -> None:
+def test_a_thread_with_no_comment_count_is_could_not_tell(pulls: Pulls) -> None:
     thread = {"path": "src/a.py", "line": 7, "comments": {"nodes": []}}
-    code, out = remedied(tmp_path, "Tier: none (x)", page([thread]))
+    code, out = remedied(pulls, "Tier: none (x)", page([thread]))
     assert code == 2 and out[0].startswith("could not tell: ")
 
 
 @pytest.mark.parametrize("who", ["owed (the deliberate review runs next)", "Owed", "No AI review", "OWED."])
-def test_an_owed_review_however_written_is_not_posted(tmp_path: Path, who: str) -> None:
+def test_an_owed_review_however_written_is_not_posted(pulls: Pulls, who: str) -> None:
     review = f"Tier: ordinary (5 changed lines of code)\nReviewers: {who}\n\nThe review comes later.\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+    assert remedied(pulls, review) == (1, ["not posted: the review is owed"])
 
 
-def test_an_ordinary_review_with_no_reviewers_line_is_owed(tmp_path: Path) -> None:
+def test_an_ordinary_review_with_no_reviewers_line_is_owed(pulls: Pulls) -> None:
     review = "Tier: ordinary (5 changed lines of code)\n\n| Metric | Score |\n| --- | --- |\n| Design | 8 |\n"
-    assert remedied(tmp_path, review) == (1, ["not posted: the review is owed"])
+    assert remedied(pulls, review) == (1, ["not posted: the review is owed"])
 
 
-def test_what_the_forge_says_is_printed_without_control_characters(tmp_path: Path) -> None:
+def test_what_the_forge_says_is_printed_without_control_characters(pulls: Pulls) -> None:
     thread = {**UNANSWERED, "path": "src/\x1b[2Ja.py"}
-    code, out = remedied(tmp_path, "Tier: none (x)", page([thread]))
+    code, out = remedied(pulls, "Tier: none (x)", page([thread]))
     assert code == 1 and "\x1b" not in out[0] and out[0].startswith("no reply: src/")
 
 

@@ -75,8 +75,8 @@ import log_setup
 import ticket_schema as ts
 
 _MODULE_NAME = "tools.render_board"
-__version__ = "0.5.2"
-__updated__ = "2026-12-07"
+__version__ = "0.5.4"
+__updated__ = "2026-12-16"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -130,7 +130,7 @@ def _configuration(base: Path) -> tuple[fc.DocsConfig, ts.TicketSchema, tuple[fc
         return fc.DocsConfig(), ts.TicketSchema(), ()
     try:
         config = fc.load_framework(path)
-        schema = cd.load_ticket_schema(path).active(config.modules)
+        schema = cd.load_ticket_schema(path, config.modules, config.people)
     except fc.ConfigError as e:
         raise BoardError(f"cannot read {path}: {e}") from e
     docs = config.docs
@@ -152,15 +152,15 @@ def _unreadable(rel: str, problem: str, parent: str | None = None) -> Rendered:
 
 
 def _read_ticket(
-    directory: Path, name: str, rel: str, schema: ts.TicketSchema, scheme: ts.ChildIds | None = None
+    base: Path, directory: Path, name: str, rel: str, schema: ts.TicketSchema, scheme: ts.ChildIds | None = None
 ) -> tuple[Rendered, str | None]:
-    """One ticket file, parsed with the problems the rules found; one that cannot be read is a ticket with that problem
-    and no text."""
+    """One ticket file, parsed with the problems the rules found, at its own ``conflict-marker-size``
+    (``check_docs.ticket_marker_size``); one that cannot be read is a ticket with that problem and no text."""
     try:
         text = (directory / name).read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError) as e:
         return _unreadable(rel, f"cannot be read: {type(e).__name__}: {e}"), None
-    ticket = cd.parse_ticket(rel, text, schema.field_names)
+    ticket = cd.parse_ticket(rel, text, schema.field_names, marker_size=cd.ticket_marker_size(base, rel, text))
     return Rendered(ticket, tuple(cd.ticket_problems(ticket, set(), schema.field_names, scheme))), text
 
 
@@ -184,7 +184,7 @@ def _children(
         if not cd.is_child_name(name, scheme) or not (folder / name).is_file():
             continue
         rel = posixpath.join(rel_folder, name)
-        child, _ = _read_ticket(folder, name, rel, schema, scheme)
+        child, _ = _read_ticket(base, folder, name, rel, schema, scheme)
         found.append(Rendered(child.ticket, child.problems, parent.ticket.id))
     return found
 
@@ -205,7 +205,7 @@ def read_tickets(base: Path, docs: fc.DocsConfig, schema: ts.TicketSchema | None
     for name in names:
         if cd.ticket_file_name(name) is None:
             continue
-        rendered, text = _read_ticket(directory, name, posixpath.join(docs.board_dir, name), schema)
+        rendered, text = _read_ticket(base, directory, name, posixpath.join(docs.board_dir, name), schema)
         tickets.append(rendered)
         tickets += _children(base, docs, schema, rendered, text)
     _LOGGER.info(f"read {len(names)} entries in {directory}: {len(tickets)} ticket file(s), children included")

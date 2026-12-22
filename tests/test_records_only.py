@@ -546,11 +546,40 @@ def test_the_real_runner_stops_at_its_limit_and_ends_the_whole_tree(
 
 
 # --------------------------------------------------------------------------- the automated review's cases
-@pytest.mark.parametrize("name", ["Docs/journal/NOTES.MD", "Docs/journal/notes.Md"])
-def test_a_suffix_the_docs_check_does_not_read_is_not_a_record(name: str) -> None:
-    # check_docs reads files ending in .md, in lower case: one it passes over has no check that judges it
+@pytest.mark.parametrize(
+    "name", ["Docs/journal/NOTES.MD", "Docs/journal/notes.Md", "Docs/plan/a.b.mD", "Docs/journal/.MD"]
+)
+def test_a_suffix_in_any_case_is_a_record_since_the_docs_check_reads_it(name: str) -> None:
+    # check_docs reads a file ending in .md in any case, so the docs check judges this one as it judges a.md
+    assert decide(raw("M", name)) == ro.Verdict(True, 1, "")
+    assert decide(added(name)) == ro.Verdict(True, 1, "")
+
+
+@pytest.mark.parametrize("name", ["Docs/journal/notes.MD.txt", "Docs/journal/notes.mdx", "Docs/plan/a.MD5"])
+def test_a_name_that_only_holds_md_in_another_case_is_not_a_record(name: str) -> None:
     verdict = decide(raw("M", name))
     assert verdict.records_only is False and "is not a .md file" in verdict.reason
+
+
+def test_real_git_a_record_added_with_an_upper_case_suffix_is_records_only(repo: Path, monkeypatch, capsys) -> None:
+    write(repo, "Docs/journal/NOTES.MD", "notes\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a record")
+    assert verdict_of(repo, monkeypatch, capsys) == "records only: true (1 path)\n"
+
+
+def test_real_git_a_case_only_rename_of_a_record_runs_the_suite(repo: Path, monkeypatch, capsys) -> None:
+    # readme.md to README.MD: on a case-insensitive disk (Windows) git mv renames in place, and git records a rename
+    write(repo, "Docs/journal/readme.md", "notes\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "a record")
+    git(repo, "switch", "-q", "main")
+    git(repo, "merge", "-q", "--ff-only", "work")
+    git(repo, "switch", "-q", "work")
+    git(repo, "mv", "Docs/journal/readme.md", "Docs/journal/README.MD")
+    git(repo, "commit", "-q", "-m", "renamed in case only")
+    assert git(repo, "ls-files", "Docs/journal") == "Docs/journal/README.MD\nDocs/journal/a.md"
+    assert verdict_of(repo, monkeypatch, capsys) == "records only: false: 'Docs/journal/README.MD' is renamed\n"
 
 
 class GitInTurn:
