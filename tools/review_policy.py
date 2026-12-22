@@ -18,13 +18,18 @@ Three commands, each printing one line per outcome:
   A forge write, as opening a pull request is. Nothing waits for the review. A forge with no automated review
   to ask (a 404 from the request) is could-not-tell, never a pass.
 * ``remedied NUMBER``: whether the review is posted and remedied, as far as the forge shows it: *Review* in the
-  pull request's body names its tier and, for ``ordinary`` and ``significant``, holds a review; every review thread
-  has a reply. Whether a finding was answered well is the merge's. It changes nothing.
+  pull request's body names its tier and, for ``ordinary`` and ``significant``, holds a review; that tier is not
+  below the one worked out at the pull request's head; the description's checklist has every box of
+  ``.github/pull_request_template.md`` at the head, each ticked or with a reason in parentheses; a ticked ``make check``
+  box has *Verified* naming the head, and a ticked *Decisions* box at most eight rows; every review thread has a
+  reply. A head or base not in the clone is could not tell: nothing is fetched. Whether a finding was answered
+  well, or a ticked box is true, is the merge's. It changes nothing.
 
 ``request`` and ``remedied`` read the forge through ``gh`` on the host ``origin`` names, github.com or an enterprise
 server, always with ``--hostname``, which outranks ``GH_HOST`` (issue 565).
 
-The spec is ``Docs/superpowers/specs/an-ai-review-is-asked-for-by-tier.md`` in the template. Run standalone (exit
+The specs are ``Docs/superpowers/specs/an-ai-review-is-asked-for-by-tier.md`` and, for what ``remedied`` reads
+at the head, ``Docs/superpowers/specs/remedied-reads-the-checklist.md``, in the template. Run standalone (exit
 code 0 an answer, 1 something to do first or something missing, 2 could not tell)::
 
     uv run python tools/review_policy.py tier [--base REF] [-v] [--root PATH]
@@ -59,8 +64,8 @@ import sync_adapters as sa
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.review_policy"
-__version__ = "0.1.0"
-__updated__ = "2026-12-11"
+__version__ = "0.2.0"
+__updated__ = "2026-12-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -69,6 +74,8 @@ TIMEOUT = 30
 #: Changed lines of code, after what is set aside, that make a pull request ``significant``.
 SIGNIFICANT_LINES = 200
 TIERS = ("none", "ordinary", "significant")
+# the characters of a commit hash that name it in a finding and in *Verified*
+SHORT = 7
 
 # The forge's own facts. The managed documents say "the automated review"; its names live here and in the
 # compatibility matrix, which the ``neutral`` check exempts.
@@ -92,6 +99,17 @@ _RELEASE_RE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 _STATUS_RE = re.compile(r"^HTTP/\S+ (\d{3})")
 _COMMENT_RE = re.compile(r"<!--.*?(?:-->|\Z)", re.S)
 _TIER_RE = re.compile(r"Tier:\s*(\S+)")
+_BOX_RE = re.compile(r"- \[([ xX])\] (.*)")
+_LABEL_END_RE = re.compile(r",|:| \(")
+_PAREN_RE = re.compile(r"\([^()]*[^()\s][^()]*\)")
+# the pull request template whose checklist remedied reads, at the pull request's head
+TEMPLATE_PATH = ".github/pull_request_template.md"
+# the mode ``ls-tree`` prints first for a symbolic link
+LINK_MODE = b"120000 "
+# the labels of the two boxes whose ticks remedied checks against the description
+GATE_LABEL = "make check passes locally"
+DECISIONS_LABEL = "Every two-way-door decision is in Decisions"
+MOST_DECISIONS = 8
 
 #: Tables whose change is a dependency bump, not code (rule 4).
 DEPENDENCY_KEYS = (
@@ -271,13 +289,19 @@ class Commits:
         self._read: dict[tuple[str, str], bytes | None] = {}
 
     def bytes_at(self, commit: str, path: str) -> bytes | None:
-        """The blob at ``path`` in ``commit``; ``None`` when there is no blob there (absent, or a submodule)."""
+        """The blob at ``path`` in ``commit``; ``None`` when there is no blob there (absent, or a submodule).
+
+        An entry that is not ``<mode> <type> <hash>`` and a tab is could not tell, never an absence (issue 522).
+        """
         key = (commit, path)
         if key not in self._read:
             listed = _git(self.run, self.root, f"{path} at {commit[:12]}", "ls-tree", "-z", commit, "--", path).stdout
             entry = listed.split(b"\0")[0]
-            meta = entry.split(b"\t", 1)[0].split()
-            if len(meta) != 3 or meta[1] != b"blob":
+            fields, tab, _ = entry.partition(b"\t")
+            meta = fields.split()
+            if entry and (not tab or len(meta) != 3 or not _HEX_RE.fullmatch(meta[2].decode("ascii", "replace"))):
+                raise _unsure(f"git's ls-tree of {path} at {commit[:12]} is not of the shape asked for: {entry[:60]!r}")
+            if not entry or meta[1] != b"blob":
                 self._read[key] = None
             else:
                 sha = meta[2].decode()
@@ -583,6 +607,14 @@ def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], 
         warning = uncommitted(run, root)
         if warning is not None:
             warn(warning)
+    name, reason = worked_out(run, root, mb, head)
+    say(f"{name}: {reason}")
+    return 0
+
+
+def worked_out(run: Runner, root: Path, base: str, head: str) -> tuple[str, str]:
+    """The tier and its reason for ``head`` against its merge base with ``base``, both full hashes."""
+    mb, head = commits(run, root, None, {"BASE": base, "HEAD": head})
     at = Commits(run, root, mb, head)
     found = changes(run, root, mb, head)
     ctx = context(at)
@@ -592,9 +624,7 @@ def tier(run: Runner, root: Path, base: str | None, environ: Mapping[str, str], 
         _LOGGER.info(f"{change.path}: {why or 'counted'} ({change.added} and {change.deleted})")
         if why is None:
             kept.append(change)
-    name, reason = decide(kept)
-    say(f"{name}: {reason}")
-    return 0
+    return decide(kept)
 
 
 # -------------------------------------------------------------------------
@@ -775,27 +805,44 @@ THREADS_QUERY = (
 )
 
 
-def _review_section(text: str) -> str | None:
-    """*Review* in a pull request's body, its HTML comments removed; ``None`` when it has no such heading."""
+def _section(text: str, name: str) -> str | None:
+    """The section ``## <name>`` of a pull request's body, to the next level-two heading, its HTML comments
+    removed; ``None`` when it has no such heading."""
     found, kept = False, []
     for line in text.replace("\r\n", "\n").split("\n"):
         if found and line.startswith("## "):
             break
         if found:
             kept.append(line)
-        elif line.rstrip() == "## Review":
+        elif line.rstrip() == f"## {name}":
             found = True
     return _COMMENT_RE.sub("", "\n".join(kept)) if found else None
 
 
-def _review_findings(text: str) -> list[str]:
-    section = _review_section(text)
-    # Code formatting and emphasis are read through (issues 510, 515): the template shows the Tier: line in code.
-    plain = (line.replace("`", "").replace("*", "").strip() for line in (section or "").split("\n"))
-    lines = [line for line in plain if line]
+def _review_section(text: str) -> str | None:
+    """*Review* in a pull request's body, its HTML comments removed; ``None`` when it has no such heading."""
+    return _section(text, "Review")
+
+
+def _review_lines(text: str) -> list[str]:
+    """*Review*'s lines that are not blank, code formatting and emphasis read through (issues 510, 515): the
+    template shows the Tier: line in code."""
+    plain = (line.replace("`", "").replace("*", "").strip() for line in (_review_section(text) or "").split("\n"))
+    return [line for line in plain if line]
+
+
+def _named_tier(text: str) -> str | None:
+    """The tier *Review*'s first line names, or ``None`` when it names none."""
+    lines = _review_lines(text)
     match = _TIER_RE.match(lines[0]) if lines else None
     name = match.group(1).strip(".,;:") if match else None
-    if name not in TIERS:
+    return name if name in TIERS else None
+
+
+def _review_findings(text: str) -> list[str]:
+    lines = _review_lines(text)
+    name = _named_tier(text)
+    if name is None:
         return ["no tier: *Review* names no tier"]
     if name == "none":
         return []
@@ -824,13 +871,162 @@ def _threads(run: Runner, origin: Origin, number: int) -> list[dict[str, Any]]:
     return found
 
 
+@dataclass(frozen=True)
+class Box:
+    """A checklist box: its label (its text up to the first ``,``, ``:`` or `` (``), its text and whether it is
+    ticked."""
+
+    label: str
+    text: str
+    ticked: bool
+
+
+def _boxes(text: str) -> list[Box]:
+    """The boxes in ``text``, its HTML comments removed: a line starting ``- [ ] ``, ``- [x] `` or ``- [X] ``, with
+    each following line that is indented and not blank. The text is those lines after the ``- [ ] ``, joined by one
+    space, backticks and asterisks removed and white space made one."""
+    lines = _COMMENT_RE.sub("", text.replace("\r\n", "\n")).split("\n")
+    found: list[Box] = []
+    for i, line in enumerate(lines):
+        match = _BOX_RE.match(line)
+        if not match:
+            continue
+        parts = [match.group(2)]
+        for following in lines[i + 1 :]:
+            if not following.strip() or not following[0].isspace():
+                break
+            parts.append(following)
+        joined = " ".join(" ".join(parts).replace("`", "").replace("*", "").split())
+        found.append(Box(_LABEL_END_RE.split(joined, 1)[0].strip(), joined, match.group(1) != " "))
+    return found
+
+
+def _template(run: Runner, root: Path, head: str) -> list[Box] | None:
+    """The boxes of the pull request template at ``head``; ``None`` when there is none there, or it has no box.
+
+    A symbolic link at the template's path, or at its folder, is could not tell: read as a blob it is the link's
+    text, and through a linked folder ``ls-tree`` lists nothing, so either would pass as no template.
+    """
+    for path in (TEMPLATE_PATH.rsplit("/", 1)[0], TEMPLATE_PATH):
+        listed = _git(run, root, f"{path} at {head[:12]}", "ls-tree", "-z", head, "--", path).stdout
+        if listed.startswith(LINK_MODE):
+            raise _unsure(f"{path} at {head[:12]} is a symbolic link")
+    raw = Commits(run, root, head, head).bytes_at(head, TEMPLATE_PATH)
+    if raw is None:
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise _unsure(f"{TEMPLATE_PATH} at {head[:12]} is not UTF-8 text") from e
+    return _boxes(text) or None
+
+
+def _checklist(body: str) -> str:
+    """The part of ``body`` the checklist is read from: after its last line that is exactly ``---``, or all of it."""
+    lines = _COMMENT_RE.sub("", body).split("\n")
+    rules = [i for i, line in enumerate(lines) if line.rstrip() == "---"]
+    return "\n".join(lines[rules[-1] + 1 :]) if rules else "\n".join(lines)
+
+
+def _has_reason(box: Box, template: Box) -> bool:
+    """Whether ``box``'s text holds a parenthesis, in any wording, once each of ``template``'s own is set aside.
+
+    Case is folded first, so the template's own parenthesis written in another case is still its own; an empty
+    parenthesis, ``()``, is no reason.
+    """
+    left = box.text.casefold()
+    for own in _PAREN_RE.findall(template.text.casefold()):
+        left = left.replace(own, "", 1)
+    return _PAREN_RE.search(left) is not None
+
+
+def _matched(body: str, template: list[Box]) -> dict[int, Box]:
+    """Each template box's description box, by the template box's index: a description box is the first template
+    box whose label its text starts with, case folded, and each template box takes its first match."""
+    found: dict[int, Box] = {}
+    for box in _boxes(_checklist(body)):
+        text = box.text.casefold()
+        for i, own in enumerate(template):
+            if own.label and text.startswith(own.label.casefold()):
+                found.setdefault(i, box)
+                break
+    return found
+
+
+def _checklist_findings(body: str, template: list[Box]) -> list[str]:
+    """``no checklist``, or each template box missing (``no box``) and each left unticked with no reason
+    (``unticked``)."""
+    found = _matched(body, template)
+    if not found:
+        return [f"no checklist: the description has none of the {len(template)} boxes of {TEMPLATE_PATH}"]
+    missing = []
+    for i, own in enumerate(template):
+        box = found.get(i)
+        if box is None:
+            missing.append(f"no box: {own.label}")
+        elif not box.ticked and not _has_reason(box, own):
+            missing.append(f"unticked: {own.label}")
+    return missing
+
+
+def _decisions(body: str) -> int:
+    """The rows of *Decisions*' table, less its header and separator and any row whose cells are all blank."""
+    rows = [line.strip() for line in (_section(body, "Decisions") or "").split("\n") if line.strip().startswith("|")]
+    cells = [[cell.strip() for cell in row.strip("|").split("|")] for row in rows[1:]]
+    return sum(1 for row in cells if any(row) and not all(set(cell) <= set(":-") and cell for cell in row))
+
+
+def _tick_findings(body: str, template: list[Box], head: str) -> list[str]:
+    """For the gate's box ticked, ``stale gate`` when *Verified* does not name the head; for the decisions' box
+    ticked, ``too many decisions`` over ``MOST_DECISIONS`` rows. A box the template lacks is not checked."""
+    found = _matched(body, template)
+    ticked = {own.label for i, own in enumerate(template) if i in found and found[i].ticked}
+    missing = []
+    if GATE_LABEL in ticked and head[:SHORT] not in (_section(body, "Verified") or ""):
+        missing.append(f"stale gate: *Verified* does not name the head, {head[:SHORT]}")
+    if DECISIONS_LABEL in ticked and (count := _decisions(body)) > MOST_DECISIONS:
+        missing.append(f"too many decisions: *Decisions* has {count} rows, more than {MOST_DECISIONS}")
+    return missing
+
+
+def _sha(pull: dict[str, Any], side: str) -> str | None:
+    """The pull request's ``head`` or ``base`` commit, when the forge gives it as a full hash."""
+    part = pull.get(side)
+    sha = part.get("sha") if isinstance(part, dict) else None
+    return sha if isinstance(sha, str) and _HEX_RE.fullmatch(sha) else None
+
+
+def _tier_finding(body: str, run: Runner, root: Path, base: str, head: str) -> list[str]:
+    """``low tier`` when *Review* names a tier below the one worked out at the head; ``significant`` named, or no
+    tier named, is not worked out."""
+    named = _named_tier(body)
+    if named is None or named == TIERS[-1]:
+        return []
+    name, reason = worked_out(run, root, base, head)
+    if TIERS.index(named) >= TIERS.index(name):
+        return []
+    return [f"low tier: *Review* says {named}; at the head, {head[:SHORT]}, it is {name}: {reason}"]
+
+
 def remedied(run: Runner, root: Path, number: int, say: Say) -> int:
     """Whether pull request ``number``'s review is posted and remedied, as far as the forge shows it."""
     origin = _origin(run, root)
-    body = _head(run, origin, number).get("body") or ""
+    pull = _head(run, origin, number)
+    body = pull.get("body") or ""
     if not isinstance(body, str):
         raise _unsure("the pull request's body is not text")
-    missing = _review_findings(body)
+    body = body.replace("\r\n", "\n")
+    head, base = (_sha(pull, side) for side in ("head", "base"))
+    if head is None or base is None:
+        raise _unsure("the pull request's head or base is not a commit hash")
+    for sha in (head, base):
+        found = _git(run, root, f"the commit {sha}", "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", ok=(0, 1))
+        if found.returncode != 0:
+            raise _unsure(f"{sha} is not in this clone; fetch it")
+    missing = _review_findings(body) + _tier_finding(body, run, root, base, head)
+    template = _template(run, root, head)
+    if template is not None:
+        missing += _checklist_findings(body, template) + _tick_findings(body, template, head)
     for thread in _threads(run, origin, number):
         comments = thread.get("comments")
         count = comments.get("totalCount") if isinstance(comments, dict) else None

@@ -134,7 +134,8 @@ the same trust as step 3's render, which runs the release's code too.
   skipped release's *Check it* as waiting for the one check against B; the sync the repository's CI runs, extras included (`make sync` syncs the `dev` group
   only, so it removes them, and `make check` then skips their tests without a finding), and `make check` on the branch.
   The sync is needed when the update changed a manifest or `uv.lock`; when it changed neither, the environment
-  is already the one the lock describes. A machine that holds packages beside the lock (a sibling repository's
+  is already the one the lock describes, and the report's `next:` line says which: the manifests and lock its
+  commit changed, or no sync unless a hand step changes one ([#601](https://github.com/HogJonny-AMZN/ai-first-template/issues/601)). A machine that holds packages beside the lock (a sibling repository's
   package installed by hand, editable) loses them to an exact sync, and `make check` then skips their tests
   without a finding too: sync inexact there (`uv sync --inexact`, with the groups and extras CI names), or
   put them back afterwards, and say which in the pull request ([#348](https://github.com/HogJonny-AMZN/ai-first-template/issues/348)). Also yours:
@@ -142,7 +143,9 @@ the same trust as step 3's render, which runs the release's code too.
   a staged session file), and committed with the hand steps' repairs, since the hook runs the whole docs check. When
   the day's session file is open on another branch, write a second session file for the same day, with its own
   intent lines, so the two branches do not conflict in one file
-  ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509)); and
+  ([#509](https://github.com/HogJonny-AMZN/ai-first-template/issues/509)). Link it only to files on this branch:
+  its `**Preceded by:**` names a file the default branch has (the previous day's), and the day's other file is
+  named in words with its branch, since `links` fails a link to a file this branch does not have ([#601](https://github.com/HogJonny-AMZN/ai-first-template/issues/601)); and
   step 7: push the branch and open one pull request with *Template findings*. It pushes nothing.
 - **What it does not take.** A release whose plan refuses this repository, a path the repository's `.gitignore`
   ignores, a `framework.toml` it cannot edit by plain lines (an override in an inline table), and a message the
@@ -197,7 +200,17 @@ By hand: what `--update` does, and the way to take a release it cannot.
      into the extension the base names, the template's base is copied over, the override goes), keep the repository's
      (the override and its reason stay, and the reason must still name the rule it contradicts), or improve the
      template. **To keep it, first read what the release changed in the file**: in a clone with both tags,
-     `git diff vA vB -- payload/<path>`. A tool ported in the same update may now enforce a rule that only the new text
+     `git diff vA vB -- payload/<path>`. To carry that change into the kept copy, merge three ways:
+     `git merge-file <your copy> <its vA> <its vB>`, with the two releases' copies from `git show vA:payload/<path>`
+     and `git show vB:payload/<path>`, each redirected to a file from Git Bash (Windows PowerShell 5.1's `>`
+     writes UTF-16, which the merge reads as a different file). Give all three the same line endings first: a
+     CRLF working copy against the releases' LF makes the whole file one conflict ([#601](https://github.com/HogJonny-AMZN/ai-first-template/issues/601)); start from the
+     repository's committed copy, `git show HEAD:<path>`, written the same way, and copy the result over
+     `<path>`. For a parametrised file (`AGENTS.md`), the releases' copies still hold their placeholders
+     where your copy has the project's name: take the release's side from the render,
+     `<scratch>/rendered/<path>`, or expect those lines to conflict. `--update`'s message names the same merge
+     for each kept file.
+     A tool ported in the same update may now enforce a rule that only the new text
      states (a new board field, a new ledger entry): carry each such rule into the kept file, and say so in the
      override's reason. A kept `failure-modes.md` never receives the release's new framework entries, while the
      managed files that cite them (the definition of done, the skills) do: the release notes list the
@@ -711,7 +724,7 @@ or skip step 1 and read the release's version from its notes.
    - **It has its own:** add the entry the matrix's *What follows from the matrix* shows, beside what is already
      there.
 
-   The entry runs the hook with `uv run --no-config`, so a uv below the floor of step 5 cannot refuse it, and
+   The entry skips uv's configuration (`--no-config`), so a uv below the floor of step 5 cannot refuse it, and
    every shell call with it (with a floor, the hook's test fails a command without it). The hook's test fails until one of the two is done. Prove it once more by hand, from the repository's root:
    `printf '%s' '{"tool_name":"Bash","tool_input":{"command":"python -c 1"}}' | <the entry's command>`, with
    the project folder variable in it replaced by `.`, exits 2 with the entry's advice, and the same with `git status` exits 0. Asking the agent to run an inline
@@ -2173,3 +2186,472 @@ stale, that session rewrites it (step 4). Any other new finding is a fault of th
    `people/<login>.md` current; rewrite it first if it is stale.
 5. **Check it.** Commit the branch's journal entry, as `--update`'s closing lines say. Then `make check` passes, and
    `--upstream` says `lock is current: 0.17.0 locked` (once the `v0.17.0` tag exists; before it, `lock is ahead`).
+
+## 0.18.0: a conflict marker is a finding, lanes on tickets, and the description's attribution switch
+
+0.18.0 is a minor: a repository's gate can turn red on the day it takes it. It adds two finding names to the `docs`
+stage: `deferral-ticket`, from a day `--update` sets, for deferred work tied to no ticket
+([#609](https://github.com/HogJonny-AMZN/ai-first-template/issues/609)); and `conflict-marker`, for a merge left
+unfinished and committed: a downstream repository pushed a ticket with git's conflict markers in it, and the commit
+hook, the gate, the description check and the ticket parser all passed it
+([#581](https://github.com/HogJonny-AMZN/ai-first-template/issues/581)). Its third part is lanes on tickets, the second
+increment of 0.17.0's lanes: where the roster declares a lane, the template declares a ticket's `Lane` line itself, and
+from `lane_rules_from`'s day the existing `ticket-field` finding holds its value to the owner's row. It also has the
+inline-Python hook find `uv` where its installer puts it
+([PR #606](https://github.com/HogJonny-AMZN/ai-first-template/pull/606), which added it to this section before the
+release). `review_policy.py remedied` reads the pull request's checklist, two of its ticked boxes and the tier at
+the head ([#522](https://github.com/HogJonny-AMZN/ai-first-template/issues/522)), so a ready pull request it passed
+before can fail it. A ticket written before the ticket statuses fails on a `State` that opens with free text, where 0.16.0
+gave it a warning until a release said otherwise in its notes
+([the ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-13-a-free-text-ticket-state-becomes-a-finding.md)),
+and *The description's attribution rule is a switch* (below) adds a `framework.toml` key, `[ci]
+check_pr_attribution`, that changes nothing until a repository sets it. The gate's `tests` stage also removes a failed
+run's kept temp folder once it is a week old, and `make test` runs that stage. `init adopt` names the flat layout
+as layout debt, and no longer keeps a differing file the template's own files depend on (*`init adopt` names the
+flat layout*, below). `--update`'s report says when to sync and how to merge a kept file
+([PR #611](https://github.com/HogJonny-AMZN/ai-first-template/pull/611)). CI's `commits` job now warns of a
+description's relative links and of a bare `#12` linked nowhere in it
+([PR #637](https://github.com/HogJonny-AMZN/ai-first-template/pull/637)): the warnings never fail a build, so
+a repository whose descriptions do either sees them on its next pull request and has nothing to do (*The
+description's links are warned of*, below). The release adds no stage, adds
+framework ledger entry 63 (*An app proved by building it in code, never by starting its command*), and has four
+seeds to port, the glossary (its **Lane** row and a new **Deferral section** row), the board README, the hook's
+command and the Makefile's `make test`. A repository on 0.16.1 or older takes the earlier releases' hand steps
+too, by *Several releases at once*.
+
+**What it holds.** Each arrives with the update.
+
+- **`conflict-marker`, a new finding in the `docs` stage**: a line as git writes it into a file it could not merge, one
+  that opens with `<<<<<<<`, with `>>>>>>>`, or (the `diff3` style) with seven vertical bars, alone or before a space
+  and a label, or a line that is `=======` alone. It reads every markdown file the docs check reads, and every file git
+  tracks, code included, in which `git grep` finds a line that may be one: not an untracked file, such as the `*.orig`
+  backup `git mergetool` leaves, nor LFS content. git grep reads the working-tree copy of each file in the index, so a
+  new file is read once it is staged, and CI reads the copy that was committed. A file with a NUL byte in its first
+  8,000 bytes is taken as binary and skipped, a heuristic like the test git's merge makes: a text file whose first 8,000
+  bytes hold a NUL after a merge is skipped as binary even when git merged it as text; a `-diff` file, such as a
+  lockfile, is read, since git still merges it as text. A tracked file with a `working-tree-encoding` attribute, UTF-16
+  for one, is decoded from its encoding and read whatever it holds: git writes a merge's markers into it in that
+  encoding, where git grep cannot see them. A code block is no exemption: a conflict in a README's code sample is a
+  finding. A `=======` directly under a line of text (a heading's underline), or a reStructuredText over-and-under
+  title's overline, is not a marker unless a conflict above it is still open. A file git grep says it could not read,
+  and the check cannot read either, is a finding, and so is one git grep names that is then not there, from the root or
+  from a folder below it. A file listed only for its encoding that is not in the working tree (deleted and not staged,
+  skip-worktree, outside a sparse checkout) is skipped: it holds no marker there. git's encoding names are iconv's: a
+  UCS or UTF name is read in the byte order it names, or the order a byte-order mark says, and with neither in both
+  orders, their findings joined, since git's iconv writes UCS-2 and UCS-4 big-endian with no mark where it is libiconv
+  (Git for Windows) and in the host's order where it is glibc. A file git grep matched is read as its own bytes too, for
+  git leaves a file as it is when its iconv does not know the name. A file in an encoding Python does not know is a
+  finding, whose remedy is to name the encoding in `.gitattributes` by a name Python knows, such as UTF-16LE, since a
+  `conflict-marker-size` does not opt it out. The definition of done's `conflict-marker` row says the whole rule.
+- **Lines it can flag that no merge wrote**: a nested blockquote whose line opens `>>>>>>> text`, a `=======` alone with
+  a blank line above it (a plain-text divider, a reStructuredText transition), and a marker-like line after a lone
+  carriage return, which the check takes as a line break. Each is rare; a file that needs one sets its own
+  `conflict-marker-size` (below). Two more come from reading an encoded file more than one way: a UTF-16 or UCS-2 file
+  with no byte-order mark and no order in its attribute's name is read in the wrong order too, and that reading can
+  spell a marker at the file's start or after a U+0A00 or U+0D00 (whose bytes, swapped, are a line break); and a file in
+  an encoding other than UTF-8 that git grep matched is read as its own bytes too, where a line blank in one reading is
+  not blank in the other, so a `=======` under it can be an underline in one and a separator in the other. The way out
+  for either is the attribute: name the byte order (`UTF-16LE`, say), or set the file's own `conflict-marker-size`.
+- **The ticket parser refuses a ticket with a marker**: each marker is a problem naming its line, so the board page
+  lists the ticket among its warnings and does not render it, and `make board` exits 1 until the merge is finished. A
+  ticket is read at its own `conflict-marker-size`, by the docs check and by `make board`, so the attribute opts a
+  ticket out as it does any file; `make board` asks git only for a ticket with a line that may be a marker, and reads it
+  at git's 7 when git cannot say. The streams page and the journal rollup read a ticket's title and state, never its
+  problems, so they read every ticket at 7 and nothing they show changes.
+- **The `docs` stage stops when git fails** to search: `docs` exits 2, never a pass, when `git grep`, `git check-attr`,
+  `git ls-files` or `git rev-parse` fails other than by there being no git or no work tree, when git grep writes an
+  `error:` that names no file, when it names a file outside the folder the check was given, or when it writes a line
+  that is neither a `warning:` nor an `error:` naming a file. git runs with `LC_ALL=C`, no `LANGUAGE`, every
+  `GIT_TRACE*` variable taken out and `GIT_TRACE2`, `GIT_TRACE2_PERF` and `GIT_TRACE2_EVENT` at `0` (which override a
+  `trace2.*Target` setting), so no trace lands among its lines, and its lines are in English whatever the machine's
+  language: a translated git words a file it could not read in its own language, and that file would pass. A checkout
+  git refuses as *dubious ownership* (a folder owned by another user, as some CI containers mount one) is such a
+  failure; mark it safe (`git config --global --add safe.directory <path>`). With no git at all, or outside a work tree,
+  only the markdown files are read, and the run says so.
+- **A file opts out with git's own attribute.** A file that holds git's markers on purpose, such as a guide that
+  teaches merging by showing them, sets any positive `conflict-marker-size` other than 7 in `.gitattributes`, for
+  example `Docs/guides/merging.md conflict-marker-size=32`: the check reads a file at its own size, so its
+  seven-character markers are content. The attribute also sets the size of the markers git writes into that file for
+  a real conflict, so a conflict there, at that size, is still a finding. It is the only opt-out: a fence hides
+  nothing. The size is read as git reads it, ASCII digits with a sign allowed (`+9` and `009` are 9; `12abc`, `0` and
+  `-3` leave git's 7). A size below 7 is not searched for, since the search finds a run of seven.
+- **What it costs**: the search is git's, and only the files it matched are read, a binary one only as far as its first
+  8,000 bytes. On Windows, over a scratch tree of 20,000 tracked binary files and one 100 MB text file, the check took
+  0.5 to 0.6 s; opening every tracked file in Python, as this release's first build did, took 7.6 to 8.4 s over the same
+  tree. git grep reads binary files too: over four 256 MB binary files not under LFS it took 0.6 to 0.7 s, where
+  skipping them by their NUL byte took 0.3 s. A text file git grep matches is read whole, in time linear in its size:
+  1.6 s for a 200 MB file on the same machine. Over the template's own tree it takes about 0.5 s. The cost grows with
+  the tracked bytes not under LFS: git grep reads every one, binary files included, on every run, the pre-commit hook's
+  run too: about 1.5 GB/s from a warm cache on one Windows machine, where 6 GB of tracked binary files not under LFS
+  took 4 to 5 s. git grep is given `GIT_TIMEOUT`, 60 s, and past it the `docs` stage stops, exit 2. A cold disk read at
+  100 MB/s reaches that limit near 6 GB, and a network share or a slow cloud volume sooner, near 1 to 3 GB at 20 to
+  50 MB/s. The remedy is LFS: large binary files tracked with `filter=lfs` are not searched. Files with a
+  `working-tree-encoding` are listed by one `git ls-files` and read whole, on every run: 5,000 UTF-16 files of 8 KB took
+  3.3 s, against 1.5 s with the attribute taken away, about 0.36 ms for each encoded file, and linear in their number,
+  the pre-commit hook's run included.
+- **`deferral-ticket`, a new finding in the `docs` stage**: each item of a deferral section (a `##` or `###` heading
+  that starts *Not in*, *Out of scope* or *What ... does not do*, after any section number or emphasis) in a
+  design, spec or plan links its board ticket or forge issue, or ends `No ticket: <reason>`, and such a section is a
+  list at the margin. A limit rather than work to come back to is `No ticket:` with that reason. It holds only the
+  documents git first added on or after `checks.deferral_rules_from`, which `--update` adds as the day after the
+  update, with a note, where the key is absent, so nothing already on the branch turns red. A document is dated by
+  the earliest commit in the branch's history that adds it: a merged branch's own commit, or the commit that lands
+  it by a squash, a rebase or a cherry-pick. A design written before the day and landed after it by one of those
+  three is held, so tie its deferred items, or set the day after the pull requests open on the update day have
+  landed. A repository that wants it later sets its own day, or `"off"`. The definition of done's
+  `deferral-ticket` row says the whole rule, and `workflow.md`'s *Deferred work is tied to the board* the rule a
+  person follows.
+- **`framework_config.path_text`** reads a name git printed back to its bytes; the hygiene check's private copy of it
+  is gone, and both checks read git's names through it.
+- **Lanes on tickets: the template's `Lane` field.** When a `[[people]]` row declares a lane (`lanes` or
+  `retired_lanes`) and no `[[ticket_field]]` carries `lane = true`, the template declares `Lane` itself: text, in Now,
+  Next and Blocked. A ticket's `**Lane:** builder` then puts it in its owner's `builder` stream instead of being an
+  unknown line, and from `checks.lane_rules_from`'s day its value must be a lane of the ticket's `Owner` (live or
+  retired, without case), or it is a `ticket-field` finding naming the lanes on that row. A ticket with no `Owner` on
+  the roster is not held here; `board` already speaks to `Owner: none` where it is wrong. A field named `Lane` (any
+  case) without `lane = true` keeps the template from declaring its own, so once a row declares a lane it is one
+  `ticket-field` finding at `framework.toml`, whatever the key says.
+- **A fork's own lane field is warned of, not held.** For a field the repository marks `lane = true`, a value off its
+  owner's row is a docs-check warning, one line for each owner and value, which passes; a later release makes it a
+  finding and says so in its notes. Nothing is printed while no row declares a lane.
+- **Streams and the brief.** A lane names one stream without case (`Builder` and `builder` are one, shown as first
+  spelled), and `render_streams.py --brief` takes `--lane LANE`: that lane's stream is the session's own, and "since"
+  is that lane's newest session file, read from each of the person's session files' `**Lane:**` line. `--lane none`
+  and a name that is no lane's exit 2; a session file of the person's that cannot be read exits 1. The
+  `pick-up-where-it-stopped` skill's step 1 passes `--lane` when the session has one, and its pick-up sets or removes
+  the lane line.
+- **`load_ticket_schema` takes the modules and the roster.** `check_docs.load_ticket_schema(config_path, modules,
+  people)` returns the declarations that apply under `modules`, with the template's `Lane` field when `people`
+  declares a lane (`ticket_schema.with_core_lane`); it was `load_ticket_schema(config_path)`, and its callers called
+  `.active(modules)` on the result. A repository with no code of its own that calls it has nothing to do.
+- **A free-text `State` fails on every ticket.** `ticket-status` held a `State` that opens with no ticket status only
+  on a ticket in the new form (one with a line or a section from `Kind` on); a ticket written before the statuses got a
+  warning, which passed, and the ordinary run printed one line with their count. Now that ticket's free text is the
+  same `ticket-status` finding, naming the status to write, and the count line is gone. `check_docs.py
+  --ticket-status-list` still lists each such ticket with its word, exits 0 and runs no other check; its lines read
+  `ticket-status: <ticket>: ...`, where they read `ticket-status: warning: <ticket>: ...`. A file or folder in the
+  board directory that cannot be read has a line of its own, and so does the directory when it, or a folder above
+  it, cannot be listed: they were left out, and the list could say none was left.
+  `check_docs.ticket_status_warnings` is `check_docs.free_text_states` and `check_docs.ticket_status_summary` is gone:
+  a repository with no code of its own that calls them has nothing to do. A gate keeps its free `State`.
+- **`remedied` reads the checklist, two ticked boxes and the tier at the head**
+  ([the spec](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/superpowers/specs/remedied-reads-the-checklist.md)).
+  Every box of `.github/pull_request_template.md` at the pull request's head is in the description, after its last
+  `---`, each ticked or with a reason in parentheses in any words (`no checklist`, `no box`, `unticked`); a ticked
+  `make check` box has *Verified* naming the head's first 7 characters (`stale gate`); a ticked *Decisions* box has
+  at most 8 rows (`too many decisions`); and a *Review* that names `none` or `ordinary` is held to the tier worked
+  out at the head (`low tier`). A head or base not in the clone is could not tell, exit 2: nothing is fetched. So is a template, or a
+  `.github`, committed as a symbolic link. A
+  repository whose template has no box gets no checklist finding. The template's *Error paths* box loses its last
+  parenthesis, which read as the place for a reason, and its comment says what `remedied` reads.
+- **Module versions**: `check_commit_msg` 0.7.0, `check_docs` 0.14.0, `framework_config` 0.11.0, `check_hygiene` 0.3.3,
+  `render_board` 0.5.4, `render_streams` 0.2.0, `ticket_schema` 0.2.0, `init` 0.4.0 (0.4.1 with *`init adopt`* below), `framework_sync` 0.5.0, `check`
+  0.5.0, `review_policy` 0.2.0.
+- **A git runner given to `check_docs.main` takes `stdin=`.** Its `git` argument, a callable that runs one git command,
+  is now also called as `runner(argv, stdin=data)`, with bytes for git's standard input (one `git check-attr --stdin`
+  for the files with a candidate line, and one for the files with a `working-tree-encoding`); a runner that takes only
+  `argv` raises `TypeError` there. Every other call passes only `argv`. A repository with no code of its own that calls
+  `main` with `git=` has nothing to do.
+- **`run_with_uv.sh`, beside the inline-Python hook**
+  ([the ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-15-the-inline-python-hook-runs-without-uv.md)):
+  it runs the hook under the Python found by a `uv` on the path, else in `UV_INSTALL_DIR`, else in `.local/bin`
+  under `HOME` or `USERPROFILE`, so a `uv` installed during a session turns the guard on without a restart, once
+  `uv` has a Python (after `uv sync`, as a rule); with no hook file it can read, no `uv` or no Python it says so in
+  one line, and the call goes ahead as before. Nothing runs it until the seed below is ported.
+- **0.11.0's step 4** says the entry skips uv's configuration, where it said the entry runs `uv run`.
+- **A failed run's kept folder goes after a week**
+  ([the ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-06-the-gate-s-temp-folders-are-cleaned.md),
+  from [PR #389](https://github.com/HogJonny-AMZN/ai-first-template/pull/389)'s *Not covered*). Since 0.13.0 a failed
+  run of the `tests` stage keeps its own temp folder, `check-tests-` and eight characters, under
+  `PYTEST_DEBUG_TEMPROOT` or the system's temp folder, as evidence, and nothing removed it: on one machine 87 had
+  gathered in two weeks. Now a run marks its folder in use with a locked file, `in-use.lock`, from the moment the
+  folder is made, and the stage removes, beside its tests, the folders earlier runs of it kept more than 7 days ago
+  (`KEPT_DAYS` in `tools/check.py`), in one line: `removed N folders kept by failed runs more than 7 days ago, under
+  <root>`. Only a folder named as the gate names its own is a candidate, and it stays when it is a link or a junction,
+  is another user's (on POSIX; Windows has no owner check), holds anything a run does not leave (`t`, `result.xml`,
+  the lock file), is dated ahead of the clock, or has its lock held by a gate that is running. A gate from an earlier
+  release, running beside it, holds no lock, so its folder is kept by its date alone: safe while no run lasts a week
+  and the clock is right. A link inside a kept folder is removed and never followed, and a read-only file with a hard
+  link outside the folder is left as it is while the rest goes, with one note naming it on each run. A folder
+  replaced by a link after the clean-up looked at it is a note, never removed through. Gates cleaning up at once each
+  remove a folder only while holding its lock, so none removes one another is removing, and each folder is counted
+  once. It cleans up only the system's temp folder: under a folder `PYTEST_DEBUG_TEMPROOT` names, it removes
+  nothing and says so. What cannot be read or removed, such as a file held open on Windows, is a `note:` line,
+  and the stage's verdict is still its tests'. `tooling.md`, under the stage table, says the whole rule.
+- **The first run with a backlog may print `goes on`, not `removed N`.** The stage waits for the clean-up at most a
+  minute after its tests end (`SWEEP_WAIT`). A machine with many old folders, from suites that make repositories, can
+  take longer: the stage then says `the clean-up of old kept folders goes on after 60s` and prints no count. A folder
+  is renamed with `.removing` before it is removed, so what one run does not finish, the next does, and a note the
+  clean-up makes after the minute is logged as a warning.
+- **`make test` runs the gate's `tests` stage**, once its seed is ported (below): `uv run python tools/check.py --only
+  tests`, with the gate's own temp folder and its clean-up instead of pytest's shared one, and the gate's header and
+  verdict around pytest's output. A hand-typed `uv run pytest` is unchanged: the pytest configuration sets no
+  `--basetemp`, since a fixed one would be one folder for every run in the checkout, emptied by each run that starts.
+- **`check`'s temp folder functions**: `make_own_temp` now marks the folder it makes in use, until `drop_own_temp`, or
+  the new `release_own_temp(folder)`, is given it; `KEPT_DAYS`, `LOCK_NAME`, `GONE_SUFFIX`, `SWEEP_WAIT`,
+  `SHARED_RETRIES`, `SHARED_PAUSE`, `in_use`, `sweep_kept` and `sweep_in_background` are new; `own_temp_root` now
+  returns an absolute, normalised path; `drop_own_temp` now passes over a file already gone, and clears no read-only
+  bit through a link or on a file with a hard link outside the folder. A repository with no code of its own that
+  calls them has nothing to do.
+
+**`init adopt` names the flat layout, and takes a file the template's own files import.** Two fixes to the adoption
+of a repository that predates the template, from the board's
+[`2026-11-07-init-adopt-s-report-names-the-flat-layout-as-layout`](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-11-07-init-adopt-s-report-names-the-flat-layout-as-layout.md)
+and
+[`2026-10-31-adopt-refuses-to-keep-a-depended-on-managed-file`](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-10-31-adopt-refuses-to-keep-a-depended-on-managed-file.md).
+`init adopt` runs from the template's checkout, against a repository with no lock yet, so a repository taking this
+release sees only the changed files (the three tools, `init_adopt.py`, `init.py` and `boundaries.py`; their tests,
+`tests/test_init_adopt.py`, `tests/test_boundaries.py` and `tests/test_init.py`; `adopting.md` and this guide): its
+gate, and its boundary check's findings, are as before, and there is nothing to do by hand.
+
+- **The report names the flat layout as layout debt.** Beside a root `src/` (`legacy-src`), a `layout debt` line
+  names the packages at the root (`the root has 2 packages (acme, acme_cli)`), and another says when the root
+  `pyproject.toml` builds a project (`[project]`), each naming `legacy-root` and the migration guide. Both come from
+  the boundary check's own rule, now public as `boundaries.legacy_root`, so the report names what the gate fails on.
+  `--json` adds `layout_debt_root` (the packages at the root) and `layout_debt_manifest` (true or false);
+  `layout_debt` is still the packages of a root `src/` alone. A root manifest that cannot be read or parsed, or a root
+  or a folder at it that cannot be listed, is a refusal that names it, exit 1, in the dry run too: the report does
+  not say there is no debt when it could not tell. For the manifest it asks for what is wrong: that it be readable,
+  saved as UTF-8, or valid TOML.
+- **A differing file that the template's own files use is never kept as an override, and in practice that is nearly
+  every differing framework Python file.** An adoption kept its own `tools/check_docs.py`, and the template's board
+  and journal renderers import functions only the template's version has, so their tests failed at collection on the
+  day of adoption, with the sync check clean. Now the report's second line says `--apply would refuse: 1 differing
+  file is imported by the template's own files`, a `depended on` line names each such file with the files that use
+  it (`imported by`, or `loaded by its path by`; the tools first, then the tests, three and a count of the rest), and
+  `--json` adds `depended_on`, each file with all its users. `--apply` refuses, exit 1 with nothing written, until
+  each is taken; a refusal lists its `--take PATH` one a line. The new `--take-python` takes every differing Python
+  file at once and keeps the documents; `--take-all` still takes everything. The dry run still exits 0. The owner's
+  call is to keep that rule and say it ("Keep it, say it"): some of the files it takes break when kept, by a
+  behaviour or a signature no static scan sees, and the rest are caution. **A kept differing document can fail the
+  template's tests too**: they read the standards, the skills and `AGENTS.md`, and `--apply` does not refuse to keep
+  a document, so review the report's documents as well. A user is a `.py` file that holds the template's bytes after
+  the adoption (managed and identical, missing or taken, or seeded because the repository lacks it). An import
+  between two differing files keeps both or takes both: a pair the repository keeps does not count, and taking one
+  half refuses the other half when its own bytes use it (`taking X leaves Y, kept, importing the template's X`, and
+  `--json`'s `depended_on_left`). One report names the whole set to take, a chain included. The imports are read with
+  `ast`, every `import` and `from ... import` wherever it is written (under `if TYPE_CHECKING:` too), a relative one
+  against its package under a `src/` folder; a module is matched by its dotted path under a `src/` folder, elsewhere
+  by its file's stem or its folder's and its stem (`check_docs`, `tools.check_docs`). A `.py` path counts only where
+  it is used: a `/` chain's strings, a string given to a loader or a subprocess, a string in an argv list. So the
+  hook and the logging example that the template's tests load with `spec_from_file_location` count, and a path in a
+  docstring or a list of names does not. A differing `.py` file whose module cannot be named that way (a `conftest`,
+  a package outside a `src/` folder, a file in a folder below another that holds the template's Python, a name two
+  of its files share), or whose own bytes do not parse, is a `depended on` line too, saying what uses it cannot be
+  told, and `--json` lists it under `depended_on_unknown` with why; `--apply` refuses it the same way. Not seen: a
+  module named by a computed string (`importlib.import_module`, `__import__`), a file run in a subprocess by a module
+  name or a path built at run time, a path written as data and used elsewhere, an import that a module of the same
+  name elsewhere on the path answers first, the repository's own Python files that import a file taken, and a
+  differing document the template's code reads. Every managed `.py` file the template ships is named, every one its
+  files load by a written path is reached, and tests say so. A template `.py` file that does not parse refuses the
+  run as the payload's fault.
+- **`adopting.md`** says both, in steps 3 and 4 and in *When it refuses*.
+- **Module versions**: `init_adopt` 0.3.0, `init` 0.4.1 (its `adopt` takes `--take-python`), `boundaries` 0.3.1 (its `legacy-root` rule is public; what it finds is
+  unchanged).
+
+**If the gate names something it passed before.** A `deferral-ticket` finding is in a design, spec or plan written since
+the update: link the item's ticket or issue, or end it `No ticket: <reason>`. A `conflict-marker` finding is a merge
+left unfinished: open the file at the line it names, keep the side you meant, and delete the marker lines. If the file
+holds markers on purpose, give it its own `conflict-marker-size` (above). A `board` finding that names a conflict marker
+is the same merge, in a ticket. A `ticket-field` finding that a ticket's `Lane` is not a lane of its owner, once a row
+declares a lane and `lane_rules_from` is a day, is answered on the ticket (the lane it is worked in) or on the row (the
+lane added to `lanes`, or to `retired_lanes` for one that ended); a `ticket-field` finding at `framework.toml` that a
+field named `Lane` lacks `lane = true`, once a row declares a lane, is answered by marking the field or renaming it.
+A `ticket-status` finding that a `State` opens with no ticket status, on a ticket that passed with a warning before, is
+answered on the ticket: write the status that fits it before the free text. The finding names its section's default;
+a *Now* ticket nobody has started is `Ready`, and one whose free text says it is done opens with `Landed`, `Closed` or
+`Dropped`.
+
+**Seeds it fixed.** An update never rewrites a seed, so these reach you only if you port them, from the release's copy
+under `payload/` at the tag `v0.18.0`:
+
+- `Docs/glossary.md`: the **Lane** row's ticket clause, which said the template's code never names the field; it now
+  names the `Lane` line the template declares itself. And a new row, **Deferral section**, after **Ticket id**:
+  the section of a design, spec or plan that `deferral-ticket` reads.
+- `Docs/plan/board/README.md`: a new paragraph, *A ticket's lane*, after *Lines a module declares*, and *Handing a
+  ticket over*'s lane line, which now becomes the new holder's lane or is removed for a bare login; *The ticket
+  status*'s last paragraph, which said a ticket written before the statuses may keep a free-text `State` for now, and
+  now says it fails from 0.18.0; and the paragraph above *The ticket status*, whose "checked as before" now excepts
+  the `State`.
+- The harness's settings file, which the [compatibility matrix](compatibility-matrix.md) names, when
+  `harness-adapters` is on: the inline-Python hook's command is the one the matrix's *What follows from the matrix*
+  shows, which runs `run_with_uv.sh`. The entry's other keys are unchanged, and the old command keeps working,
+  without the lookup. A running session may take the new command at once, and takes it at its next start for
+  certain (the matrix says what reloads a hook).
+- `Makefile`: the `test:` recipe, `uv run python tools/check.py --only tests`, and its help line, `make test        -
+  the tests only, as the gate runs them, with a temp folder of their own`. Until it is ported, `make test` runs pytest
+  in the shared folder as before, and nothing fails.
+
+1. **Take 0.18.0.** Run your own `uv run python tools/framework_sync.py --update` from the branch it should start
+   from (*Before you start*).
+2. **Answer each `conflict-marker` finding** that `make check` names, as above, and run `make board` if a ticket
+   was one of them.
+3. **Give each old ticket its status.** `uv run python tools/check_docs.py --ticket-status-list` lists each ticket whose
+   `State` opens with free text, with its section's default status; write the status that fits before each one's
+   free text (as above), then run the list again until it says `no ticket opens its State with free text`. A line
+   that says a path could not be read, so the list may be incomplete, is the `corpus` finding's: make it readable
+   and run the list again. A repository
+   whose list says none already has nothing to do here.
+4. **Fold the skill's step 1 in by hand** where your `pick-up-where-it-stopped` skill is an override: its brief
+   command adds `--lane <your lane>` when the session has one, and its pick-up's second item sets the lane line to
+   the new holder's lane or removes it. Port the four seeds (*Seeds it fixed*), the `Makefile`'s two `make test`
+   lines among them.
+5. **Answer the lane findings and warnings**, as above. For a fork with its own lane field, add each value the
+   warning names to its owner's row, before the release that makes it a finding. `lane_rules_from = "off"` declines
+   the check of a ticket's lane value with the rest of the lane rules; it does not decline the finding for a field
+   named `Lane` without `lane = true`, which needs only a row that declares a lane.
+6. **Undo a workaround for the description's attribution rule**, if you took the description out of the `commits`
+   job and overrode `tests/test_tooling.py` to match: put the job back as the seed has it, drop the override, and take
+   the template's copy of the test, `git show v0.18.0:payload/tests/test_tooling.py`, as *The description's
+   attribution rule is a switch* (below) says; then set `[ci] check_pr_attribution = false` if you still need it.
+7. **Read each open pull request's checklist again** against the template at its head before running `remedied` on
+   it: write the reason, in parentheses, on each box left unticked, and name the head in *Verified*. A description
+   written on the old template still has the *Error paths* box's last parenthesis, "(the review's *Error paths*
+   table, where it ran)": take it out, since on a box left unticked it reads as that box's reason.
+8. **Check it.** Commit the branch's journal entry, as `--update`'s closing lines say; until then the `docs` stage
+   names `journal-branch`. Then `make check` passes, and `--upstream` says `lock is current: 0.18.0 locked` (once
+   the `v0.18.0` tag exists; before it, `lock is ahead`).
+
+### The description's attribution rule is a switch
+
+([#551](https://github.com/HogJonny-AMZN/ai-first-template/issues/551).) `framework.toml` takes a new table, `[ci]`,
+with one key, `check_pr_attribution`: `true` or `false`, and `true` when the key or the table is absent, so a
+repository taking 0.18.0 sees nothing change. Any other value, any other key in `[ci]`, and a `ci` that is not a table, are refused
+by name wherever `framework.toml` is read: the commit hook, the gate and the `commits` job all stop (exit 2), so no
+commit can be made until it is corrected. `tools/check_commit_msg.py` (0.7.0) reads
+the switch from `framework.toml`, as it reads the roster, so the workflow and `tests/test_tooling.py`'s pin of it are
+the same either way. `framework_config.FrameworkConfig` has a new field, `check_pr_attribution`, and
+`dump_framework` writes the table only when it is `false`.
+
+**To turn the rule off**, for a repository whose pull requests are opened from a tool that writes an attribution
+footer into the description, which the author cannot take out, add the table to `framework.toml` with the reason
+beside it:
+
+```toml
+[ci]
+check_pr_attribution = false   # the cloud session's tooling writes its footer into every description
+```
+
+Off, the description is still read, and still held to its other rules: the `Board` line, the tickets it names being
+changed by the branch, and the open questions. Only its attribution rule is off, and the job's count line says so:
+`the description: accepted (the board is ticket files; attribution not checked: [ci] check_pr_attribution is false)`.
+Every commit is still held to the attribution rule and the sign-off, by the hook and by the job. The job reads the
+pull request's own `framework.toml`, so a pull request can turn the rule off for itself: where the base's file has it
+on, or has no key or no file, the count line adds `this pull request turns it off`, for whoever merges it; where
+the base's file cannot be read or is not valid, it adds `whether this pull request turns it off could not be
+told`, and fails nothing. Turning the rule back
+on is the line taken out, or set `true`.
+
+**If you worked around it before this release**, by taking the description out of the `commits` job and overriding
+`tests/test_tooling.py` to match: put the job back as the seed has it (its `permissions:` block with
+`pull-requests: read`, the *Read the description* step, and `--pr-body "$RUNNER_TEMP/pr-body.md"` at the end of the
+*Commit messages* step's command, from `payload/.github/workflows/ci.yml` at `v0.18.0`), take the `[[overrides]]` entry
+for `tests/test_tooling.py` out of `framework.toml`, and take the template's copy of the test, from Git Bash in a clone
+of the template: `git show v0.18.0:payload/tests/test_tooling.py > <your repository>/tests/test_tooling.py`. `make check`'s
+`sync` stage then finds the file as the lock has it. This is step 6 above.
+
+### The description's links are warned of
+
+([The ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-06-a-description-s-links-are-checked.md),
+from [PR #390](https://github.com/HogJonny-AMZN/ai-first-template/pull/390)'s *Not covered*.) CI's `commits` job,
+which already reads a pull request's description, now warns of two breaks of `workflow.md`'s *Every reference is a
+link that opens*: a relative link (to `Docs/standards/ci.md`, `../x` or `/Docs/x.md`), which a description does
+not resolve, and a bare number (`#12`) that is linked nowhere in the description. Linked once is enough: an address
+of the pull request or issue (`.../pull/12`, `.../issues/12`) anywhere in the description's prose, in a link or
+alone, lets every other mention of `#12` stay bare, and the rule in `workflow.md` now says so. The pull request's
+own number is not warned of either, where CI gives it (`GITHUB_REF`; a run elsewhere knows none), nor is a number
+after a closing keyword (`Closes #12`, `fixes`, `resolves`), nor a link to a fragment of the page (`#decisions`).
+Only prose is read: fenced code (one that never closes too), indented code, `<pre>`, an inline code span, a `<code>`
+element and an HTML comment are not, so a quoted `gh pr view #12` is no alarm, nor is `C#`, `#1st`, an address's
+`#12` or `owner/repo#12`.
+
+**It never fails a build.** On GitHub Actions each warning is an annotation on the run's page, ten at most: past
+ten, the tenth counts the rest, which are lines in the job's log. Elsewhere each is a line on standard error. A
+count line follows them, and the job's own count line and exit code are what they would be without them. A fault in
+reading the links is logged and is one warning, *the description's links could not be read*. A pull request
+Dependabot opened (the check's `BOTS`) is not warned of: its numbers are its upstream's. There is nothing to do on
+taking it, no setting, and no seed to port. Over the template's last 40 merged pull requests (#560 to #628) it
+warned on 10 of the 38 a person opened, 16 warnings, each a number in prose linked nowhere in its description; none
+was in code, and the 2 Dependabot opened were skipped. A repository whose descriptions do the same sees the warnings
+on its next pull request: link the number once, or leave it, since nothing waits on it.
+
+### A document whose suffix is not lower-case is read
+
+This part alone makes a release a minor: the docs check refuses what it passed before
+([the ticket](https://github.com/HogJonny-AMZN/ai-first-template/blob/main/Docs/plan/board/2026-12-06-the-docs-check-reads-a-suffix-that-is-not-lower-case.md),
+from [#367](https://github.com/HogJonny-AMZN/ai-first-template/pull/367)'s *Not covered*). It adds no finding name, no
+stage and no seed to port.
+
+- **The docs check reads a name ending in `.md` in any case.** Its walk kept a file only when the name ended in
+  lower-case `.md`, so a `README.MD` or a `Notes.Md` was read by no check: its links, its status and its place in the
+  map were governed by nothing. It is now a document, judged as a `README.md` is. Only the last suffix counts:
+  `a.b.MD` is read, and `notes.md.txt`, `notes.mdx` and `notes.MD5` are not.
+- **The records-only decision follows it.** `records_only.py` took a file under a records folder as a record only
+  when it ended in lower-case `.md`, because the docs check read no other. Such a file is now a record, since the docs
+  check judges it, so a pull request that adds or changes only records named so skips *Tests*. A case-only rename
+  (`readme.md` to `README.MD`) is a rename, which runs the suite, as any rename does.
+- **What stays exact.** A ticket's file name, a session file's and a handoff's keep the spelling their rules give,
+  `.md` in lower case: `2026-12-18-session-01.MD` in the journal directory is a `journal-index` finding, as a name in
+  neither form is. The board directory, a month folder and the people folder are listed from disk, so a file there
+  with another suffix was already a finding, and is still that one finding; in the board directory, a ticket's name
+  with `.MD` is told its suffix is `.md` in lower case, where it was told its slug was wrong. An ADR's name was already
+  matched in any case, so `ADR-003-x.MD` is now an ADR the decisions index must list. A link's target is matched
+  with its exact spelling, as before.
+- **Module versions**: `check_docs` 0.14.0, the release's last, as the section's own line says (0.13.0 was its
+  version before this change); `records_only` 0.2.0.
+
+**If the gate names a document it passed before.** It is a file whose suffix is `.md` in another case, and the
+finding is the one a lower-case `.md` would get there: a `links` finding for a link that resolves to nothing, a
+`status` and an `orphan` finding in a governed directory, a `journal-index` finding for a dated name in the journal
+directory. Answer it one of three ways:
+
+1. **Rename it to `.md`**, the usual answer: `git mv README.MD README.md`, which git does in one step on a
+   case-insensitive disk too, and correct each link that names the old spelling, since a link is matched exactly.
+2. **Answer the finding** as for any document: a `**Status:**` line, a link from the map.
+3. **Exempt it, spelled as the file is**: a `status_exempt` entry for `status`, an `orphan_allow` entry for `orphan`,
+   or, for a whole folder that is not documentation, its name in `exclude_parts`. Before this release such an entry
+   named no file the check read, and was a finding itself.
+
+**What it was compared on.** The docs check before and after was run over eleven downstream checkouts on one machine,
+each as a clone of its committed tree. Ten pass under both, with no finding under either: none is newly refused and
+none newly accepted. One could not run under either, since its `framework.toml` holds keys the template does not know.
+No checkout, nor any of its worktrees on that machine, holds a file whose suffix is `.md` in another case, tracked or
+untracked, and none of their histories ever held one. The records-only decision before and after, over each
+checkout's last commits, up to 300 (1,428 in all, each against its first parent), flips none. A control, a clone with
+a `README.MD` and a `NOTES.MD` record added, is newly refused three findings, and its one commit flips to records only.
+
+### `--update`'s report, and two rules in the standards
+
+([PR #611](https://github.com/HogJonny-AMZN/ai-first-template/pull/611) and
+[PR #619](https://github.com/HogJonny-AMZN/ai-first-template/pull/619), from a downstream repository's findings in taking
+0.16.1.) They change no check and add no finding; they arrive with the update unless the file is overridden.
+
+- **`--update` asks for a sync only when it changed a manifest.** Its closing `next:` line asks for `uv sync` only when
+  the update's commit wrote, seeded or deleted a `pyproject.toml` or a `uv.lock`, and names them; otherwise it says
+  `next: no sync`, and why, and that a hand step that changes one is synced as CI syncs.
+- **A kept file the release changed gets a `merge:` line** under its `see:` line, a `git merge-file` of your copy with
+  the two releases' copies, all three with the same line endings. Step 4 of *The steps* (above) says how to get
+  the three: the releases' copies from `git show`, written from Git Bash, since PowerShell 5.1's `>` writes UTF-16, and
+  your own from `git show HEAD:<path>`.
+- **A second journal file for the day** links only to files on its branch: *With `--update`* now says to name the
+  day's other file in words, with its branch, where it is not on this one.
+- **The update's count agrees with `git diff --stat`**: the commit message's count ends with a line of its own,
+  `framework.toml and framework.lock updated.`
+- **`testing.md`: a fake matches only the part of a path it owns.** A test double that picks its answer from a path
+  reads `Path(path).name`, never the whole path, since pytest's temporary folder is random.
+- **`tooling.md` and the deliberate-review skill: a subagent's gate run sets `UV_NO_SYNC=1`.** The gate and both
+  hooks start `uv run` themselves, so `--no-sync` on the outer command does not reach them; the reviewer's brief sets
+  `UV_NO_SYNC=1` for every command it runs, and the author runs the fast stages when the reviewer returns.
+- **Module versions**: `framework_sync` 0.5.0, as the list above says.
+
+### Two wording fixes about lanes
+
+Found by a downstream repository's review of its 0.17.0 update. They change no check, add no finding and have no seed
+to port; they arrive with the update unless the file is overridden.
+
+- **`AGENTS.md`, *Read first*, step 1** asked a session for its lane even in a repository whose roster declares no
+  lanes for the login, where the only answer is the bare login. It now asks only when the roster declares lanes for
+  that login, and otherwise says the session is the bare login and does not ask. A repository that overrides
+  `AGENTS.md` ports the sentence by hand if it wants it.
+- **`journal.md`, *Lanes*** called a lane "a named work stream of their login". In the glossary a lane is a standing
+  role that has a work stream, not a work stream; it now says "a named role of their login, with its own work stream".

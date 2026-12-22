@@ -40,7 +40,7 @@ import functools
 import logging as _logging
 import re
 import tomllib
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -50,8 +50,8 @@ import framework_config as fc
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.ticket_schema"
-__version__ = "0.1.1"
-__updated__ = "2026-12-12"
+__version__ = "0.2.0"
+__updated__ = "2026-12-16"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 #: The ``framework.toml`` tables this module owns; ``framework_config`` accepts them and leaves them to it.
@@ -130,8 +130,8 @@ class TicketSchema:
 
     @property
     def lane_field(self) -> TicketField | None:
-        """The declared field marked ``lane = true``, or ``None``. The template's code reads a lane only through this:
-        it never names the field."""
+        """The declared field marked ``lane = true``, or ``None``. The template's code reads a lane only through this;
+        the one field it names is its own, ``CORE_LANE_FIELD``, which ``with_core_lane`` declares."""
         return next((f for f in self.fields if f.lane), None)
 
     @property
@@ -318,6 +318,28 @@ def load_schema(path: Path, *, reserved: Collection[str], sections: Collection[s
         f"{len(schema.child_ids)} child id scheme(s) declared"
     )
     return schema
+
+
+#: The ``Lane`` line the template declares itself when the roster declares a lane and no field is marked
+#: ``lane = true`` (``with_core_lane``): text, in Now, Next and Blocked.
+CORE_LANE_FIELD = TicketField("Lane", "core", ("now", "next", "blocked"), "text", (), True)
+
+
+def roster_declares_lanes(people: Sequence[fc.Person]) -> bool:
+    """A row of ``people`` declares a lane, live or retired: the condition for the template's own ``Lane`` line and for
+    the lane rules on tickets."""
+    return any(person.lanes or person.retired_lanes for person in people)
+
+
+def with_core_lane(schema: TicketSchema, people: Sequence[fc.Person]) -> TicketSchema:
+    """``schema`` with ``CORE_LANE_FIELD`` added when a row of ``people`` declares a lane (live or retired), no field is
+    marked ``lane = true``, and no field is named ``Lane`` in any case; otherwise ``schema`` itself. Applied after
+    ``TicketSchema.active``, so a fork's lane field whose module is off gives way to the template's."""
+    if not roster_declares_lanes(people):
+        return schema
+    if schema.lane_field is not None or schema.field(CORE_LANE_FIELD.name) is not None:
+        return schema
+    return TicketSchema((*schema.fields, CORE_LANE_FIELD), schema.kinds, schema.child_ids)
 
 
 # -------------------------------------------------------------------------

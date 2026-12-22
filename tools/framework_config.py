@@ -21,6 +21,8 @@ The rules that are choices, not facts, and why:
   the new name form and the intent lines, or ``"off"``. Absent and ``off`` both leave the rules silent; they differ
   in that an update adds a day where there is no key and the journal module is on, and leaves ``off`` alone.
   It needs no override: it states when a rule starts, and does not loosen one.
+- ``checks.deferral_rules_from`` is read the same way: the day from which ``deferral-ticket`` holds a design, spec
+  or plan git added on it or after (#609).
 - ``checks.stream_rules_from`` is read the same way: the day from which ``ticket-stopped`` holds a ticket in flight
   to its *Where it stopped* section, or ``"off"``. An update adds a day where there is no key, whatever the journal
   module's state.
@@ -29,6 +31,10 @@ The rules that are choices, not facts, and why:
   the journal module is off.
 - ``[streams] stalled_days`` is 1 to 365 (default 2): the days a ticket in flight may go without an activity-log line
   before the view calls it stalled.
+- ``[ci] check_pr_attribution`` is true or false (default true): whether a pull request's description is held to
+  the attribution rule (``tools/check_commit_msg.py --pr-body``; #551). False turns that one rule off: the
+  description's other rules, and every rule for a commit, stay. It is written only when false, and needs no
+  override: the switch is the record, and a comment beside it gives the reason.
 - ``slug`` is lower-case words joined by single hyphens and starts with a letter, so it is a valid package and
   repository name everywhere (a leading digit is refused although PEP 508 allows it).
 - ``owner.email`` is ``local@domain.tld`` over ASCII letters, digits and ``._%+-``; no ``<>,;"'`` or spaces, because the
@@ -64,8 +70,8 @@ from typing import Any
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.framework_config"
-__version__ = "0.10.2"
-__updated__ = "2026-12-13"
+__version__ = "0.11.0"
+__updated__ = "2026-12-17"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 MODULES = (
@@ -110,6 +116,9 @@ HANDOFF_OVERRIDE_TARGET = "handoff_max_lines"
 JOURNAL_RULES_OFF = "off"
 #: ``checks.stream_rules_from`` switched off by the same word: ``ticket-stopped`` is silent, and an update leaves it.
 STREAM_RULES_OFF = "off"
+#: ``checks.deferral_rules_from`` switched off by the same word: ``deferral-ticket`` is silent, and an update leaves
+#: it.
+DEFERRAL_RULES_OFF = "off"
 #: ``checks.lane_rules_from`` switched off by the same word: ``lane-handoff`` and the ``Lane`` line's findings are
 #: silent, and an update leaves it.
 LANE_RULES_OFF = "off"
@@ -295,10 +304,14 @@ class FrameworkConfig:
     journal_rules_from: str | None = None
     #: ``checks.stream_rules_from``: a real ``YYYY-MM-DD`` day, ``STREAM_RULES_OFF``, or ``None`` (no key).
     stream_rules_from: str | None = None
+    #: ``checks.deferral_rules_from``: a real ``YYYY-MM-DD`` day, ``DEFERRAL_RULES_OFF``, or ``None`` (no key).
+    deferral_rules_from: str | None = None
     #: ``checks.lane_rules_from``: a real ``YYYY-MM-DD`` day, ``LANE_RULES_OFF``, or ``None`` (no key).
     lane_rules_from: str | None = None
     #: ``[streams] stalled_days``.
     stalled_days: int = DEFAULT_STALLED_DAYS
+    #: ``[ci] check_pr_attribution``: a pull request's description is held to the attribution rule (#551).
+    check_pr_attribution: bool = True
 
 
 @dataclass(frozen=True)
@@ -779,6 +792,16 @@ def is_link(path: Path) -> bool:
     return bool(is_junction is not None and is_junction())
 
 
+def path_text(raw: bytes) -> str:
+    """A path git printed, as the file system names it: a name that is not valid UTF-8 keeps its bytes (as surrogate
+    escapes) instead of being replaced, so ``root / name`` still finds the file and a check that reads the name still
+    sees it. The hygiene check and the docs check's ``conflict-marker`` both read git's names through it."""
+    try:
+        return os.fsdecode(raw)
+    except UnicodeDecodeError:  # Windows decodes names strictly; keep the bytes the same way
+        return raw.decode("utf-8", errors="surrogateescape")
+
+
 def _has_python(folder: Path) -> bool:
     """Whether a file named ``*.py`` is anywhere under ``folder``, never through a link. A folder that cannot be listed,
     or an entry whose kind cannot be read, raises its ``OSError``. It is built on ``os.scandir`` because both walks the
@@ -1061,7 +1084,18 @@ def parse_framework(data: Any) -> FrameworkConfig:
     _table(
         data,
         _ROOT,
-        (*required, "docs", "hygiene_allow", "overrides", "layers", "people", "merge_policy", "streams", *OWNED_TABLES),
+        (
+            *required,
+            "docs",
+            "hygiene_allow",
+            "overrides",
+            "layers",
+            "people",
+            "merge_policy",
+            "streams",
+            "ci",
+            *OWNED_TABLES,
+        ),
         required,
     )
 
@@ -1116,7 +1150,7 @@ def parse_framework(data: Any) -> FrameworkConfig:
     checks = _table(
         data["checks"],
         "checks",
-        ("handoff_max_lines", "journal_rules_from", "stream_rules_from", "lane_rules_from"),
+        ("handoff_max_lines", "journal_rules_from", "stream_rules_from", "lane_rules_from", "deferral_rules_from"),
         ("handoff_max_lines",),
     )
     limit = checks["handoff_max_lines"]
@@ -1134,6 +1168,12 @@ def parse_framework(data: Any) -> FrameworkConfig:
     if "lane_rules_from" in checks and lane_from != LANE_RULES_OFF and not is_day(lane_from):
         raise ConfigError("checks.lane_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{LANE_RULES_OFF}"')
 
+    deferral_from = checks.get("deferral_rules_from")
+    if "deferral_rules_from" in checks and deferral_from != DEFERRAL_RULES_OFF and not is_day(deferral_from):
+        raise ConfigError(
+            "checks.deferral_rules_from", f'must be a quoted day, "YYYY-MM-DD", or "{DEFERRAL_RULES_OFF}"'
+        )
+
     streams = _table(data.get("streams", {}), "streams", ("stalled_days",), ())
     stalled_days = streams.get("stalled_days", DEFAULT_STALLED_DAYS)
     stalled_low, stalled_high = STALLED_DAYS_RANGE
@@ -1141,6 +1181,11 @@ def parse_framework(data: Any) -> FrameworkConfig:
         raise ConfigError(
             "streams.stalled_days", f"must be a whole number of days from {stalled_low} to {stalled_high}"
         )
+
+    ci = _table(data.get("ci", {}), "ci", ("check_pr_attribution",), ())
+    check_pr_attribution = ci.get("check_pr_attribution", True)
+    if not isinstance(check_pr_attribution, bool):
+        raise ConfigError("ci.check_pr_attribution", "must be true or false")
 
     overrides = _parse_overrides(data.get("overrides", []))
     if limit != DEFAULT_HANDOFF_MAX_LINES and HANDOFF_OVERRIDE_TARGET not in {o.target for o in overrides}:
@@ -1170,7 +1215,9 @@ def parse_framework(data: Any) -> FrameworkConfig:
         journal_rules_from=rules_from,
         stream_rules_from=stream_from,
         lane_rules_from=lane_from,
+        deferral_rules_from=deferral_from,
         stalled_days=stalled_days,
+        check_pr_attribution=check_pr_attribution,
     )
 
 
@@ -1284,8 +1331,12 @@ def _framework_as_data(config: FrameworkConfig) -> dict[str, Any]:
         data["checks"]["stream_rules_from"] = config.stream_rules_from
     if config.lane_rules_from is not None:
         data["checks"]["lane_rules_from"] = config.lane_rules_from
+    if config.deferral_rules_from is not None:
+        data["checks"]["deferral_rules_from"] = config.deferral_rules_from
     if config.stalled_days != DEFAULT_STALLED_DAYS:
         data["streams"] = {"stalled_days": config.stalled_days}
+    if not config.check_pr_attribution:
+        data["ci"] = {"check_pr_attribution": False}
     if config.upstream is not None:
         data["framework"]["upstream"] = config.upstream
     if config.max_age_days != DEFAULT_MAX_AGE_DAYS:
@@ -1356,8 +1407,12 @@ def dump_framework(config: FrameworkConfig) -> str:
         lines += [f"stream_rules_from = {toml_string(config.stream_rules_from)}"]
     if config.lane_rules_from is not None:
         lines += [f"lane_rules_from = {toml_string(config.lane_rules_from)}"]
+    if config.deferral_rules_from is not None:
+        lines += [f"deferral_rules_from = {toml_string(config.deferral_rules_from)}"]
     if config.stalled_days != DEFAULT_STALLED_DAYS:
         lines += ["", "[streams]", f"stalled_days = {config.stalled_days}"]
+    if not config.check_pr_attribution:
+        lines += ["", "[ci]", "check_pr_attribution = false"]
     changed = _docs_changes(config.docs)
     if changed:
         lines += ["", "[docs]"]

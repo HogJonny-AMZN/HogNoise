@@ -65,7 +65,9 @@ Play the design back in parts, each as long as it needs. Only the person's words
 you made is recorded as yours, with its reason, never as agreed.
 
 Then write the design where and how [the workflow](../../../Docs/standards/workflow.md) says: under `Docs/design/`,
-with its status, its ticket, its *Terms introduced*, and an ADR for each one-way door it decides. Read it once
+with its status, its ticket, its *Terms introduced*, and an ADR for each one-way door it decides. What it leaves
+for later goes under *Not in this increment*, each item with its board ticket or issue, or `No ticket: <reason>`
+(the workflow, *Deferred work is tied to the board*): an idea said out loud is an Icebox ticket. Read it once
 more for a line that decides nothing, a contradiction, and a requirement that can be read two ways.
 
 ## 7. The builder check

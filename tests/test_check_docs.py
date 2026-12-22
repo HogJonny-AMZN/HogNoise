@@ -9,6 +9,7 @@ that was only ever shown passing has not been shown to work (ledger entry 6).
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 import os
@@ -18,7 +19,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -31,6 +34,7 @@ import check_docs as cd  # noqa: E402
 import framework_config as fc  # noqa: E402
 import git_upstream as gu  # noqa: E402
 import init as ini  # noqa: E402
+import ticket_schema as ts  # noqa: E402
 from pins import pins  # noqa: E402
 
 TODAY = "2026-10-11"
@@ -134,6 +138,7 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     files["Docs/README.md"] += "[gone](nowhere.md)\n"  # links
     files["Docs/fenced.md"] = _doc(body="```\nnever closed\n")  # fences
     files["Docs/handoffs/CURRENT.md"] += f"a backspace{chr(8)}\n"  # control-char
+    files["Docs/handoffs/CURRENT.md"] += f"\n{'>' * 7} fix/other\n"  # conflict-marker
     files["Docs/standards/one.md"] = _doc("Draft")  # status
     files["Docs/twice.md"] = _doc() + "\n" * 20 + "**Status:** Living.\n"  # single-status
     files["Docs/journal/2026-10-11-session-02.md"] = "# S2\n"  # journal-index (unindexed)
@@ -171,10 +176,16 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
     tickets = directory_board()
     tickets[f"{BOARD_DIR}/2026-10-08-landed-in-next.md"] = _ticket("next", "L", "@ada", "Landed as #74")  # board-state
     tickets[f"{BOARD_DIR}/2026-10-09-waiting.md"] = _ticket(
-        "icebox", "W", "none", "Iceboxed", ICEBOX_LINES + "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n"
+        "icebox",
+        "W",
+        "none",
+        "Draft: iceboxed",
+        ICEBOX_LINES + "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n",
     )  # waits-on
     with_design(tickets, None)  # ticket-ref
     tickets["Docs/superpowers/plans/p.md"] = _landed_doc("Accepted. Built 2026-10-01, in review.")  # landed-docs
+    tickets["Docs/superpowers/specs/later.md"] = spec("## Not in scope\n\n- Curves.\n")  # deferral-ticket
+    tickets["Docs/README.md"] += "[later](superpowers/specs/later.md)\n"
     tickets["Docs/README.md"] += "[p](superpowers/plans/p.md)\n"
     tickets[f"{BOARD_DIR}/2026-10-10-free.md"] = _ticket("now", "F", "@ada", "Started", "**Kind:** task\n")  # status
     tickets[f"{BOARD_DIR}/2026-10-11-dep.md"] = _ticket(
@@ -198,6 +209,8 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
         base_tickets=frozenset({"2026-10-01-gone"}),  # ticket-kept
         base_logs={f"{BOARD_DIR}/2026-10-02-build-it.md": ("- a line since removed",)},  # ticket-log
         stream_rules_from="2026-10-17",  # ticket-stopped
+        deferral_rules_from="2026-10-17",  # deferral-ticket
+        added_days={},  # git has seen no document, so each is new
     )
     # lane-handoff reads a roster with lanes and the key: a corpus of its own, a lane with a session file and no handoff
     lane_files = base_files()
@@ -213,6 +226,7 @@ def test_every_check_fires_on_one_corpus_and_emits_only_its_own_name(tmp_path: P
             "ticket-kept",
             "landed-docs",
             "ticket-stopped",
+            "deferral-ticket",
             *NEW_RULES,
         )
         found = check(lane_ctx if name == "lane-handoff" else directory_ctx if on_tickets else ctx)
@@ -281,6 +295,114 @@ def test_the_exclusions_come_from_the_docs_table(tmp_path: Path) -> None:
     assert findings_of(root) == []
     (root / "framework.toml").write_text(toml(), encoding="utf-8")
     assert [f.check for f in findings_of(root)] == ["links"]
+
+
+@pytest.mark.parametrize("name", ["guide/README.MD", "Notes.Md", "notes.mD", "a.b.MD"])
+def test_a_document_whose_suffix_is_not_lower_case_is_read(tmp_path: Path, name: str) -> None:
+    """A suffix is matched in any case: ``README.MD`` is a document, judged as ``README.md`` would be, and a dot in
+    the stem (``a.b.MD``) does not hide it."""
+    files = base_files()
+    files[name] = "# Notes\n\n[gone](missing.md)\n"
+    found = findings_of(write_repo(tmp_path, files))
+    assert [(f.check, f.location) for f in found] == [("links", name)], [str(f) for f in found]
+
+
+@pytest.mark.parametrize("name", ["notes.md.txt", "notes.mdx", "notes.MD5", "notesmd", "notes.MD.bak"])
+def test_a_name_that_only_holds_md_is_not_a_document(tmp_path: Path, name: str) -> None:
+    """Only the last suffix counts: ``notes.md.txt`` and ``notes.mdx`` are not markdown, whatever their case."""
+    root = write_repo(tmp_path, base_files())
+    (root / name).write_text("# Notes\n\n[gone](missing.md)\n", encoding="utf-8")
+    assert findings_of(root) == []
+
+
+def test_the_walk_lists_a_suffix_in_any_case_and_nothing_else(tmp_path: Path) -> None:
+    """A name that is only the suffix (``.md``, ``.MD``) is read, as it was before the case was widened: the rule is
+    the name's ending, not ``Path.suffix``, which is empty for both. ``.md`` sits in a folder of its own, since a
+    case-insensitive disk cannot hold it beside ``.MD``."""
+    (tmp_path / "sub").mkdir()
+    for name in ("a.md", "B.MD", "c.Md", "d.e.mD", "f.md.txt", "g.mdx", "h.txt", ".MD", "sub/.md"):
+        (tmp_path / name).write_text("x\n", encoding="utf-8")
+    assert cd.markdown_paths(tmp_path, ()) == [".MD", "B.MD", "a.md", "c.Md", "d.e.mD", "sub/.md"]
+
+
+def test_a_case_only_rename_keeps_the_document_read(tmp_path: Path) -> None:
+    """``readme.md`` renamed in place to ``README.MD``, as a case-insensitive disk (Windows, macOS) does it: the file
+    stays in the corpus under its new name, its findings with it, instead of dropping out of every check."""
+    files = base_files()
+    files["guide/readme.md"] = "# Notes\n\n[gone](missing.md)\n"
+    root = write_repo(tmp_path, files)
+    assert [(f.check, f.location) for f in findings_of(root)] == [("links", "guide/readme.md")]
+    os.rename(root / "guide/readme.md", root / "guide/README.MD")  # one step: on such a disk it is the same file
+    assert [entry.name for entry in (root / "guide").iterdir()] == ["README.MD"]
+    assert [(f.check, f.location) for f in findings_of(root)] == [("links", "guide/README.MD")]
+
+
+def test_a_governed_document_whose_suffix_is_not_lower_case_needs_its_status_and_a_link(tmp_path: Path) -> None:
+    """What a repository holding ``Docs/standards/Two.MD`` sees once its suffix is read: the rules every document
+    in a governed directory is held to, and the same fixes (a status line, a link from the map)."""
+    files = base_files()
+    files["Docs/standards/Two.MD"] = "# Two\n\nNo status.\n"
+    found = findings_of(write_repo(tmp_path, files))
+    assert sorted((f.check, f.location) for f in found) == [
+        ("orphan", "Docs/standards/Two.MD"),
+        ("status", "Docs/standards/Two.MD"),
+    ], [str(f) for f in found]
+    files["Docs/standards/Two.MD"] = _doc("Accepted")
+    files["Docs/README.md"] += "[two](standards/Two.MD)\n"
+    assert findings_of(write_repo(tmp_path, files)) == []
+
+
+def test_a_session_shaped_name_whose_suffix_is_not_lower_case_is_one_journal_finding(tmp_path: Path) -> None:
+    files = base_files()
+    files["Docs/journal/2026-10-11-session-02.MD"] = "# Session 02\n\nWork.\n"
+    found = findings_of(write_repo(tmp_path, files))
+    assert [(f.check, f.location) for f in found] == [("journal-index", "Docs/journal/2026-10-11-session-02.MD")], [
+        str(f) for f in found
+    ]
+
+
+def test_a_handoff_whose_suffix_is_not_lower_case_is_still_the_one_handoff_finding(tmp_path: Path) -> None:
+    files = base_files()
+    _with_ada(files)
+    files[f"{PEOPLE}/bo.MD"] = _person()
+    found = findings_of(write_repo(tmp_path, files))
+    assert [(f.check, f.location) for f in found] == [("handoff", f"{PEOPLE}/bo.MD")], [str(f) for f in found]
+
+
+def test_a_file_in_the_board_directory_whose_suffix_is_not_lower_case_is_still_the_one_board_finding(
+    tmp_path: Path,
+) -> None:
+    files = directory_board()
+    files[f"{BOARD_DIR}/2026-10-06-loud.MD"] = _ticket("next", "Loud", "@ada", "Queued")
+    found = findings_of(write_repo(tmp_path, files))
+    assert [(f.check, f.location) for f in found] == [("board", f"{BOARD_DIR}/2026-10-06-loud.MD")], [
+        str(f) for f in found
+    ]
+    # the slug is a good one: the finding names the suffix, the thing to change
+    assert found[0].detail.startswith("not a ticket file: the suffix is `.md` in lower case;"), found[0].detail
+
+
+def test_an_adr_whose_suffix_is_not_lower_case_is_an_adr_the_index_must_list(tmp_path: Path) -> None:
+    files = base_files()
+    files["Docs/decisions/ADR-002-loud.MD"] = _doc("Accepted")
+    found = findings_of(write_repo(tmp_path, files))
+    assert sorted((f.check, f.location, f.detail) for f in found if f.check == "adr-index") == [
+        ("adr-index", "Docs/decisions/README.md", "no row links ADR-002-loud.MD")
+    ], [str(f) for f in found]
+    files["Docs/decisions/README.md"] += "| [2](ADR-002-loud.MD) | Two |\n"
+    assert findings_of(write_repo(tmp_path, files)) == []
+
+
+def test_a_document_whose_suffix_is_not_lower_case_can_be_exempted_by_its_spelling(tmp_path: Path) -> None:
+    """The other answer to the findings above: a ``status_exempt`` and an ``orphan_allow`` entry, each spelled as the
+    file is. Before the suffix was read in any case, the exemption named no file in the corpus, a finding itself."""
+    files = base_files()
+    files["Docs/standards/Two.MD"] = "# Two\n\nNo status.\n"
+    exempt = (
+        '[docs]\nstatus_exempt = ["Docs/decisions/README.md", "Docs/standards/Two.MD"]\n'
+        'orphan_allow = ["Docs/README.md", "Docs/standards/Two.MD"]\n'
+    )
+    assert findings_of(write_repo(tmp_path, files, framework=toml(extra=exempt))) == []
 
 
 # --------------------------------------------------------------------------- links
@@ -416,6 +538,999 @@ def test_an_unreadable_file_is_the_corpus_finding_not_a_control_character_pass(t
     write_repo(tmp_path, base_files())
     (tmp_path / "Docs" / "bad.md").write_bytes(b"# T\n\n\xff\x08\n")
     assert {f.check for f in findings_of(tmp_path)} == {"corpus"}
+
+
+# --------------------------------------------------------------------------- conflict-marker
+# The markers are built from their character, so no line of this file opens with one (#581).
+OURS, BASE, THEIRS, SEPARATOR = "<" * 7, "|" * 7, ">" * 7, "=" * 7
+
+
+def _conflict(*, diff3: bool = False) -> str:
+    """A conflict as git writes it into a file it could not merge, with the base's side when ``diff3``."""
+    base = f"{BASE} 1d8f2b9\nthe base's line\n" if diff3 else ""
+    return f"{OURS} HEAD\nour line\n{base}{SEPARATOR}\ntheir line\n{THEIRS} fix/other\n"
+
+
+def _matched(tmp: Path, files: dict[str, str], extra: dict[str, bytes]) -> cd.Context:
+    """The base corpus and ``extra``'s files on disk, ``extra``'s listed as the files git grep matched."""
+    root = write_repo(tmp, files)
+    for rel, data in extra.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    ctx = cd.load_context(root)
+    return dataclasses.replace(ctx, marker_matched=tuple(sorted(extra)))
+
+
+@pytest.mark.parametrize(
+    ("line", "marker"),
+    [(f"{OURS} HEAD", OURS), (f"{BASE} merged common ancestors", BASE), (f"{THEIRS} fix/other", THEIRS)],
+)
+def test_a_conflict_marker_line_is_a_finding_naming_the_file_the_line_and_the_marker(
+    tmp_path: Path, line: str, marker: str
+) -> None:
+    def mutate(files: dict[str, str]) -> None:
+        files["Docs/standards/one.md"] += f"\n{line}\nText after it.\n"
+
+    found = broken(tmp_path, "conflict-marker", mutate)
+    assert [f.location for f in found] == ["Docs/standards/one.md:7"]
+    assert f"`{marker}`" in found[0].detail and "resolve" in found[0].detail
+
+
+def test_a_separator_line_on_its_own_is_a_finding(tmp_path: Path) -> None:
+    """The ``=======`` a resolution left behind, with no text above it: a markdown file reads it as a paragraph."""
+
+    def mutate(files: dict[str, str]) -> None:
+        files["Docs/standards/one.md"] += f"\n{SEPARATOR}\nTheir line.\n"
+
+    found = broken(tmp_path, "conflict-marker", mutate)
+    assert [(f.location, f"`{SEPARATOR}`" in f.detail) for f in found] == [("Docs/standards/one.md:7", True)]
+
+
+@pytest.mark.parametrize("diff3", [False, True])
+def test_each_marker_line_of_a_conflict_is_its_own_finding(tmp_path: Path, diff3: bool) -> None:
+    """Inside a conflict the separator follows a line of text and is still a marker: it is not an underline there."""
+
+    def mutate(files: dict[str, str]) -> None:
+        files["Docs/standards/one.md"] += _conflict(diff3=diff3)
+
+    found = sorted(broken(tmp_path, "conflict-marker", mutate), key=lambda f: int(f.location.split(":")[1]))
+    lines = (6, 8, 10, 12) if diff3 else (6, 8, 10)
+    markers = [OURS, BASE, SEPARATOR, THEIRS] if diff3 else [OURS, SEPARATOR, THEIRS]
+    assert [f.location for f in found] == [f"Docs/standards/one.md:{n}" for n in lines]
+    assert [next(m for m in (OURS, BASE, SEPARATOR, THEIRS) if f"`{m}`" in f.detail) for f in found] == markers
+
+
+def test_a_conflict_marker_in_a_python_file_git_lists_is_a_finding(tmp_path: Path) -> None:
+    """Markers land in any file, not only the documents: a file git lists is read whatever its kind."""
+    ctx = _matched(tmp_path, base_files(), {"src/thing.py": ("x = 1\n" + _conflict()).encode()})
+    found = [f for f in cd.run(ctx) if f.check == "conflict-marker"]
+    assert [f.location for f in found] == ["src/thing.py:2", "src/thing.py:4", "src/thing.py:6"]
+    assert [f.check for f in cd.run(ctx)] == ["conflict-marker"] * 3
+
+
+def test_a_crlf_file_is_read_by_its_lines(tmp_path: Path) -> None:
+    ctx = _matched(tmp_path, base_files(), {"src/win.toml": _conflict().replace("\n", "\r\n").encode()})
+    assert [f.location for f in cd.run(ctx)] == ["src/win.toml:1", "src/win.toml:3", "src/win.toml:5"]
+
+
+def test_a_setext_underline_is_a_heading_not_a_conflict_marker(tmp_path: Path) -> None:
+    files = base_files()
+    files["Docs/standards/one.md"] += f"\nA heading\n{SEPARATOR}\n\nText.\n"
+    ctx = _matched(tmp_path, files, {"Docs/notes.txt": f"Summary\n{SEPARATOR}\n\nText.\n".encode()})
+    assert cd.run(ctx) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"{SEPARATOR}\nHistory\n{SEPARATOR}\n", f"Intro.\n\n{SEPARATOR}\nCredits\n{SEPARATOR}"],
+    ids=["at-the-start", "after-a-paragraph-no-final-newline"],
+)
+def test_a_restructuredtext_over_and_under_title_is_not_a_conflict_marker(tmp_path: Path, text: str) -> None:
+    """The overline of an over-and-under title, as a Python package's scaffold writes ``HISTORY.rst``, has no text
+    above it: the title under it and the same rule under that make it a title, not a separator."""
+    assert cd.conflict_markers(text) == []
+    ctx = _matched(tmp_path, base_files(), {"HISTORY.rst": text.encode()})
+    assert cd.run(ctx) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "flagged"),
+    [
+        (f"{SEPARATOR}\nHistory\n\n{SEPARATOR}\n", [1, 4]),  # a blank line breaks the title: two lone separators
+        (f"{SEPARATOR}\nHistory\n{SEPARATOR}=\n", [1]),  # the rule under it is not the same separator
+        (f"{SEPARATOR}\nHistory\n", [1]),  # no rule under the title
+        (f"{SEPARATOR}\n\n{SEPARATOR}\n", [1, 3]),  # no title between the rules
+        (f"{OURS} HEAD\n{SEPARATOR}\nours\n{SEPARATOR}\n{THEIRS} b\n", [1, 2, 4, 5]),  # inside a conflict: markers
+    ],
+)
+def test_a_separator_that_only_looks_like_a_title_rule_is_still_a_marker(text: str, flagged: list[int]) -> None:
+    assert [number for number, _ in cd.conflict_markers(text)] == flagged
+
+
+FENCE = "`" * 3
+
+#: A conflict git wrote across a code fence's end: two branches edited the end of a block and the paragraph after it.
+SPANS_A_FENCE = (
+    f"# Usage\n\n{FENCE}python\nx = 1\n{OURS} HEAD\ny = 2\n{FENCE}\nOurs para\n{SEPARATOR}\ny = 3\n{FENCE}\n"
+    f"Theirs para\n{THEIRS} other\n\n## More\n\n{FENCE}bash\nmake check\n{FENCE}\n"
+)
+#: A conflict git wrote wholly inside one code block.
+INSIDE_A_FENCE = f"# Usage\n\n{FENCE}python\n{OURS} HEAD\nx = 3\n{SEPARATOR}\nx = 2\n{THEIRS} other\n{FENCE}\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "lines"), [(SPANS_A_FENCE, [5, 9, 13]), (INSIDE_A_FENCE, [4, 6, 8])], ids=["spans", "inside"]
+)
+def test_a_conflict_in_or_across_a_code_fence_is_found(tmp_path: Path, text: str, lines: list[int]) -> None:
+    """A fence is no exemption: git writes markers into a code block as it writes them anywhere, and a fence's lines
+    are not a conflict's, so one that spans a fence's end was passed whole. ``conflict-marker-size`` is the opt-out."""
+    assert [number for number, _ in cd.conflict_markers(text)] == lines
+    problems = cd.parse_ticket("Docs/plan/board/2026-12-01-t.md", text).problems
+    assert [p.split(" (")[0] for p in problems if "conflict marker" in p] == [
+        f"a conflict marker at line {n}" for n in lines
+    ]
+    files = base_files()
+    files["Docs/standards/one.md"] += text
+    found = findings_of(write_repo(tmp_path, files))
+    assert len(found) == 3 and {f.check for f in found} == {"conflict-marker"}
+
+
+def test_a_fence_in_a_file_that_is_not_markdown_hides_nothing(tmp_path: Path) -> None:
+    ctx = _matched(tmp_path, base_files(), {"src/notes.py": f'"""\n```\n"""\n{OURS} HEAD\n'.encode()})
+    assert [f.location for f in cd.run(ctx)] == ["src/notes.py:4"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [f"{OURS}HEAD", f"{OURS}< HEAD", f" {OURS} HEAD", f"{SEPARATOR}=", f"{SEPARATOR} ", f"x {THEIRS} y", f"{BASE}\t"],
+)
+def test_a_line_that_only_looks_like_a_marker_is_not_one(tmp_path: Path, line: str) -> None:
+    """Git writes seven characters, then a space and a label or the end of the line, and the separator alone."""
+    files = base_files()
+    files["Docs/standards/one.md"] += f"\n{line}\n"
+    assert findings_of(write_repo(tmp_path, files)) == []
+
+
+@pytest.mark.parametrize(("char", "marker"), [("<", OURS), ("|", BASE), (">", THEIRS)])
+def test_an_opener_with_no_label_is_a_marker(char: str, marker: str) -> None:
+    """git writes an opener with no label when it was given none (``git merge-file`` with an empty one)."""
+    assert cd.conflict_markers(f"Text.\n\n{char * 7}\nmore\n") == [(3, marker)]
+    assert cd.conflict_markers(f"Text.\n\n{char * 7}\r\nmore\n") == [(3, marker)]
+
+
+def test_an_unlabelled_conflict_holds_its_separator_inside() -> None:
+    assert [n for n, _ in cd.conflict_markers(f"{OURS}\nTitle\n{SEPARATOR}\nb\n{THEIRS}\n")] == [1, 3, 5]
+
+
+def test_a_file_that_is_not_utf_8_is_still_read_for_markers(tmp_path: Path) -> None:
+    ctx = _matched(tmp_path, base_files(), {"src/latin.txt": b"caf\xe9\n" + _conflict().encode()})
+    assert [f.location for f in cd.run(ctx)] == ["src/latin.txt:2", "src/latin.txt:4", "src/latin.txt:6"]
+
+
+def test_a_file_git_grep_named_that_is_not_there_is_a_finding(tmp_path: Path) -> None:
+    """git grep named it, so it was there to search or there to fail on: a name the check then cannot find (a path
+    read against the wrong folder, or a file deleted in between) is a file nobody looked at, never a pass."""
+    ctx = _matched(tmp_path, base_files(), {"src/gone.py": b"x = 1\n"})
+    (tmp_path / "src" / "gone.py").unlink()
+    found = cd.run(ctx)
+    assert [(f.check, f.location) for f in found] == [("conflict-marker", "src/gone.py")]
+    assert "could not be read, so not checked" in found[0].detail and "not there" in found[0].detail
+
+
+def test_a_matched_file_that_cannot_be_read_is_a_finding_not_a_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An unreadable file is not a clean one (testing.md, *Error paths*): the check says it could not look. The read
+    itself is refused, so the check's own reading code is what is tested."""
+    ctx = _matched(tmp_path, base_files(), {"src/locked.py": b"x = 1\n"})
+    real_open = Path.open
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "locked.py":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuse)
+    found = cd.run(ctx)
+    assert [(f.check, f.location) for f in found] == [("conflict-marker", "src/locked.py")]
+    assert "could not be read" in found[0].detail and "PermissionError" in found[0].detail
+
+
+def test_a_matched_link_is_not_followed(tmp_path: Path) -> None:
+    root = write_repo(tmp_path / "repo", base_files())
+    outside = write_repo(tmp_path / "outside", {"conflicted.txt": _conflict()})
+    try:
+        (root / "linked.txt").symlink_to(outside / "conflicted.txt")
+    except OSError as e:  # Windows without the privilege to make one
+        pytest.skip(f"cannot make a symbolic link here: {e}")
+    ctx = dataclasses.replace(cd.load_context(root), marker_matched=("linked.txt",))
+    assert cd.run(ctx) == []
+
+
+def test_a_matched_file_that_is_a_link_is_skipped_as_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Where a link cannot be made (Windows without the privilege), the check is told the file is one."""
+    ctx = _matched(tmp_path, base_files(), {"linked.txt": _conflict().encode()})
+    monkeypatch.setattr(cd.fc, "is_link", lambda path: path.name == "linked.txt")
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        assert cd.run(ctx) == []
+    assert any(
+        "skipped 1 (0 binary, 1 link(s), 0 not a regular file, 0 not in the working tree)" in m for m in caplog.messages
+    )
+
+
+def test_without_git_the_markdown_files_are_read(tmp_path: Path) -> None:
+    """No list from git: the corpus is still read, and a file that is not markdown is not seen."""
+    files = base_files()
+    files["Docs/standards/one.md"] += _conflict()
+    root = write_repo(tmp_path, files)
+    (root / "src").mkdir()
+    (root / "src" / "thing.py").write_text(_conflict(), encoding="utf-8")
+    ctx = cd.load_context(root)
+    assert ctx.marker_matched is None
+    assert {f.location.split(":")[0] for f in cd.run(ctx)} == {"Docs/standards/one.md"}
+
+
+def test_the_markdown_is_read_when_git_grep_matched_nothing(tmp_path: Path) -> None:
+    """git's list is added to the corpus, never put in its place: an empty one still leaves the markdown read."""
+    files = base_files()
+    files["Docs/standards/one.md"] += _conflict()
+    ctx = dataclasses.replace(cd.load_context(write_repo(tmp_path, files)), marker_matched=())
+    assert {f.location for f in cd.run(ctx)} == {f"Docs/standards/one.md:{n}" for n in (6, 8, 10)}
+
+
+def test_the_command_in_a_work_tree_git_grep_found_nothing_in_still_reads_the_markdown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    files = base_files()
+    files["Docs/standards/one.md"] += _conflict()
+    root = write_repo(tmp_path, files)
+    assert cd.main([str(root)], env={}, git=FakeGit(_work_tree(root))) == 1
+    out = capsys.readouterr().out
+    assert "[conflict-marker] Docs/standards/one.md:6: " in out and "reading the markdown files only" not in out
+
+
+def test_the_check_logs_how_many_files_it_searched_matched_and_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    files = {"src/a.py": b"x = 1\n", "src/bin.dat": b"\0x\n", "Docs/x.md": b"x\n", "loc.txt": "x\n".encode("utf-16")}
+    ctx = _matched(tmp_path, base_files(), files)
+    (tmp_path / "vendor" / "lib").mkdir(parents=True)  # a submodule's folder: git lists it, and it is no file
+    assert ctx.marker_matched is not None
+    matched = tuple(rel for rel in (*ctx.marker_matched, "vendor/lib") if rel != "loc.txt")
+    ctx = dataclasses.replace(
+        ctx, marker_matched=matched, marker_sizes={"src/a.py": 9}, marker_encodings={"loc.txt": "UTF-16"}
+    )
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        assert cd.check_conflict_markers(ctx) == []
+    corpus = len(ctx.files)
+    assert (
+        f"conflict-marker: git grep matched 4 file(s); searched {corpus + 2}: {corpus} of the markdown corpus, 1 "
+        "more and 1 in a working-tree encoding; skipped 2 (1 binary, 0 link(s), 1 not a regular file, 0 not in the "
+        "working tree); 1 at a conflict-marker-size of its own"
+    ) in caplog.messages
+    caplog.clear()
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        cd.check_conflict_markers(dataclasses.replace(ctx, marker_matched=None, marker_sizes={}, marker_encodings={}))
+    assert any(m.startswith(f"conflict-marker: no git list; searched {corpus}: ") for m in caplog.messages)
+
+
+def _subcommand(argv: list[str]) -> str:
+    """The git subcommand ``argv`` runs: the first word after ``-C <root>`` and any ``-c <setting>`` pairs."""
+    words = argv[3:]
+    while words[:1] == ["-c"]:
+        words = words[2:]
+    return words[0]
+
+
+GitAnswer = tuple[int, str, str] | Exception
+
+
+def _git_answers(
+    answers: dict[str, GitAnswer], seen: list[tuple[list[str], bytes | None]] | None = None
+) -> Callable[..., tuple[int, str, str]]:
+    """A git runner that answers each subcommand from ``answers``, and records what it was asked in ``seen``."""
+
+    def run(argv: list[str], *, stdin: bytes | None = None) -> tuple[int, str, str]:
+        if seen is not None:
+            seen.append((argv, stdin))
+        answer = answers[_subcommand(argv)]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return run
+
+
+def test_marker_candidates_reads_git_grep_s_names_and_asks_for_tracked_text_only(tmp_path: Path) -> None:
+    seen: list[tuple[list[str], bytes | None]] = []
+    run = _git_answers({"grep": (0, 'src/thing.py\nREADME.md\n"a \\"quoted\\"\\tname.txt"\n', "")}, seen)
+    names = ("README.md", 'a "quoted"\tname.txt', "src/thing.py")
+    assert cd.marker_candidates(tmp_path, run) == (names, "git grep")
+    argv = seen[0][0]
+    assert _subcommand(argv) == "grep" and {"-l", "-E", "core.quotePath=true", "submodule.recurse=false"} <= {*argv}
+    assert argv[-3:] == ["--", ".", ":(exclude,attr:filter=lfs)"]  # LFS content is not searched
+    assert not {"--untracked", "--others", "--no-index", "-z", "-I"} & {*argv}  # tracked files, named in ASCII
+
+
+def test_marker_candidates_keeps_a_name_that_is_not_utf_8_byte_for_byte(tmp_path: Path) -> None:
+    """git quotes a byte past ASCII as an octal escape; the name is read back to its bytes, not replaced."""
+    run = _git_answers({"grep": (0, '"caf\\351.txt"\n"\\346\\227\\245.md"\n', "")})
+    names, _ = cd.marker_candidates(tmp_path, run)
+    assert names is not None
+    assert {n.encode("utf-8", "surrogateescape") for n in names} == {b"caf\xe9.txt", "\u65e5.md".encode()}
+
+
+DENIED = "error: failed to stat 'a.txt': Permission denied\n"
+
+
+@pytest.mark.parametrize(
+    ("answer", "names"), [((0, "b.txt\n", DENIED * 2), ("a.txt", "b.txt")), ((1, "", DENIED), ("a.txt",))]
+)
+def test_a_file_git_grep_could_not_read_is_among_its_candidates(
+    tmp_path: Path, answer: tuple[int, str, str], names: tuple[str, ...]
+) -> None:
+    """git grep says so on its standard error and carries on: the file it could not read is handed to the check,
+    whose own read of it is then a finding, never a pass."""
+    assert cd.marker_candidates(tmp_path, _git_answers({"grep": answer, "rev-parse": (0, "\n", "")})) == (
+        names,
+        "git grep",
+    )
+
+
+def test_an_unread_path_is_made_relative_to_the_root_when_the_root_is_a_subfolder(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """git grep's ``-l`` names are relative to the root it ran in, and its ``error:`` names relative to the top of the
+    work tree: the prefix git gives (``rev-parse --show-prefix``) is taken off, asked only when there is an error."""
+    err = "error: failed to stat 'sub/deep/locked.txt': Permission denied\n"
+    run = _git_answers({"grep": (0, "ok.txt\n", err), "rev-parse": (0, "sub/\n", "")})
+    with caplog.at_level("WARNING", logger="tools.check_docs"):
+        assert cd.marker_candidates(tmp_path, run) == (("deep/locked.txt", "ok.txt"), "git grep")
+    assert any("deep/locked.txt" in m and "conflict-marker finding" in m for m in caplog.messages)
+
+
+@pytest.mark.parametrize(
+    ("err", "prefix", "said"),
+    [
+        ("error: failed to stat 'other/x.txt': Permission denied\n", (0, "sub/\n", ""), "outside"),
+        ("error: failed to stat '../x.txt': Permission denied\n", (0, "\n", ""), "outside"),
+        ("error: failed to stat 'sub/../../x.txt': Permission denied\n", (0, "sub/\n", ""), "outside"),
+        ("error: failed to stat 'sub/x.txt': Permission denied\n", (128, "", "fatal: odd\n"), "rev-parse"),
+    ],
+)
+def test_an_unread_path_that_cannot_be_placed_under_the_root_stops_the_run(
+    tmp_path: Path, err: str, prefix: tuple[int, str, str], said: str
+) -> None:
+    run = _git_answers({"grep": (0, "", err), "rev-parse": prefix})
+    with pytest.raises(cd.BaseError, match=said):
+        cd.marker_candidates(tmp_path, run)
+
+
+def _deny_read(path: Path) -> Callable[[], None]:
+    """Refuse reading ``path`` to this user, or skip: icacls on Windows, the mode elsewhere (root reads it anyway)."""
+    if sys.platform == "win32":
+        user = os.environ.get("USERNAME", "")
+        done = subprocess.run(["icacls", str(path), "/deny", f"{user}:(R)"], capture_output=True, check=False)
+        if done.returncode != 0:
+            pytest.skip(f"icacls could not deny reading: {done.stderr!r}")
+
+        def undo() -> None:
+            subprocess.run(["icacls", str(path), "/remove:d", user], capture_output=True, check=False)
+
+    else:
+        path.chmod(0)
+
+        def undo() -> None:
+            path.chmod(0o644)
+
+    try:
+        path.read_bytes()
+    except OSError:
+        return undo
+    undo()
+    pytest.skip("this user reads the file whatever its permissions say")
+
+
+def test_a_file_git_grep_cannot_read_under_a_subfolder_root_is_a_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _needs_git()
+    files = {rel: text.encode() for rel, text in base_files().items()}
+    root = _git_repo(tmp_path, {**{f"sub/{rel}": data for rel, data in files.items()}, "sub/deep/locked.txt": b"x\n"})
+    assert cd.main([str(root / "sub")], env={"GITHUB_BASE_REF": ""}) == 0
+    undo = _deny_read(root / "sub" / "deep" / "locked.txt")
+    try:
+        assert cd.main([str(root / "sub")], env={"GITHUB_BASE_REF": ""}) == 1
+    finally:
+        undo()
+    found = [line for line in capsys.readouterr().out.splitlines() if line.startswith("[")]
+    assert len(found) == 1 and found[0].startswith(
+        "[conflict-marker] deep/locked.txt: could not be read, so not checked"
+    )
+
+
+@pytest.mark.parametrize("err", ["error: something went wrong\n", "error: no quotes, a.txt: denied\n"])
+def test_a_git_grep_error_that_names_no_file_stops_the_run(tmp_path: Path, err: str) -> None:
+    with pytest.raises(cd.BaseError, match="git grep"):
+        cd.marker_candidates(tmp_path, _git_answers({"grep": (0, "b.txt\n", err)}))
+
+
+def test_a_matched_file_whose_kind_cannot_be_read_is_a_finding_not_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """git grep's "failed to stat": a file whose stat is refused is not a file that is gone."""
+    ctx = _matched(tmp_path, base_files(), {"src/locked.py": b"x = 1\n"})
+    real_stat = Path.stat
+
+    def refuse(self: Path, *args: object, **kwargs: object) -> object:
+        if self.name == "locked.py":
+            raise PermissionError(13, "Permission denied", str(self))
+        return real_stat(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", refuse)
+    found = [f for f in cd.run(ctx) if f.check == "conflict-marker"]
+    assert [f.location for f in found] == ["src/locked.py"] and "could not be read" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    "err",
+    [
+        "Fehler: Konnte 'a.txt' nicht lesen: Permission denied\n",  # git's de catalogue
+        "erreur : \u00e9chec du stat de 'a.txt': Permission denied\n",  # and its fr one
+        "fatal: odd, though the exit was 0\n",
+        "something else\n",
+    ],
+)
+def test_a_git_grep_line_the_check_does_not_know_stops_the_run(tmp_path: Path, err: str) -> None:
+    """git runs in the C locale, so its lines are English; one the check does not recognise may be a file it could
+    not read in other words, so it is never only logged."""
+    with pytest.raises(cd.BaseError, match="does not recognise"):
+        cd.marker_candidates(tmp_path, _git_answers({"grep": (0, "b.txt\n", err)}))
+
+
+def test_a_git_grep_warning_is_logged_and_the_run_goes_on(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    err = "warning: unable to access 'x/.gitattributes': Permission denied\n"
+    with caplog.at_level("WARNING", logger="tools.check_docs"):
+        assert cd.marker_candidates(tmp_path, _git_answers({"grep": (0, "b.txt\n", err)})) == (("b.txt",), "git grep")
+    assert any("unable to access" in m for m in caplog.messages)
+
+
+def test_run_git_runs_git_in_the_c_locale(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A translated git words its errors in its catalogue's language: ``LC_ALL=C`` and no ``LANGUAGE`` keep them in
+    the English the check reads."""
+    seen: dict[str, str] = {}
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.update(kwargs["env"])  # type: ignore[arg-type]
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    monkeypatch.setenv("LANGUAGE", "de")
+    monkeypatch.setenv("LC_ALL", "de_DE.UTF-8")
+    monkeypatch.setenv("LANG", "fr_FR.UTF-8")
+    monkeypatch.setattr(cd.subprocess, "run", fake_run)
+    assert cd.run_git(["git", "--version"]) == (0, "", "")
+    assert seen["LC_ALL"] == "C" and "LANGUAGE" not in seen and "PATH" in {key.upper() for key in seen}
+
+
+def test_run_git_turns_git_tracing_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """git writes its traces to standard error, where git grep's own lines are read: every ``GIT_TRACE*`` variable is
+    taken out, and ``GIT_TRACE2``, ``GIT_TRACE2_PERF`` and ``GIT_TRACE2_EVENT`` are ``0``, which overrides a
+    ``trace2.*Target`` setting in git's configuration."""
+    seen: dict[str, str] = {}
+
+    def fake_run(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        seen.update(kwargs["env"])  # type: ignore[arg-type]
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    for name in ("GIT_TRACE", "GIT_TRACE_SETUP", "GIT_TRACE_PERFORMANCE", "GIT_TRACE2", "GIT_TRACE2_EVENT"):
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setattr(cd.subprocess, "run", fake_run)
+    cd.run_git(["git", "--version"])
+    traces = {key.upper(): value for key, value in seen.items() if key.upper().startswith("GIT_TRACE")}
+    assert traces == {"GIT_TRACE2": "0", "GIT_TRACE2_PERF": "0", "GIT_TRACE2_EVENT": "0"}
+
+
+def test_a_git_that_traces_by_its_environment_or_its_configuration_still_runs_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _needs_git()
+    root = _git_repo(tmp_path / "repo", {rel: text.encode() for rel, text in base_files().items()})
+    config = tmp_path / "gitconfig"
+    config.write_text("[trace2]\n\tnormalTarget = 2\n\tperfTarget = 2\n\teventTarget = 2\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(config))
+    monkeypatch.setenv("GIT_TRACE", "1")
+    monkeypatch.setenv("GIT_TRACE_SETUP", "2")
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 0, capsys.readouterr()
+
+
+def test_marker_candidates_that_matched_nothing_is_an_empty_list_not_a_failure(tmp_path: Path) -> None:
+    """git grep's exit 1 is its answer "no line matched"."""
+    assert cd.marker_candidates(tmp_path, _git_answers({"grep": (1, "", "")})) == ((), "git grep")
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (FileNotFoundError(2, "No such file", "git"), "git could not be run"),
+        ((128, "", "fatal: not a git repository (or any of the parent directories): .git\n"), "not a git work tree"),
+    ],
+)
+def test_marker_candidates_is_none_with_the_reason_when_there_is_no_git_to_ask(
+    tmp_path: Path, answer: GitAnswer, said: str
+) -> None:
+    paths, note = cd.marker_candidates(tmp_path, _git_answers({"grep": answer}))
+    assert paths is None and said in note
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (128, "", "fatal: detected dubious ownership in repository at '/w'\n"),
+        (128, "", "fatal: index file corrupt\n"),
+        (129, "", "error: unknown option\n"),
+        (2, "", ""),
+        TimeoutError("git did not answer"),
+        PermissionError(13, "Permission denied", "git"),
+    ],
+)
+def test_marker_candidates_raises_when_git_fails_rather_than_reading_nothing(tmp_path: Path, answer: GitAnswer) -> None:
+    """A git that fails is never "nothing matched": the check would pass over a tree it did not read."""
+    with pytest.raises(cd.BaseError, match="git grep"):
+        cd.marker_candidates(tmp_path, _git_answers({"grep": answer}))
+
+
+def _needs_git() -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+
+
+def _git_repo(root: Path, files: dict[str, bytes], *, untracked: dict[str, bytes] | None = None) -> Path:
+    """A git work tree at ``root`` with ``files`` committed and ``untracked`` written beside them, never added."""
+    for rel, data in {**files, **(untracked or {})}.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_bytes(data)
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "--", *files)
+    _git(root, "-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "-q", "-m", "the files")
+    return root
+
+
+def test_git_grep_finds_the_tracked_files_with_a_candidate_line_and_nothing_else(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The search is git's, over the working-tree copies of the files in the index: an untracked file is never read,
+    though ``git mergetool`` leaves its ``*.orig`` backup full of markers, and a new file is read once it is staged.
+    A file whose attributes say ``-diff`` (a lockfile, often) is still merged as text, so it is read; a file with a
+    NUL byte, which git merges as binary, is matched and then skipped. LFS content is not searched."""
+    _needs_git()
+    conflict = _conflict().encode()
+    root = _git_repo(
+        tmp_path,
+        {
+            "src/thing.py": b"x = 1\n" + conflict,
+            "src/clean.py": b"x = 1\n",
+            "Docs/notes.rst": f"Notes\n{SEPARATOR}\n".encode(),  # a candidate line: the check judges it, not git
+            "art/icon.png": b"\x89PNG\r\n\x1a\n\x00" + conflict,  # a NUL byte: taken as binary
+            "art/table.dat": conflict,  # no NUL byte: the attributes' word does not hide what is on disk
+            "package-lock.json": b"{\n" + conflict + b"}\n",  # -diff, and git still merges it as text
+            ".gitattributes": b"*.dat binary\npackage-lock.json -diff\n",
+        },
+        untracked={"src/thing.py.orig": conflict, "notes.txt": conflict},
+    )
+    (root / "src" / "new.py").write_bytes(conflict)
+    _git(root, "add", "src/new.py")
+    (root / "art" / "model.bin").write_bytes(conflict)  # committed below, then given to LFS by the attributes
+    _git(root, "add", "art/model.bin")
+    (root / ".gitattributes").write_bytes(b"*.dat binary\npackage-lock.json -diff\nart/model.bin filter=lfs\n")
+    matched, source = cd.marker_candidates(root, cd.run_git)
+    assert source == "git grep" and matched == (
+        "Docs/notes.rst",
+        "art/icon.png",
+        "art/table.dat",
+        "package-lock.json",
+        "src/new.py",
+        "src/thing.py",
+    )
+    ctx = dataclasses.replace(cd.load_context(root), marker_matched=matched)
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        found = cd.check_conflict_markers(ctx)
+    assert sorted({f.location.split(":")[0] for f in found}) == [
+        "art/table.dat",
+        "package-lock.json",
+        "src/new.py",
+        "src/thing.py",
+    ]
+    assert any("1 binary" in m for m in caplog.messages)
+    (root / "src" / "thing.py").unlink()  # deleted, the deletion not staged: nothing on disk for git to search
+    assert "src/thing.py" not in (cd.marker_candidates(root, cd.run_git)[0] or ())
+
+
+def test_the_command_reads_what_git_grep_matched_and_says_when_it_reads_only_the_markdown(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _needs_git()
+    files = {**base_files(), "src/thing.py": "x = 1\n" + _conflict(), ".gitignore": "build/\n"}
+    root = _git_repo(
+        tmp_path / "repo",
+        {rel: text.encode() for rel, text in files.items()},
+        untracked={"build/out.txt": _conflict().encode(), "src/thing.py.orig": _conflict().encode()},
+    )
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 1
+    out = capsys.readouterr().out
+    assert "[conflict-marker] src/thing.py:2: " in out and "build/out.txt" not in out and ".orig" not in out
+    assert "reading the markdown files only" not in out
+    plain = write_repo(tmp_path / "plain", base_files())
+    assert cd.main([str(plain)], env={"GITHUB_BASE_REF": ""}) == 0
+    assert "conflict-marker: reading the markdown files only: " in capsys.readouterr().out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a file name that is not UTF-8 cannot be made on Windows")
+def test_a_file_whose_name_is_not_utf_8_is_read_and_named(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _needs_git()
+    root = _git_repo(tmp_path, {rel: text.encode() for rel, text in base_files().items()})
+    name = os.fsdecode(b"caf\xe9.txt")
+    (root / name).write_bytes(_conflict().encode())
+    _git(root, "add", "--", name)
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 1
+    assert "[conflict-marker] caf\\udce9.txt:1: " in capsys.readouterr().out
+
+
+# ---- working-tree-encoding: a file git keeps as UTF-8 and writes out in another encoding
+def test_a_file_in_a_working_tree_encoding_is_decoded_and_read(tmp_path: Path) -> None:
+    """git merges such a file in its UTF-8 form and writes the result, markers included, back in the file's own
+    encoding: UTF-16 has a NUL byte in every ASCII character, so the search cannot see it and the check reads it."""
+    data = _conflict().replace("\n", "\r\n").encode("utf-16")  # a byte-order mark, then little-endian
+    ctx = _matched(tmp_path, base_files(), {"loc.txt": data, "odd.txt": b"x\n"})
+    ctx = dataclasses.replace(
+        ctx,
+        marker_matched=(),
+        marker_encodings={"loc.txt": "UTF-16LE-BOM", "odd.txt": "NOPE-9"},
+        marker_sizes={"odd.txt": 32},  # a size is no way out of a file that cannot be read
+    )
+    found = cd.run(ctx)
+    assert [f.location for f in found] == ["loc.txt:1", "loc.txt:3", "loc.txt:5", "odd.txt"]
+    detail = found[3].detail
+    assert "could not be read, so not checked" in detail and "NOPE-9" in detail
+    assert "such as UTF-16LE" in detail and "a conflict-marker-size does not opt it out" in detail
+
+
+def _git_writes(root: Path, encoding: str, text: str) -> bytes:
+    """The bytes git writes into the working tree for ``text`` under ``working-tree-encoding=<encoding>``: a UTF-8 blob,
+    as the index holds it, checked out. Skips when this git writes the UTF-8 unchanged (its iconv refused the name)."""
+    _needs_git()
+    root.mkdir(parents=True, exist_ok=True)
+    _git(root, "init", "-q", "-b", "main")
+    (root / ".gitattributes").write_text(f"a.txt -text working-tree-encoding={encoding}\n", encoding="utf-8")
+    blob = (
+        subprocess.run(
+            ["git", "-C", str(root), "hash-object", "-w", "--stdin"],
+            input=text.encode(),
+            capture_output=True,
+            check=True,
+        )
+        .stdout.decode()
+        .strip()
+    )
+    _git(root, "update-index", "--add", "--cacheinfo", f"100644,{blob},a.txt")
+    _git(root, "checkout", "--", "a.txt")
+    data = (root / "a.txt").read_bytes()
+    if data == text.encode():
+        pytest.skip(f"this git writes {encoding} as UTF-8: its iconv does not know the name")
+    return data
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "UCS-2",
+        "UCS-2LE",
+        "UCS-2BE",
+        "UCS-4",
+        "UCS-4LE",
+        "UCS-4BE",
+        "UTF-16",
+        "UTF-16LE",
+        "UTF-16BE",
+        "UTF-32",
+        "UTF-32LE",
+        "UTF-32BE",
+        "UTF-16LE-BOM",
+        "utf-16le",
+    ],
+)
+def test_a_conflict_as_git_writes_it_in_a_unicode_encoding_is_found(tmp_path: Path, name: str) -> None:
+    """git writes UCS-2 and UCS-4 through its iconv: libiconv, which Git for Windows ships, big-endian with no
+    byte-order mark, and glibc in the host's order. With no order in the name and no mark in the data, both orders
+    are read and their findings joined, so neither platform's file passes."""
+    data = _git_writes(tmp_path / "git", name, _conflict())
+    ctx = _matched(tmp_path / "tree", base_files(), {"a.txt": data})
+    ctx = dataclasses.replace(ctx, marker_matched=(), marker_encodings={"a.txt": name})
+    assert [f.location for f in cd.run(ctx)] == ["a.txt:1", "a.txt:3", "a.txt:5"]
+
+
+@pytest.mark.parametrize(
+    ("name", "data"),
+    [
+        ("UCS-2", _conflict().encode("utf-16-le")),  # as glibc writes it on a little-endian host: no mark
+        ("UTF-16", "\ufeff".encode("utf-16-le") + _conflict().encode("utf-16-le")),  # a mark decides the order
+    ],
+    ids=["no mark, little-endian", "a mark"],
+)
+def test_a_unicode_file_is_read_in_the_order_its_mark_says_or_in_both(tmp_path: Path, name: str, data: bytes) -> None:
+    ctx = _matched(tmp_path, base_files(), {"a.txt": data})
+    ctx = dataclasses.replace(ctx, marker_matched=(), marker_encodings={"a.txt": name})
+    assert [f.location for f in cd.run(ctx)] == ["a.txt:1", "a.txt:3", "a.txt:5"]  # once each, never twice
+    readings = cd._decodings(data, name)
+    if name == "UTF-16":
+        assert readings == (_conflict(),)  # the mark says little-endian, and only that order is read
+    else:
+        assert readings == (_conflict(), data.decode("utf-16-be", errors="replace"))  # no mark: both orders
+
+
+def test_an_encoded_file_git_grep_matched_is_read_as_its_bytes_too(tmp_path: Path) -> None:
+    """A name this git's iconv does not know leaves the file as UTF-8 on disk, and git grep matches it: its own bytes
+    are read beside the decoding, so its markers are not lost in a wrong one."""
+    ctx = _matched(tmp_path, base_files(), {"a.txt": _conflict().encode()})
+    ctx = dataclasses.replace(ctx, marker_matched=("a.txt",), marker_encodings={"a.txt": "UTF-16"})
+    assert [f.location for f in cd.run(ctx)] == ["a.txt:1", "a.txt:3", "a.txt:5"]
+
+
+def test_an_encoding_python_does_not_know_is_still_a_lookup_error() -> None:
+    with pytest.raises(LookupError):
+        cd._decodings(b"x", "EBCDIC-INT1")
+
+
+@pytest.mark.parametrize("name", ["idna", "undefined"])
+def test_an_encoding_python_knows_but_cannot_read_with_replacement_is_a_finding(tmp_path: Path, name: str) -> None:
+    """``idna`` and ``undefined`` are codecs Python knows that refuse ``errors="replace"`` (a ``UnicodeError``): the
+    file cannot be read, so it is the same finding as an encoding Python does not know, never a crash."""
+    ctx = _matched(tmp_path, base_files(), {"a.txt": b"x\n"})
+    ctx = dataclasses.replace(ctx, marker_matched=(), marker_encodings={"a.txt": name})
+    found = cd.run(ctx)
+    assert [f.location for f in found] == ["a.txt"]
+    assert "could not be read, so not checked" in found[0].detail and name in found[0].detail
+    assert "such as UTF-16LE" in found[0].detail
+
+
+def test_an_encoded_file_only_ls_files_named_that_is_not_in_the_tree_is_a_counted_skip(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """``git ls-files`` lists the index, so it names a file deleted and not staged, one marked skip-worktree or
+    assume-unchanged and removed, and one a sparse checkout leaves out: with no working-tree copy there is no marker.
+    One git grep named and that is not there is still a finding."""
+    ctx = _matched(tmp_path, base_files(), {})
+    ctx = dataclasses.replace(
+        ctx, marker_matched=("named.u16",), marker_encodings={"a.u16": "UTF-16", "named.u16": "UTF-16"}
+    )
+    with caplog.at_level("INFO", logger="tools.check_docs"):
+        found = cd.check_conflict_markers(ctx)
+    assert [f.location for f in found] == ["named.u16"] and "not there" in found[0].detail
+    assert any("1 not in the working tree" in m for m in caplog.messages)
+
+
+def _encoded_repo(root: Path) -> Path:
+    """A work tree whose ``loc/a.u16`` is UTF-16 by its attribute, beside the markdown the docs check needs."""
+    files = {rel: text.encode() for rel, text in base_files().items()}
+    files |= {".gitattributes": b"*.u16 working-tree-encoding=UTF-16LE-BOM\n", "loc/a.u16": "a\n".encode("utf-16")}
+    return _git_repo(root, files)
+
+
+@pytest.mark.parametrize("how", ["deleted, not staged", "skip-worktree", "assume-unchanged", "sparse checkout"])
+def test_an_encoded_file_missing_from_the_working_tree_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], how: str
+) -> None:
+    _needs_git()
+    root = _encoded_repo(tmp_path)
+    if how == "sparse checkout":
+        _git(root, "sparse-checkout", "set", "--no-cone", "/*", "!/loc/")
+    else:
+        if how != "deleted, not staged":
+            _git(root, "update-index", f"--{how}", "loc/a.u16")
+        (root / "loc" / "a.u16").unlink()
+    assert not (root / "loc" / "a.u16").exists()
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 0, capsys.readouterr().out
+
+
+def test_a_file_in_a_working_tree_encoding_is_asked_its_size(tmp_path: Path) -> None:
+    """git grep cannot see into it, so it is asked for its ``conflict-marker-size`` whatever it holds."""
+    ctx = dataclasses.replace(_matched(tmp_path, base_files(), {}), marker_encodings={"loc.txt": "UTF-16"})
+    assert "loc.txt" in cd.sized_candidates(ctx, ())
+
+
+def test_marker_encodings_lists_the_files_with_the_attribute_and_asks_their_encoding(tmp_path: Path) -> None:
+    seen: list[tuple[list[str], bytes | None]] = []
+    attr = "loc/a.txt\0working-tree-encoding\0UTF-16LE-BOM\0loc/b.txt\0working-tree-encoding\0unset\0"
+    run = _git_answers({"ls-files": (0, 'loc/a.txt\n"loc/b\\303\\251.txt"\n', ""), "check-attr": (0, attr, "")}, seen)
+    assert cd.marker_encodings(tmp_path, run) == {"loc/a.txt": "UTF-16LE-BOM"}
+    ls, check = seen
+    assert ls[0][-4:] == ["--", ".", ":(exclude,attr:!working-tree-encoding)", ":(exclude,attr:filter=lfs)"]
+    assert check[1] == "loc/a.txt\0loc/b\u00e9.txt\0".encode()
+
+
+def test_marker_encodings_asks_nothing_more_when_no_file_has_the_attribute(tmp_path: Path) -> None:
+    assert cd.marker_encodings(tmp_path, _git_answers({"ls-files": (0, "", "")})) == {}
+
+
+@pytest.mark.parametrize("answer", [(128, "", "fatal: odd\n"), TimeoutError("git did not answer")])
+def test_marker_encodings_raises_when_git_fails(tmp_path: Path, answer: GitAnswer) -> None:
+    with pytest.raises(cd.BaseError, match="ls-files"):
+        cd.marker_encodings(tmp_path, _git_answers({"ls-files": answer}))
+
+
+def test_a_real_conflict_in_a_utf_16_file_is_found(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A merge git makes itself: the conflict is in the working tree, UTF-16, and committed."""
+    _needs_git()
+    enc = lambda s: s.replace("\n", "\r\n").encode("utf-16")  # noqa: E731 - the file's own form
+    files = {rel: text.encode() for rel, text in base_files().items()}
+    files |= {
+        ".gitattributes": b"*.txt text working-tree-encoding=UTF-16LE-BOM eol=crlf\n",
+        "loc.txt": enc("a\nb\nc\n"),
+    }
+    root = _git_repo(tmp_path, files)
+    who = ("-c", "user.name=Ada", "-c", "user.email=ada@example.com")
+    _git(root, "checkout", "-q", "-b", "theirs")
+    (root / "loc.txt").write_bytes(enc("a\nT\nc\n"))
+    _git(root, *who, "commit", "-q", "-am", "theirs")
+    _git(root, "checkout", "-q", "main")
+    (root / "loc.txt").write_bytes(enc("a\nO\nc\n"))
+    _git(root, *who, "commit", "-q", "-am", "ours")
+    subprocess.run(["git", "-C", str(root), *who, "merge", "theirs"], capture_output=True, check=False)
+    _git(root, "add", "-A")
+    _git(root, *who, "commit", "-q", "-m", "the markers, committed")
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 1
+    out = capsys.readouterr().out
+    assert [line.split(": ")[0] for line in out.splitlines() if line.startswith("[conflict-marker]")] == [
+        f"[conflict-marker] loc.txt:{n}" for n in (2, 4, 6)
+    ]
+
+
+# ---- conflict-marker-size: git's own attribute, the way a fixture opts out
+def test_a_marker_at_another_size_is_read_at_that_size() -> None:
+    big = f"{'<' * 32} HEAD\nours\n{'=' * 32}\ntheirs\n{'>' * 32} fix/other\n"
+    assert cd.conflict_markers(_conflict() + big, size=32) == [
+        (6, "<" * 32),
+        (8, "=" * 32),
+        (10, ">" * 32),
+    ]
+    assert [number for number, _ in cd.conflict_markers(_conflict() + big)] == [1, 3, 5]
+
+
+def test_marker_sizes_asks_git_once_for_every_path_on_its_standard_input(tmp_path: Path) -> None:
+    seen: list[tuple[list[str], bytes | None]] = []
+    paths = ("a.txt", "fix/x.txt", "b.md", "c.md", "d.txt", "e.txt")
+    values = ("unspecified", "32", "set", "7", "0", "unset")
+    out = "".join(f"{p}\0conflict-marker-size\0{v}\0" for p, v in zip(paths, values, strict=True))
+    run = _git_answers({"check-attr": (0, out, "")}, seen)
+    assert cd.marker_sizes(tmp_path, paths, run) == {"fix/x.txt": 32}
+    [(argv, stdin)] = seen
+    assert {"-z", "--stdin", "conflict-marker-size"} <= {*argv}
+    assert stdin == b"a.txt\0fix/x.txt\0b.md\0c.md\0d.txt\0e.txt\0"
+
+
+@pytest.mark.parametrize(
+    ("value", "size"),
+    [
+        ("+9", 9),
+        ("009", 9),
+        ("\v9", 9),
+        ("\f9", 9),
+        ("9\v", None),
+        ("12abc", None),
+        ("\u00b2", None),
+        ("\u0661\u0662", None),
+        ("0", None),
+        ("-3", None),
+    ],
+)
+def test_a_size_is_read_as_git_reads_it(tmp_path: Path, value: str, size: int | None) -> None:
+    """git's own merge, tried value by value: ``+9``, ``009`` and a leading vertical tab or form feed (the only blanks
+    ``.gitattributes`` keeps in a value) write nine-character markers, and ``12abc``, a trailing vertical tab, ``0``
+    and ``-3`` its default seven. A digit that is not ASCII is no number to git."""
+    run = _git_answers({"check-attr": (0, f"a.txt\0conflict-marker-size\0{value}\0", "")})
+    assert cd.marker_sizes(tmp_path, ("a.txt",), run) == ({} if size is None else {"a.txt": size})
+
+
+def test_marker_sizes_does_not_ask_git_about_no_path(tmp_path: Path) -> None:
+    assert cd.marker_sizes(tmp_path, (), _git_answers({})) == {}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        (128, "", "fatal: detected dubious ownership in repository at '/w'\n"),
+        (0, "a.txt\0conflict-marker-size\0unspecified\0", ""),  # one answer for two paths
+        TimeoutError("git did not answer"),
+    ],
+)
+def test_marker_sizes_raises_when_git_fails(tmp_path: Path, answer: GitAnswer) -> None:
+    with pytest.raises(cd.BaseError, match="check-attr"):
+        cd.marker_sizes(tmp_path, ("a.txt", "b.txt"), _git_answers({"check-attr": answer}))
+
+
+def test_a_fixture_opts_out_with_git_s_conflict_marker_size(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A test fixture that holds git's markers on purpose sets ``conflict-marker-size`` in ``.gitattributes``: it is
+    read at its own size, so its seven-character markers are content and a conflict git writes into it is still one."""
+    _needs_git()
+    files = {rel: text.encode() for rel, text in base_files().items()}
+    files |= {
+        ".gitattributes": b"tests/fixtures/** conflict-marker-size=32\n",
+        "tests/fixtures/merge.txt": _conflict().encode(),
+        "tests/fixtures/merge.md": _conflict().encode(),  # markdown: read from the corpus, and opted out the same way
+        "src/thing.py": _conflict().encode(),  # the control: no attribute
+    }
+    root = _git_repo(tmp_path, files, untracked={"tests/fixtures/draft.md": _conflict().encode()})  # not yet added
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 1
+    out = capsys.readouterr().out
+    assert "[conflict-marker] src/thing.py:1: " in out and "[conflict-marker] tests/fixtures" not in out
+    big = f"{'<' * 32} HEAD\nours\n{'=' * 32}\ntheirs\n{'>' * 32} fix/other\n"
+    (root / "tests" / "fixtures" / "merge.txt").write_bytes(big.encode())  # a conflict at the fixture's own size
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 1
+    out = capsys.readouterr().out
+    assert [line.split(": ")[0] for line in out.splitlines() if "[conflict-marker] tests/fixtures" in line] == [
+        f"[conflict-marker] tests/fixtures/merge.txt:{n}" for n in (1, 3, 5)
+    ]
+
+
+def test_a_ticket_with_a_conflict_marker_is_refused_by_the_parser_naming_the_line() -> None:
+    text = _ticket("now", "Build it", "@ada", "In progress", body=f"## Notes\n\n{_conflict()}")
+    problems = cd.parse_ticket("Docs/plan/board/2026-10-02-build-it.md", text).problems
+    assert [p for p in problems if "conflict marker" in p] == [
+        f"a conflict marker at line {n} (`{m}`): the merge was not finished; resolve it"
+        for n, m in ((9, OURS), (11, SEPARATOR), (13, THEIRS))
+    ]
+
+
+def test_a_ticket_is_read_at_its_own_conflict_marker_size() -> None:
+    """The attribute is the one opt-out, for a ticket as for any file: seven-character markers are content at 32, and
+    a conflict git writes at 32 is still refused."""
+    text = _ticket("now", "Build it", "@ada", "In progress", body=f"## Notes\n\n{_conflict()}")
+    rel = "Docs/plan/board/2026-10-02-build-it.md"
+    assert not [p for p in cd.parse_ticket(rel, text, marker_size=32).problems if "conflict marker" in p]
+    big = _ticket("now", "Build it", "@ada", "In progress", body=f"{'<' * 32} HEAD\nours\n{'=' * 32}\n")
+    assert [p.split(" (")[0] for p in cd.parse_ticket(rel, big, marker_size=32).problems if "conflict" in p] == [
+        "a conflict marker at line 7",
+        "a conflict marker at line 9",
+    ]
+
+
+def test_a_ticket_with_its_own_size_in_gitattributes_passes_the_board_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _needs_git()
+    files = directory_board()
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
+        "now", "Build it", "@ada", "In progress: started", body=_conflict()
+    )
+    files[".gitattributes"] = f"{BOARD_DIR}/2026-10-02-build-it.md conflict-marker-size=32\n"
+    root = _git_repo(tmp_path, {rel: text.encode() for rel, text in files.items()})
+    assert cd.main([str(root)], env={"GITHUB_BASE_REF": ""}) == 0, capsys.readouterr().out
+    assert (
+        cd.ticket_marker_size(root, f"{BOARD_DIR}/2026-10-02-build-it.md", files[f"{BOARD_DIR}/2026-10-02-build-it.md"])
+        == 32
+    )
+    assert cd.ticket_marker_size(root, f"{BOARD_DIR}/2026-10-02-build-it.md", "no candidate line\n") == 7
+
+
+def test_a_ticket_marker_size_git_cannot_answer_is_gits_seven(tmp_path: Path) -> None:
+    """Outside a work tree, or with git failing, the ticket is read at 7: its markers are found, never hidden."""
+    assert cd.ticket_marker_size(tmp_path, "t.md", _conflict(), _git_answers({"check-attr": (128, "", "fatal")})) == 7
+
+
+def test_a_ticket_with_a_conflict_marker_is_a_board_finding_too(tmp_path: Path) -> None:
+    def mutate(files: dict[str, str]) -> None:
+        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
+            "now", "Build it", "@ada", "In progress: started", body=_conflict()
+        )
+
+    files = directory_board()
+    mutate(files)
+    found = findings_of(write_repo(tmp_path, files))
+    assert {f.check for f in found} == {"conflict-marker", "board"}
+    board = [f for f in found if f.check == "board"]
+    assert len(board) == 3 and all(f.location == f"{BOARD_DIR}/2026-10-02-build-it.md" for f in board)
+    assert all("conflict marker" in f.detail for f in board)
 
 
 # --------------------------------------------------------------------------- fences
@@ -3408,11 +4523,30 @@ def directory_board() -> dict[str, str]:
     files = base_files()
     del files["Docs/plan/BOARD.md"]
     files[f"{BOARD_DIR}/2026-10-01-first-gate.md"] = _ticket("gate", "G1", "none", "Open", "**Decider:** @ada\n")
-    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@ada", "Started")
-    files[f"{BOARD_DIR}/2026-10-03-then-this.md"] = _ticket("next", "Then this", "@Bo-B", "Queued")
-    files[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket("blocked", "Stuck", "@ada", "Waiting on G1")
-    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket("icebox", "An idea", "none", "Iceboxed", ICEBOX_LINES)
+    files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@ada", "In progress: started")
+    files[f"{BOARD_DIR}/2026-10-03-then-this.md"] = _ticket("next", "Then this", "@Bo-B", "Ready: queued")
+    files[f"{BOARD_DIR}/2026-10-04-stuck.md"] = _ticket("blocked", "Stuck", "@ada", "Blocked: waiting on G1")
+    files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket("icebox", "An idea", "none", "Draft: iceboxed", ICEBOX_LINES)
     files[f"{BOARD_DIR}/2026-09-30-done-thing.md"] = _ticket("now", "Done thing", "@ada", "Landed 2026-10-01 as #12")
+    return files
+
+
+#: ``directory_board()``'s tickets that are not a gate or landed, each with a free-text ``State``: how a ticket
+#: written before the ticket statuses reads, which fails ``ticket-status`` from 0.18.0.
+FREE_TEXT_STATES = {
+    "2026-10-02-build-it": "Started",
+    "2026-10-03-then-this": "Queued",
+    "2026-10-04-stuck": "Waiting on G1",
+    "2026-10-05-an-idea": "Iceboxed",
+}
+
+
+def free_text_board() -> dict[str, str]:
+    """``directory_board()`` with ``FREE_TEXT_STATES``: its tickets as they were written before the statuses."""
+    files = directory_board()
+    for name, state in FREE_TEXT_STATES.items():
+        rel = f"{BOARD_DIR}/{name}.md"
+        files[rel] = re.sub(r"(?m)^\*\*State:\*\* .*$", f"**State:** {state}", files[rel], count=1)
     return files
 
 
@@ -3480,7 +4614,7 @@ def test_a_file_in_the_board_directory_that_is_not_a_ticket_file_is_a_finding(
 ) -> None:
     def stray(f: dict[str, str]) -> None:
         f.update(directory_board())
-        f[f"{BOARD_DIR}/{name}"] = _ticket("now")
+        f[f"{BOARD_DIR}/{name}"] = _ticket("now", state="In progress")
 
     found = broken_dir(tmp_path, "board", stray)
     assert len(found) == 1 and found[0].location == f"{BOARD_DIR}/{name}" and why in found[0].detail
@@ -3514,42 +4648,44 @@ def test_a_non_markdown_file_in_the_board_directory_is_a_finding(tmp_path: Path)
 @pytest.mark.parametrize(
     ("section", "text", "word"),
     [
-        ("now", "# T\n\n**Owner:** @ada\n**State:** Open\n", "Section"),
-        ("now", "# T\n\n**Section:** now\n**State:** Open\n", "Owner"),
+        ("now", "# T\n\n**Owner:** @ada\n**State:** In progress\n", "Section"),
+        ("now", "# T\n\n**Section:** now\n**State:** In progress\n", "Owner"),
         ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n", "State"),
-        ("now", "# T\n\n**Section:** done\n**Owner:** @ada\n**State:** Open\n", "Section"),
-        ("now", "# T\n\n**Section:** now\n**Owner:** none\n**State:** Open\n", "Owner"),
-        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n**Decider:** @ada\n", "Decider"),
+        ("now", "# T\n\n**Section:** done\n**Owner:** @ada\n**State:** In progress\n", "Section"),
+        ("now", "# T\n\n**Section:** now\n**Owner:** none\n**State:** In progress\n", "Owner"),
+        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** In progress\n**Decider:** @ada\n", "Decider"),
         (
             "now",
-            "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n**Waits on:** [B](2026-10-02-build-it.md)\n",
+            "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** In progress\n"
+            "**Waits on:** [B](2026-10-02-build-it.md)\n",
             "Waits on",
         ),
-        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n**Costs:** 2 d\n", "Costs"),
-        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** Open\n**State:** Twice\n", "twice"),
-        ("now", "**Section:** now\n**Owner:** @ada\n**State:** Open\n", "title"),
+        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** In progress\n**Costs:** 2 d\n", "Costs"),
+        ("now", "# T\n\n**Section:** now\n**Owner:** @ada\n**State:** In progress\n**State:** Twice\n", "twice"),
+        ("now", "**Section:** now\n**Owner:** @ada\n**State:** In progress\n", "title"),
         ("gate", "# T\n\n**Section:** gate\n**Owner:** none\n**State:** Open\n**Cost:** 2 d\n", "Cost"),
         ("gate", "# T\n\n**Section:** gate\n**Owner:** none\n**State:** Open\n**Decider:** none\n", "Decider"),
         (
             "icebox",
-            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Iceboxed\n**Verdict:** Good\n"
+            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Draft: iceboxed\n**Verdict:** Good\n"
             "**Raised:** [x](../../README.md)\n",
             "Cost",
         ),
         (
             "icebox",
-            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Iceboxed\n**Cost:** 2 d\n"
+            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Draft: iceboxed\n**Cost:** 2 d\n"
             "**Raised:** [x](../../README.md)\n",
             "Verdict",
         ),
         (
             "icebox",
-            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Iceboxed\n**Cost:** 2 d\n**Verdict:** Good\n",
+            "# T\n\n**Section:** icebox\n**Owner:** none\n**State:** Draft: iceboxed\n**Cost:** 2 d\n"
+            "**Verdict:** Good\n",
             "Raised",
         ),
         (
             "icebox",
-            "# T\n\n**Section:** icebox\n**Owner:** @me\n**State:** Iceboxed\n**Cost:** 2 d\n**Verdict:** Good\n"
+            "# T\n\n**Section:** icebox\n**Owner:** @me\n**State:** Draft: iceboxed\n**Cost:** 2 d\n**Verdict:** Good\n"
             "**Raised:** [x](../../README.md)\n**Owner:** none\n",
             "twice",
         ),
@@ -3588,13 +4724,13 @@ def test_every_cost_form_on_the_board_today_parses(tmp_path: Path, cost: str) ->
         "icebox",
         "An idea",
         "none",
-        "Iceboxed",
+        "Draft: iceboxed",
         f"**Cost:** {cost}\n**Verdict:** Good\n**Raised:** [x](../../README.md)\n",
     )
     assert findings_of(write_repo(tmp_path, files)) == []
 
 
-def _icebox_ticket(state: str = "Iceboxed", cost: str | None = "2 d") -> str:
+def _icebox_ticket(state: str = "Draft: iceboxed", cost: str | None = "2 d") -> str:
     cost_line = "" if cost is None else f"**Cost:** {cost}\n"
     return _ticket(
         "icebox", "An idea", "none", state, f"{cost_line}**Verdict:** Good\n**Raised:** [x](../../README.md)\n"
@@ -3653,7 +4789,7 @@ def test_a_cost_without_a_number_and_a_unit_is_a_finding(tmp_path: Path, cost: s
             "icebox",
             "An idea",
             "none",
-            "Iceboxed",
+            "Draft: iceboxed",
             f"**Cost:** {cost}\n**Verdict:** Good\n**Raised:** [x](../../README.md)\n",
         )
 
@@ -3674,7 +4810,7 @@ def test_a_cost_without_a_number_and_a_unit_is_a_finding(tmp_path: Path, cost: s
 def test_raised_is_a_link_or_the_unrecorded_form_with_a_real_day(tmp_path: Path, raised: str, ok: bool) -> None:
     files = directory_board()
     files[f"{BOARD_DIR}/2026-10-05-an-idea.md"] = _ticket(
-        "icebox", "An idea", "none", "Iceboxed", f"**Cost:** 2 d\n**Verdict:** Good\n**Raised:** {raised}\n"
+        "icebox", "An idea", "none", "Draft: iceboxed", f"**Cost:** 2 d\n**Verdict:** Good\n**Raised:** {raised}\n"
     )
     found = findings_of(write_repo(tmp_path, files))
     assert ([(f.check, "Raised" in f.detail) for f in found] == []) is ok, [str(f) for f in found]
@@ -3711,19 +4847,30 @@ def _with_ticket(tmp: Path, section: str, state: str, extra: str = "") -> list[c
     return findings_of(write_repo(tmp, files))
 
 
+def _besides_free_text(found: list[cd.Finding], section: str, state: str) -> list[cd.Finding]:
+    """``found`` without ``BAD_TICKET``'s ``ticket-status`` finding for a ``State`` that opens with free text, which
+    ``board-state``'s words are read from (``queued``, ``pulled forward``, a done word later on): from 0.18.0 such a
+    ``State`` fails ``ticket-status`` too, so it is asserted here, once, and the rest is the test's."""
+    free = section != "gate" and cd.parse_ticket(BAD_TICKET, _ticket(section, state=state)).status is None
+    status = [f for f in found if f.check == "ticket-status" and f.location == BAD_TICKET]
+    assert len(status) == (1 if free else 0), [str(f) for f in found]
+    assert all("no ticket status" in f.detail for f in status), [str(f) for f in status]
+    return [f for f in found if f not in status]
+
+
 @pytest.mark.parametrize("section", ["now", "next", "blocked"])
 def test_a_moved_ticket_may_keep_its_verdict(tmp_path: Path, section: str) -> None:
-    state = "Queued" if section == "next" else "Started"
+    state = {"now": "In progress: started", "next": "Ready: queued", "blocked": "Blocked: waiting"}[section]
     assert _with_ticket(tmp_path, section, state, "**Verdict:** Good\n") == []
 
 
 @pytest.mark.parametrize("section", ["next", "blocked", "icebox"])
 def test_a_waits_on_line_linking_an_open_ticket_is_allowed(tmp_path: Path, section: str) -> None:
-    state = {"next": "Queued", "blocked": "Waiting", "icebox": "Iceboxed"}[section]
+    state = {"next": "Ready: queued", "blocked": "Blocked: waiting", "icebox": "Draft: iceboxed"}[section]
     assert _with_ticket(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n") == []
 
 
-@pytest.mark.parametrize(("section", "state"), [("now", "Started"), ("gate", "Open")])
+@pytest.mark.parametrize(("section", "state"), [("now", "In progress: started"), ("gate", "Open")])
 def test_a_waits_on_line_is_refused_on_now_and_on_a_gate(tmp_path: Path, section: str, state: str) -> None:
     found = _with_ticket(tmp_path, section, state, "**Waits on:** [Build it](2026-10-02-build-it.md)\n")
     assert [(f.check, f.location) for f in found] == [("board", BAD_TICKET)], [str(f) for f in found]
@@ -3743,7 +4890,7 @@ def test_a_waits_on_line_is_refused_on_now_and_on_a_gate(tmp_path: Path, section
 def test_a_ticket_whose_section_contradicts_its_state_is_a_finding(
     tmp_path: Path, section: str, state: str, words: str
 ) -> None:
-    found = _with_ticket(tmp_path, section, state)
+    found = _besides_free_text(_with_ticket(tmp_path, section, state), section, state)
     assert [(f.check, f.location) for f in found] == [("board-state", BAD_TICKET)], [str(f) for f in found]
     assert words in found[0].detail
 
@@ -3755,15 +4902,15 @@ def test_a_ticket_whose_section_contradicts_its_state_is_a_finding(
         ("gate", "Closed 2026-10-01 by the owner"),
         ("next", "Dropped: superseded"),
         ("icebox", "Dropped: superseded"),
-        ("icebox", "Iceboxed"),
-        ("next", "Queued"),
+        ("icebox", "Draft: iceboxed"),
+        ("next", "Ready: queued"),
         ("now", "Pulled forward by the owner 2026-11-03; building"),  # moved, so its state may say so
         ("gate", "Landed on a decision"),  # a gate closes in place, by a person's decision
         ("next", "Started; landed in part as #74"),  # only the first word is the state's kind
     ],
 )
 def test_a_ticket_whose_section_agrees_with_its_state_is_not(tmp_path: Path, section: str, state: str) -> None:
-    assert _with_ticket(tmp_path, section, state) == []
+    assert _besides_free_text(_with_ticket(tmp_path, section, state), section, state) == []
 
 
 @pytest.mark.parametrize(
@@ -3777,7 +4924,7 @@ def test_a_ticket_whose_section_agrees_with_its_state_is_not(tmp_path: Path, sec
 )
 def test_a_done_word_that_opens_a_later_clause_of_the_state_is_a_finding(tmp_path: Path, state: str) -> None:
     """A ticket is done only when its state starts with the word: later on, the ticket still reads as open."""
-    found = _with_ticket(tmp_path, "now", state)
+    found = _besides_free_text(_with_ticket(tmp_path, "now", state), "now", state)
     assert [(f.check, f.location) for f in found] == [("board-state", BAD_TICKET)], [str(f) for f in found]
     assert "starts with" in found[0].detail
 
@@ -3792,14 +4939,18 @@ def test_a_done_word_that_opens_a_later_clause_of_the_state_is_a_finding(tmp_pat
     ],
 )
 def test_a_done_word_in_prose_or_after_a_done_state_is_not_a_finding(tmp_path: Path, state: str) -> None:
-    assert _with_ticket(tmp_path, "now", state) == []
+    assert _besides_free_text(_with_ticket(tmp_path, "now", state), "now", state) == []
 
 
 @pytest.mark.parametrize(
     ("section", "state", "extra"),
     [
         ("done", "Landed as #3", ""),  # an unknown section: the board check's, not board-state's
-        ("now", "Started", "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n"),  # refused on now: not read
+        (
+            "now",
+            "In progress: started",
+            "**Waits on:** [Done thing](2026-09-30-done-thing.md)\n",
+        ),  # refused on now: not read
     ],
 )
 def test_a_ticket_the_board_check_refuses_gets_that_finding_alone(
@@ -3812,7 +4963,7 @@ def test_a_ticket_the_board_check_refuses_gets_that_finding_alone(
 def _waiting(tmp: Path, line: str, also: dict[str, str] | None = None) -> list[cd.Finding]:
     files = directory_board()
     files.update(also or {})
-    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES + line)
+    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Draft: iceboxed", ICEBOX_LINES + line)
     return findings_of(write_repo(tmp, files))
 
 
@@ -3854,7 +5005,7 @@ def test_a_wait_on_done_work_or_on_nothing_is_a_finding(tmp_path: Path, line: st
 def _waiting_with_body(tmp: Path, line: str, body: str) -> list[cd.Finding]:
     """A waiting ticket whose prose carries reference definitions."""
     files = directory_board()
-    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES + line) + body
+    files[BAD_TICKET] = _ticket("icebox", "The ticket", "none", "Draft: iceboxed", ICEBOX_LINES + line) + body
     return findings_of(write_repo(tmp, files))
 
 
@@ -3928,7 +5079,9 @@ def test_a_wait_line_in_indented_code_in_the_body_is_not_read(tmp_path: Path, in
 
 
 def test_a_header_named_line_in_the_body_is_kept_below_and_out_of_the_header() -> None:
-    ticket = cd.parse_ticket(BAD_TICKET, _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES) + DONE_BELOW)
+    ticket = cd.parse_ticket(
+        BAD_TICKET, _ticket("icebox", "The ticket", "none", "Draft: iceboxed", ICEBOX_LINES) + DONE_BELOW
+    )
     assert "Waits on" not in ticket.lines and ticket.problems == ()
     assert ticket.below == {"Waits on": "[Done thing](2026-09-30-done-thing.md)"}
 
@@ -3956,7 +5109,7 @@ def test_a_header_line_wrapped_onto_two_ends_the_header_and_the_finding_says_so(
         "icebox",
         "The ticket",
         "none",
-        "Iceboxed",
+        "Draft: iceboxed",
         "**Cost:** 2 d, and\nmore of it\n**Verdict:** Good\n**Raised:** [said](../../README.md)\n",
     )
     found = [f for f in findings_of(write_repo(tmp_path, files)) if f.check == "board"]
@@ -3997,7 +5150,8 @@ def test_a_header_like_line_in_code_or_prose_in_the_body_is_not_a_board_finding(
 
 def test_a_header_line_below_the_body_is_kept_even_when_the_header_has_it_and_the_header_is_unchanged() -> None:
     ticket = cd.parse_ticket(
-        BAD_TICKET, _ticket("icebox", "The ticket", "none", "Iceboxed", ICEBOX_LINES) + "\nThe body.\n\n**Cost:** 5 d\n"
+        BAD_TICKET,
+        _ticket("icebox", "The ticket", "none", "Draft: iceboxed", ICEBOX_LINES) + "\nThe body.\n\n**Cost:** 5 d\n",
     )
     assert ticket.lines["Cost"] == "2 d" and ticket.problems == ()
     assert ticket.below == {"Cost": "5 d"}
@@ -4034,7 +5188,7 @@ def test_cost_raised_and_was_owned_by_are_allowed_on_a_now_ticket(tmp_path: Path
         "now",
         "Build it",
         "@ada",
-        "Started",
+        "In progress: started",
         "**Cost:** 1 to 2 d\n**Raised:** [x](../../README.md)\n**Was owned by:** @Bo-B\n",
     )
     files[AUTHORED] = GOOD_SESSION
@@ -4055,10 +5209,10 @@ def test_a_login_on_a_ticket_must_be_on_the_roster_when_there_is_one(tmp_path: P
     files[AUTHORED] = GOOD_SESSION
     section = "gate" if "Decider" in line else "now"
     if line.startswith("**Owner"):
-        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@zed", "Started")
+        files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket("now", "Build it", "@zed", "In progress: started")
     else:
         files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
-            section, "Build it", "none" if section == "gate" else "@ada", "Started", line + "\n"
+            section, "Build it", "none" if section == "gate" else "@ada", "In progress: started", line + "\n"
         )
     found = findings_of(write_repo(tmp_path / "roster", files, framework=toml(extra=ROSTER)))
     assert [f.check for f in found] == ["board"] and "zed" in found[0].detail and "roster" in found[0].detail
@@ -4069,7 +5223,7 @@ def test_a_ticket_file_needs_no_status_and_no_incoming_link_but_its_own_links_co
     files = directory_board()
     files["Docs/only-from-a-row.md"] = _doc()  # linked from nowhere but a ticket's body
     files[f"{BOARD_DIR}/2026-10-02-build-it.md"] = _ticket(
-        "now", "Build it", "@ada", "Started", body="See [it](../../only-from-a-row.md).\n"
+        "now", "Build it", "@ada", "In progress: started", body="See [it](../../only-from-a-row.md).\n"
     )
     assert findings_of(write_repo(tmp_path, files)) == []
     found = broken_dir(
@@ -4272,7 +5426,7 @@ def test_a_login_ending_in_project_a_ticket_file_and_a_journal_file_are_not_exte
     files = directory_board()
     files[f"{PEOPLE}/ada-project.md"] = _person()
     files["Docs/journal/2026-10/2026-10-11-ada-project-0930.md"] = GOOD_SESSION
-    files[f"{BOARD_DIR}/2026-10-06-the-project.md"] = _ticket("next", "The project", "@ada", "Queued")
+    files[f"{BOARD_DIR}/2026-10-06-the-project.md"] = _ticket("next", "The project", "@ada", "Ready: queued")
     roster = ROSTER + '\n[[people]]\nlogin = "ada-project"\nname = "Ada P"\nrole = "owner"\n'
     assert checks_of(tmp_path / "clean", files, framework=toml(extra=roster)) == []
     files["Docs/journal/2026-10/notes-project.md"] = "stray\n"  # the journal's finding, not an extension's
@@ -4497,7 +5651,7 @@ class FakeGit:
     ) -> None:
         self.answers, self.missing, self.raises = answers, missing, raises
 
-    def __call__(self, argv: list[str]) -> tuple[int, str, str]:
+    def __call__(self, argv: list[str], *, stdin: bytes | None = None) -> tuple[int, str, str]:
         if self.missing:
             raise FileNotFoundError("git")
         if self.raises is not None:
@@ -4506,6 +5660,17 @@ class FakeGit:
         key = tuple(argv[3:])
         if key not in self.answers and key == TOPLEVEL:  # an empty runner is a directory that is no repository
             return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+        if key not in self.answers and _subcommand(argv) == "grep":  # conflict-marker's search (#581)
+            if TOPLEVEL in self.answers:
+                return 1, "", ""  # a work tree in which no tracked file matched: the markdown is still read
+            return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+        if key not in self.answers and _subcommand(argv) == "ls-files":  # no file has a working-tree-encoding
+            if TOPLEVEL in self.answers:
+                return 0, "", ""
+            return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+        if key not in self.answers and _subcommand(argv) == "check-attr":  # every path at git's default size
+            names = [name for name in (stdin or b"").split(b"\0") if name]
+            return 0, "".join(f"{name.decode()}\0conflict-marker-size\0unspecified\0" for name in names), ""
         code, out = self.answers.get(key, (1, ""))  # anything else unanswered is absent, as a --quiet query is
         return code, out, "" if code == 0 else f"fatal: {' '.join(key)}"
 
@@ -5655,85 +6820,155 @@ def test_a_ticket_with_every_new_line_and_section_passes(tmp_path: Path) -> None
     passes(tmp_path, full, framework=toml(extra=ROSTER))
 
 
-def test_old_tickets_pass_every_new_rule_and_a_free_text_state_is_a_warning_that_names_the_word(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Grace (1.1): a ticket written before the change has a free-text `State` and none of the new lines; it fails
-    nothing, and the run prints a warning naming the status to write."""
-    root = write_repo(tmp_path, directory_board())
-    ctx = cd.load_context(root)
-    assert [f for f in cd.run(ctx) if f.check in NEW_RULES] == []
-    warnings = cd.ticket_status_warnings(ctx)
-    assert any("2026-10-02-build-it.md" in w and "`In progress` here" in w for w in warnings), warnings
-    assert any("2026-10-03-then-this.md" in w and "`Ready` here" in w for w in warnings), warnings
-    assert not any("first-gate" in w or "done-thing" in w for w in warnings), warnings  # a gate; a status already
-    assert cd.main([str(root), cd.TICKET_STATUS_LIST], env={}, git=FakeGit({})) == 0
-    out = capsys.readouterr().out
-    assert "ticket-status: warning: Docs/plan/board/2026-10-05-an-idea.md" in out and "`Draft` here" in out
+def test_a_free_text_state_on_an_old_ticket_is_a_ticket_status_finding_that_names_the_word(tmp_path: Path) -> None:
+    """0.18.0 ends the grace of 0.16.0's 1.1: a ticket written before the statuses, with none of the new lines, fails on
+    a `State` that opens with free text, as a ticket in the new form does, and the finding names the status to write.
+    Every other rule that reads a missing line still passes it."""
+    found = findings_of(write_repo(tmp_path, free_text_board()))
+    assert [f for f in found if f.check in NEW_RULES and f.check != "ticket-status"] == [], [str(f) for f in found]
+    status = {f.location.rsplit("/", 1)[-1]: f.detail for f in found if f.check == "ticket-status"}
+    assert set(status) == {f"{name}.md" for name in FREE_TEXT_STATES}, status  # not the gate, not the landed ticket
+    assert "`In progress` here" in status["2026-10-02-build-it.md"]
+    assert "`Ready` here" in status["2026-10-03-then-this.md"]
+    assert "`Draft` here" in status["2026-10-05-an-idea.md"]
 
 
 def test_a_now_ticket_s_suggested_word_says_it_is_the_section_s_default_and_ready_if_nobody_started_it(
     tmp_path: Path,
 ) -> None:
     """#574: *Now* also holds tickets pulled forward and not started; `In progress` is only the section's default."""
-    warnings = cd.ticket_status_warnings(cd.load_context(write_repo(tmp_path, directory_board())))
-    now = [w for w in warnings if "2026-10-02-build-it.md" in w]
-    assert len(now) == 1 and "the Now section's default; `Ready` if nobody has started it" in now[0], warnings
-    others = [w for w in warnings if "2026-10-02-build-it.md" not in w]
-    assert others and not any("section's default" in w for w in others), warnings
+    found = [f for f in findings_of(write_repo(tmp_path, free_text_board())) if f.check == "ticket-status"]
+    now = [f.detail for f in found if f.location.endswith("2026-10-02-build-it.md")]
+    assert len(now) == 1 and "the Now section's default; `Ready` if nobody has started it" in now[0], now
+    others = [f.detail for f in found if not f.location.endswith("2026-10-02-build-it.md")]
+    assert others and not any("section's default" in d for d in others), others
 
 
-def test_a_free_text_warning_names_no_release_it_fails_from(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """The 0.16.1 trial: the warning said free text fails "from the release after the one that brings ticket
-    statuses", which 0.16.1 was, and 0.16.1 still only warned. It promises no release; a release that makes it fail
-    says so in its notes."""
-    root = write_repo(tmp_path, directory_board())
-    warnings = cd.ticket_status_warnings(cd.load_context(root))
-    assert warnings and all("release after" not in w for w in warnings), warnings
-    assert all("a release that makes it fail says so in its notes" in w for w in warnings), warnings
-    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
-    out = capsys.readouterr().out
-    assert "release after" not in out and "a release that makes them fail says so in its notes" in out, out
+#: The ordinary run's count line pointed at the list with these words; it is gone.
+TICKET_STATUS_LIST_HINT = f"tools/check_docs.py {cd.TICKET_STATUS_LIST}"
 
 
-def test_the_ordinary_run_folds_the_free_text_states_into_one_warning_with_a_count_and_the_command_for_the_list(
+def test_the_ordinary_run_fails_on_each_free_text_state_and_prints_no_warning_or_count(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The owner, 2026-12-07: one summary warning, not one line per ticket (the template's own board printed 82)."""
-    root = write_repo(tmp_path, directory_board())
-    count = len(cd.ticket_status_warnings(cd.load_context(root)))
-    assert count == 4  # build-it, then-this, stuck, an-idea: the gate and the landed ticket are not read
-    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    """0.18.0: the grace's warning, and the count line that folded it (the owner, 2026-12-07), are gone; each ticket is
+    its own finding, and nothing says it passes for now."""
+    root = write_repo(tmp_path, free_text_board())
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 1
     out = capsys.readouterr().out
-    assert out.count("ticket-status: warning") == 1, out
-    assert "ticket-status: warning: 4 tickets written before ticket statuses" in out
-    assert f"tools/check_docs.py {cd.TICKET_STATUS_LIST}" in out and "2026-10-05-an-idea.md" not in out
-    assert "no drift" in out  # a warning, not a finding
-    assert cd.main([cd.TICKET_STATUS_LIST, str(root)], env={}, git=FakeGit({})) == 0  # the list: one line each
-    listed = capsys.readouterr().out
-    assert listed.count("ticket-status: warning: Docs/plan/board/") == 4 and "docs check:" not in listed
+    assert out.count(f"[ticket-status] {BOARD_DIR}/") == len(FREE_TEXT_STATES), out
+    assert "ticket-status: warning" not in out and "passes for now" not in out, out
+    assert "says so in its notes" not in out and TICKET_STATUS_LIST_HINT not in out, out
 
 
-def test_one_free_text_state_is_counted_as_one_ticket_and_none_prints_no_summary(
+def test_the_ticket_status_list_names_each_free_text_ticket_and_its_word_and_runs_no_other_check(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    files = directory_board()
-    for name, word in (
-        ("2026-10-02-build-it", "In progress"),
-        ("2026-10-03-then-this", "Ready"),
-        ("2026-10-04-stuck", "Blocked"),
-    ):
-        rel = f"{BOARD_DIR}/{name}.md"
-        files[rel] = files[rel].replace("**State:** ", f"**State:** {word}: ")
-    root = write_repo(tmp_path, files)
-    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
-    assert "ticket-status: warning: 1 ticket written before ticket statuses" in capsys.readouterr().out
-    idea = f"{BOARD_DIR}/2026-10-05-an-idea.md"
-    (root / idea).write_text(files[idea].replace("**State:** ", "**State:** Draft: "), encoding="utf-8")
-    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
-    assert "ticket-status: warning" not in capsys.readouterr().out
+    """The 0.18.0 hand step's list: one line a ticket, the status to write in it, exit 0, and no verdict."""
+    root = write_repo(tmp_path, free_text_board())
     assert cd.main([cd.TICKET_STATUS_LIST, str(root)], env={}, git=FakeGit({})) == 0
-    assert "no ticket opens its State with free text" in capsys.readouterr().out
+    listed = capsys.readouterr().out.splitlines()
+    assert len(listed) == len(FREE_TEXT_STATES), listed
+    assert all(line.startswith(f"ticket-status: {BOARD_DIR}/") for line in listed), listed
+    assert not any("warning" in line or "passes for now" in line for line in listed), listed
+    idea = next(line for line in listed if "2026-10-05-an-idea.md" in line)
+    assert "`Draft` here" in idea and "'Iceboxed'" in idea, idea
+
+
+#: The line ``--ticket-status-list`` gives a path in the board directory that could not be read, or the directory.
+UNREAD_LINE = "ticket-status: {rel}: could not be read, so this list may be incomplete"
+#: The hand step's stop line: no ticket is left to give a status.
+NONE_LEFT = "ticket-status: no ticket opens its State with free text"
+
+
+def _listed(root: Path, capsys: pytest.CaptureFixture[str]) -> list[str]:
+    capsys.readouterr()
+    assert cd.main([cd.TICKET_STATUS_LIST, str(root)], env={}, git=FakeGit({})) == 0
+    return capsys.readouterr().out.splitlines()
+
+
+def _refuse_listing(monkeypatch: pytest.MonkeyPatch, root: Path, rel: str) -> None:
+    """``os.scandir`` refuses ``root / rel``, as a folder this account may not list does."""
+    real, target = os.scandir, os.path.normcase(os.path.abspath(root / rel))
+
+    def refusing(where: str | os.PathLike[str] = ".") -> object:
+        if os.path.normcase(os.path.abspath(os.fspath(where))) == target:
+            raise PermissionError(13, "Permission denied", os.fspath(where))
+        return real(where)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+
+
+UNREADABLE_TICKET = b"# X\n\n**Section:** now\n**Owner:** @ada\n**State:** Started \xff\n"
+
+
+def test_the_ticket_status_list_names_a_ticket_it_cannot_read_and_never_says_none_is_left(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Round 1 of #629's review: the list read only the tickets it could read, so with one left that it could not, it
+    said none was left, the hand step's stop line, while the ordinary run failed."""
+    root = write_repo(tmp_path, directory_board())
+    unread = f"{BOARD_DIR}/2026-10-11-bytes.md"
+    (root / unread).write_bytes(UNREADABLE_TICKET)
+    assert _listed(root, capsys) == [UNREAD_LINE.format(rel=unread)]
+
+
+def test_the_ticket_status_list_names_a_board_whose_only_ticket_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Round 2: with no ticket file it could read, the board read as hand-kept, and the list said none was left."""
+    files = {rel: text for rel, text in directory_board().items() if not rel.startswith(f"{BOARD_DIR}/")}
+    root = write_repo(tmp_path, files)
+    unread = f"{BOARD_DIR}/2026-10-11-bytes.md"
+    (root / BOARD_DIR).mkdir(parents=True)
+    (root / unread).write_bytes(UNREADABLE_TICKET)
+    assert _listed(root, capsys) == [UNREAD_LINE.format(rel=unread)]
+
+
+@pytest.mark.parametrize("refused", [BOARD_DIR, "Docs/plan"])  # the board directory, and a folder above it
+def test_the_ticket_status_list_names_a_board_directory_it_cannot_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], refused: str
+) -> None:
+    """Round 2: a board directory this account cannot list was skipped, and the list said none was left."""
+    root = write_repo(tmp_path, free_text_board())
+    _refuse_listing(monkeypatch, root, refused)
+    listed = _listed(root, capsys)
+    assert UNREAD_LINE.format(rel=BOARD_DIR) in listed and NONE_LEFT not in listed, listed
+
+
+def test_the_ticket_status_list_names_a_parent_s_folder_it_cannot_list(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A child ticket lives in its parent's folder, one level down: a folder there that cannot be listed has a line."""
+    files = directory_board()
+    folder = f"{BOARD_DIR}/2026-10-02-build-it"
+    files[f"{folder}/2026-10-20-child.md"] = _ticket("now", "Child", "@ada", "In progress")
+    root = write_repo(tmp_path, files)
+    _refuse_listing(monkeypatch, root, folder)
+    assert _listed(root, capsys) == [UNREAD_LINE.format(rel=folder)]
+
+
+def test_the_ticket_status_list_names_a_child_ticket_it_cannot_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Round 3: a child ticket lives a level down, in its parent's folder; one that cannot be read has its line, so the
+    list reads the board directory's whole tree, not only what is directly in it."""
+    files = directory_board()
+    files[f"{BOARD_DIR}/2026-10-02-build-it/2026-10-21-sibling.md"] = _ticket("now", "Sibling", "@ada", "In progress")
+    root = write_repo(tmp_path, files)
+    child = f"{BOARD_DIR}/2026-10-02-build-it/2026-10-20-child.md"
+    (root / child).write_bytes(UNREADABLE_TICKET)
+    assert _listed(root, capsys) == [UNREAD_LINE.format(rel=child)]
+
+
+def test_once_every_ticket_opens_with_a_status_the_list_says_so_and_the_run_passes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hand step's end: each ticket given its status (``directory_board()`` has them), the list says none left."""
+    root = write_repo(tmp_path, directory_board())
+    assert _listed(root, capsys) == [NONE_LEFT]
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    assert "ticket-status" not in capsys.readouterr().out
 
 
 # ---- ticket-status
@@ -6169,7 +7404,7 @@ def test_a_child_is_a_ticket_to_the_other_checks(tmp_path: Path) -> None:
             "next",
             "Then this",
             "@Bo-B",
-            "Queued",
+            "Ready: queued",
             "**Waits on:** [a child](2026-10-06-the-feature/2026-10-07-a-child.md)\n",
         )
 
@@ -6294,7 +7529,9 @@ def test_a_declaration_that_breaks_its_rules_stops_the_run_naming_the_field(
 def test_the_declarations_live_in_framework_toml_beside_the_roster(tmp_path: Path) -> None:
     config = fc.parse_framework_text(toml(extra=TICKET_LAYER))  # framework_config lets the three tables through
     assert config.template_version == "0.1.0"
-    schema = cd.load_ticket_schema(write_repo(tmp_path, {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml")
+    schema = cd.load_ticket_schema(
+        write_repo(tmp_path, {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml", SCHEMA_MODULES, ()
+    )
     assert schema.field_names == ("Attempts", "Lane") and "feature-epic" in schema.kind_names
     assert schema.child_ids_for("feature-epic").regex.fullmatch("JUMP-001-the-jump")
     assert schema.child_ids_for("feature") is None
@@ -6345,7 +7582,9 @@ def test_a_lane_declaration_that_breaks_its_rules_stops_the_run_naming_the_field
 @pytest.mark.parametrize("form", ["text", "choice"])
 def test_the_lane_field_is_the_one_declared_lane_true(tmp_path: Path, form: str) -> None:
     extra = TICKET_LAYER + "\n" + _lane_field(form=form) + "\n" + _lane_field(name="Track", lane="false")
-    schema = cd.load_ticket_schema(write_repo(tmp_path, {}, framework=toml(extra=extra)) / "framework.toml")
+    schema = cd.load_ticket_schema(
+        write_repo(tmp_path, {}, framework=toml(extra=extra)) / "framework.toml", SCHEMA_MODULES, ()
+    )
     assert schema.lane_field is not None and schema.lane_field.name == "Role" and schema.lane_field.lane is True
     assert schema.field("Track").lane is False and schema.field("Attempts").lane is False
 
@@ -6353,13 +7592,60 @@ def test_the_lane_field_is_the_one_declared_lane_true(tmp_path: Path, form: str)
 def test_with_no_lane_declared_or_its_module_off_there_is_no_lane_field(tmp_path: Path) -> None:
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
-    plain = cd.load_ticket_schema(write_repo(tmp_path / "a", {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml")
+    plain = cd.load_ticket_schema(
+        write_repo(tmp_path / "a", {}, framework=toml(extra=TICKET_LAYER)) / "framework.toml", SCHEMA_MODULES, ()
+    )
     assert plain.lane_field is None
     off = _lane_field(module="devblog")  # a template module, and it is off in toml()
-    schema = cd.load_ticket_schema(write_repo(tmp_path / "b", {}, framework=toml(extra=off)) / "framework.toml")
-    assert schema.lane_field is not None and schema.lane_field.name == "Role"
-    assert schema.active({"devblog": "off"}).lane_field is None
-    assert schema.active({"devblog": "on"}).lane_field == schema.lane_field
+    path = write_repo(tmp_path / "b", {}, framework=toml(extra=off)) / "framework.toml"
+    on = cd.load_ticket_schema(path, {**SCHEMA_MODULES, "devblog": "on"}, ())
+    assert on.lane_field is not None and on.lane_field.name == "Role"
+    assert cd.load_ticket_schema(path, {**SCHEMA_MODULES, "devblog": "off"}, ()).lane_field is None
+
+
+# --------------------------------------------------------------------------- the template's Lane field
+SCHEMA_MODULES = {"core": "on", "journal": "on", "devblog": "off"}
+ADA_PLAIN = fc.Person("ada", "Ada", "owner")
+ADA_BUILDER = fc.Person("ada", "Ada", "owner", lanes=("builder",))
+ADA_OLD = fc.Person("ada", "Ada", "owner", retired_lanes=("old",))
+
+
+def _core_schema(
+    tmp_path: Path, extra: str, people: tuple[fc.Person, ...], modules: dict[str, str] = SCHEMA_MODULES
+) -> ts.TicketSchema:
+    return cd.load_ticket_schema(
+        write_repo(tmp_path, {}, framework=toml(extra=extra)) / "framework.toml", modules, people
+    )
+
+
+@pytest.mark.parametrize("person", [ADA_BUILDER, ADA_OLD], ids=["live", "retired"])
+def test_a_row_declaring_a_lane_with_no_lane_field_gives_the_templates_lane_field(
+    tmp_path: Path, person: fc.Person
+) -> None:
+    schema = _core_schema(tmp_path, "", (fc.Person("bob", "Bob", "contributor"), person))
+    assert schema.lane_field is ts.CORE_LANE_FIELD
+    assert ts.CORE_LANE_FIELD == ts.TicketField("Lane", "core", ("now", "next", "blocked"), "text", (), True)
+
+
+def test_with_no_row_declaring_a_lane_the_template_declares_no_lane_field(tmp_path: Path) -> None:
+    schema = _core_schema(tmp_path, "", (ADA_PLAIN,))
+    assert schema.lane_field is None and schema.field("Lane") is None
+
+
+def test_a_forks_lane_field_is_the_lane_field_and_the_template_adds_none(tmp_path: Path) -> None:
+    schema = _core_schema(tmp_path, _lane_field(), (ADA_BUILDER,))
+    assert schema.lane_field is not None and schema.lane_field.name == "Role" and schema.field("Lane") is None
+
+
+@pytest.mark.parametrize("name", ["Lane", "lane"])
+def test_a_forks_field_named_lane_without_lane_true_leaves_no_lane_field(tmp_path: Path, name: str) -> None:
+    schema = _core_schema(tmp_path, _lane_field(name=name, form="integer", lane="false"), (ADA_BUILDER,))
+    assert schema.lane_field is None and schema.field("Lane").name == name
+
+
+def test_a_forks_lane_field_whose_module_is_off_gives_way_to_the_templates(tmp_path: Path) -> None:
+    schema = _core_schema(tmp_path, _lane_field(module="devblog"), (ADA_BUILDER,))
+    assert schema.lane_field is ts.CORE_LANE_FIELD and schema.field("Role") is None
 
 
 # --------------------------------------------------------------------------- where it stopped (ticket-stopped)
@@ -8351,3 +9637,1071 @@ def test_an_unreadable_handoff_is_left_to_the_corpus_check_not_called_missing(tm
     ctx = cd.load_context(root)
     assert handoff in ctx.unreadable
     assert cd.check_lane_handoff(ctx) == []
+
+
+# --------------------------------------------------------------------------- deferral-ticket (#609)
+DEFER_DAY = "2026-10-10"
+DEFER_RULES = f'deferral_rules_from = "{DEFER_DAY}"\n'
+DEFER_REL = "Docs/design/2026-10-10-a-design.md"
+TICKET_LINK = "[the ticket](../plan/board/2026-10-05-an-idea.md)"
+ISSUE_LINK = "[#42](https://github.com/someone/somewhere/issues/42)"
+UNTICKETED = "deferred work names no ticket: link its board ticket or forge issue, or end it `No ticket: <reason>`"
+PROSE = (
+    "a deferral section written as prose: make each deferred item a list item at the margin, with its ticket or "
+    "`No ticket:`"
+)
+
+
+def _deferred(
+    tmp: Path,
+    body: str,
+    *,
+    rel: str = DEFER_REL,
+    rules: str = DEFER_RULES,
+    added: dict[str, str] | None = None,
+    unread: bool = False,
+) -> list[str]:
+    """``deferral-ticket``'s findings, as ``location detail``, over a directory board with ``rel`` holding ``body``;
+    ``added`` is what git says each file's add day is (default: git has seen none, so every document is new), and
+    ``unread`` is git giving no answer."""
+    files = directory_board()
+    files[rel] = f"# A document\n\n**Status:** Proposed.\n\n{body}"
+    ctx = cd.load_context(write_repo(tmp, files, framework=toml(extra=rules)))
+    ctx = dataclasses.replace(ctx, added_days=None if unread else (added or {}))
+    return [f"{f.location} {f.detail}" for f in cd.check_deferral_ticket(ctx)]
+
+
+def _section(*items: str, heading: str = "## Not in scope") -> str:
+    return "Intro.\n\n" + heading + "\n\n" + "".join(f"{item}\n" for item in items) + "\n## Next\n\nMore.\n"
+
+
+def test_deferral_ticket_names_an_item_with_no_ticket_by_its_line_and_its_first_words(tmp_path: Path) -> None:
+    body = _section("- Animation, which needs a timeline we do not have yet and will not have for a while")
+    assert _deferred(tmp_path, body) == [
+        f"{DEFER_REL}:9 `Animation, which needs a timeline we do not have yet and wil` {UNTICKETED}"  # 60 characters
+    ]
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        f"- Curves: {TICKET_LINK}.",
+        f"- Curves: {ISSUE_LINK}.",
+        "- Curves. No ticket: smaller than a ticket when it arrives.",
+        f"- Curves,\n  which wait on {TICKET_LINK}",  # on a continuation line
+        f"- Curves\n  - its sub-part: {ISSUE_LINK}",  # in a nested item
+        f"1. Curves: {TICKET_LINK}.",
+        f"* Curves: {TICKET_LINK}.",
+        f"+ Curves: {TICKET_LINK}.",
+        "- Curves: [it](/Docs/plan/board/2026-10-05-an-idea.md).",  # from the root
+        "- Curves: [it](https://github.com/someone/somewhere/issues/42#issuecomment-1).",
+        "- Curves: [it][t].\n\n[t]: ../plan/board/2026-10-05-an-idea.md",  # reference-style
+        "- Curves: [it][t].\n\n[t]: https://github.com/o/r/issues/3#issuecomment-1",  # a reference to a comment
+        f"1) Curves: {TICKET_LINK}.",
+        "- Curves: <https://github.com/someone/somewhere/issues/42>.",  # an autolink
+        "- Curves: https://github.com/someone/somewhere/issues/42",  # a bare URL, which GitHub links
+        "- Curves: [the\n  ticket](../plan/board/2026-10-05-an-idea.md).",  # link text that wraps
+    ],
+)
+def test_deferral_ticket_passes_an_item_that_links_a_ticket_or_an_issue_or_says_why_not(
+    tmp_path: Path, item: str
+) -> None:
+    assert _deferred(tmp_path, _section(item)) == []
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        "- Curves: #42.",  # a bare number is no link
+        "- Curves: [the board](../plan/BOARD.md).",  # the page, not a ticket
+        "- Curves: [elsewhere](../standards/workflow.md).",
+        "- Curves: [a pull](https://github.com/someone/somewhere/pull/42).",
+        "- Curves: [issues](https://github.com/someone/somewhere/issues).",  # the list, not an issue
+        "- Curves. No ticket:",  # no reason
+        "- Curves. No ticket:   ",
+        "- Curves. no ticket: lower case is not the words.",
+        "- Curves: `[it](../plan/board/2026-10-05-an-idea.md)`.",  # in a code span: not a link
+        "- Curves: [it](../plan/board/README.md).",  # the board's index, not a ticket
+        "- Curves: [it](../plan/board/2026-10-05-an-idea.txt).",  # in the board, but no ticket file
+        "- Curves: https://github.com/o/r/issues/3abc",  # no whole issue number
+        "- Curves: seehttps://github.com/o/r/issues/3",  # glued to a word: no URL
+        "- Curves: https:///issues/3",  # no host
+        "- Curves: x/https://github.com/o/r/issues/3",  # after a slash: part of a path, no URL
+        "- Curves: https://github.com/o/r<b>/issues/3",  # a URL ends at a tag
+    ],
+)
+def test_deferral_ticket_refuses_what_only_looks_like_a_ticket(tmp_path: Path, item: str) -> None:
+    assert _deferred(tmp_path, _section(item)) == [f"{DEFER_REL}:9 `{item[2:62].strip()}` {UNTICKETED}"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Not in scope",
+        "## Not in this increment",
+        "## Not in this plan",
+        "## Out of scope",
+        "## What it does not do",
+        "## What this does not do",
+        "## What this does not do yet, and why",
+        "### What phase 1 does not do",
+        "## What does not do",
+        "## 10. Out of scope",
+        "### 2.3 Not in this plan",
+        "## 8. Out of scope / follow-ups",
+        "## *Not in scope*",
+        "## **Out of scope**",
+        "## _Not in this increment_",
+        "## **10. Out of scope**",
+        "## not in SCOPE",
+        "## Out of scope ##",  # a closing sequence
+        "## 10. *Out of scope*",  # a number, then emphasis
+        "### 2.3 _Not in scope_",
+    ],
+)
+def test_deferral_ticket_reads_every_heading_the_pattern_names(tmp_path: Path, heading: str) -> None:
+    assert _deferred(tmp_path, _section("- Curves.", heading=heading)) == [f"{DEFER_REL}:9 `Curves.` {UNTICKETED}"]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "## Notes",
+        "## Nothing in scope",
+        "# Not in scope",
+        "#### Not in scope",
+        "## In scope",
+        "##Not in scope",
+        "## Not intended for",
+        "## What does not change",
+        "## What this does not decide",
+        "### Not covered by this build",  # not the pattern's words
+        "## Things not in scope",  # the words, but not at the start
+    ],
+)
+def test_deferral_ticket_leaves_other_headings_alone(tmp_path: Path, heading: str) -> None:
+    assert _deferred(tmp_path, _section("- Curves.", heading=heading)) == []
+
+
+def test_deferral_ticket_reads_to_the_next_heading_of_its_level_and_through_deeper_ones(tmp_path: Path) -> None:
+    body = "## Not in scope\n\n- One.\n\n### Later\n\n- Two.\n\n## Next\n\n- Three.\n"
+    assert _deferred(tmp_path, body) == [
+        f"{DEFER_REL}:7 `One.` {UNTICKETED}",
+        f"{DEFER_REL}:11 `Two.` {UNTICKETED}",
+    ]
+
+
+def test_deferral_ticket_ends_a_third_level_section_at_a_second_level_heading(tmp_path: Path) -> None:
+    body = "### Not in scope\n\n- One.\n\n## Next\n\n- Two.\n"
+    assert _deferred(tmp_path, body) == [f"{DEFER_REL}:7 `One.` {UNTICKETED}"]
+
+
+def test_deferral_ticket_reports_a_prose_section_once_and_an_empty_one_never(tmp_path: Path) -> None:
+    prose = "## Out of scope\n\nAnimation and curves, both later.\nAnd instancers.\n\n## Next\n\nX.\n"
+    assert _deferred(tmp_path / "prose", prose) == [f"{DEFER_REL}:5 `Out of scope` {PROSE}"]
+    assert _deferred(tmp_path / "empty", "## Out of scope\n\n## Next\n\nX.\n") == []
+    assert _deferred(tmp_path / "last", "## Out of scope\n") == []
+    ending = "## Out of scope\n\nSome prose.\n"  # the document's last section is closed too
+    assert _deferred(tmp_path / "ending", ending) == [f"{DEFER_REL}:5 `Out of scope` {PROSE}"]
+    closed = "## Out of scope ##\n\nSome prose.\n"  # the closing sequence is not the heading's text
+    assert _deferred(tmp_path / "closed", closed) == [f"{DEFER_REL}:5 `Out of scope` {PROSE}"]
+
+
+def test_deferral_ticket_refuses_a_reference_to_what_only_looks_like_an_issue(tmp_path: Path) -> None:
+    body = _section("- Curves [it][r].\n\n[r]: https://github.com/o/r/issues/3abc")
+    assert _deferred(tmp_path, body) == [f"{DEFER_REL}:9 `Curves [it][r].` {UNTICKETED}"]
+
+
+def test_deferral_ticket_skips_fenced_code_both_as_heading_and_as_item(tmp_path: Path) -> None:
+    fenced_heading = "```markdown\n## Not in scope\n\n- Curves.\n```\n"
+    assert _deferred(tmp_path / "heading", fenced_heading) == []
+    fenced_item = "## Not in scope\n\n```text\n- Curves.\n```\n\n- Instancers. No ticket: never.\n"
+    assert _deferred(tmp_path / "item", fenced_item) == []
+
+
+def test_deferral_ticket_reads_designs_specs_and_plans_and_nothing_else(tmp_path: Path) -> None:
+    body = _section("- Curves.")
+    for rel in ("Docs/superpowers/specs/s.md", "Docs/superpowers/plans/p.md", "Docs/design/sub/d.md"):
+        assert _deferred(tmp_path / posixpath.basename(rel), body, rel=rel) == [f"{rel}:9 `Curves.` {UNTICKETED}"]
+    for rel in ("Docs/design/README.md", "Docs/standards/x.md", "Docs/notes.md"):
+        assert _deferred(tmp_path / rel.replace("/", "_"), body, rel=rel) == []
+
+
+def test_deferral_ticket_holds_a_document_git_added_on_the_day_or_never_saw_and_not_one_before(
+    tmp_path: Path,
+) -> None:
+    body = _section("- Curves.")
+    held = [f"{DEFER_REL}:9 `Curves.` {UNTICKETED}"]
+    assert _deferred(tmp_path / "on", body, added={DEFER_REL: DEFER_DAY}) == held
+    assert _deferred(tmp_path / "after", body, added={DEFER_REL: "2026-11-01"}) == held
+    assert _deferred(tmp_path / "unseen", body, added={"Docs/design/other.md": "2026-01-01"}) == held
+    assert _deferred(tmp_path / "before", body, added={DEFER_REL: "2026-10-09"}) == []
+
+
+@pytest.mark.parametrize("rules", ["", 'deferral_rules_from = "off"\n'], ids=["no key", "off"])
+def test_deferral_ticket_is_silent_with_no_key_or_off(tmp_path: Path, rules: str) -> None:
+    assert _deferred(tmp_path, _section("- Curves."), rules=rules) == []
+
+
+def test_deferral_ticket_is_silent_when_git_gave_no_answer(tmp_path: Path) -> None:
+    assert _deferred(tmp_path, _section("- Curves."), unread=True) == []
+
+
+def test_deferral_ticket_reads_a_crlf_document_by_the_same_lines(tmp_path: Path) -> None:
+    files = directory_board()
+    files[DEFER_REL] = "# D\r\n\r\n**Status:** Proposed.\r\n\r\n## Not in scope\r\n\r\n- Curves.\r\n"
+    root = write_repo(tmp_path, files, framework=toml(extra=DEFER_RULES))
+    ctx = dataclasses.replace(cd.load_context(root), added_days={})
+    assert [f"{f.location} {f.detail}" for f in cd.check_deferral_ticket(ctx)] == [
+        f"{DEFER_REL}:7 `Curves.` {UNTICKETED}"
+    ]
+
+
+# ---- the add days, from git
+def _dated_commit(root: Path, day: str, *paths: str) -> None:
+    _git(root, "add", "--", *paths)
+    env = {**os.environ, "GIT_COMMITTER_DATE": f"{day}T23:30:00-05:00", "GIT_AUTHOR_DATE": f"{day}T12:00:00+00:00"}
+    subprocess.run(
+        ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "x"],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+
+
+def test_added_days_are_the_utc_day_of_the_oldest_commit_that_added_each_document(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    files = directory_board()
+    files["Docs/design/2026-10-01-old.md"] = _doc()
+    files["Docs/superpowers/specs/ünïcode spec.md"] = _doc()
+    root = write_repo(tmp_path, files)
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/2026-10-01-old.md")
+    _dated_commit(root, "2026-10-03", "Docs/superpowers/specs/ünïcode spec.md")
+    _git(root, "rm", "-q", "--cached", "Docs/design/2026-10-01-old.md")
+    _dated_commit(root, "2026-10-05")  # deleted from the index: the file stays in the tree
+    _dated_commit(root, "2026-10-07", "Docs/design/2026-10-01-old.md")  # added again: the oldest add wins
+    (root / "Docs" / "superpowers" / "plans").mkdir(parents=True, exist_ok=True)
+    (root / "Docs" / "superpowers" / "plans" / "new.md").write_text(_doc(), encoding="utf-8")  # never committed
+    days, note = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    # 23:30 at UTC-5 is 04:30 the next day in UTC
+    assert days == {
+        "Docs/design/2026-10-01-old.md": "2026-10-02",
+        "Docs/superpowers/specs/ünïcode spec.md": "2026-10-04",
+    }
+    assert note == ""
+
+
+def test_added_days_name_documents_from_the_root_given_when_it_is_below_the_repository_s_top(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    design = tmp_path / "sub" / "Docs" / "design"
+    design.mkdir(parents=True)
+    (design / "a.md").write_text(_doc(), encoding="utf-8")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _dated_commit(tmp_path, "2026-10-01", "sub/Docs/design/a.md")
+    days, note = cd.read_added_days(tmp_path / "sub", fc.DocsConfig().terms_dirs, cd.run_git)
+    assert (days, note) == ({"Docs/design/a.md": "2026-10-02"}, "")
+
+
+def test_a_merge_in_progress_below_the_repository_s_top_reads_merge_heads_from_the_root_given(tmp_path: Path) -> None:
+    """Below the top, git names ``MERGE_HEAD`` relative to the root given (``../.git/MERGE_HEAD``), not to the top."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    design = tmp_path / "sub" / "Docs" / "design"
+    design.mkdir(parents=True)
+    for name in ("base.md", "side.md"):
+        (design / name).write_text(_doc(), encoding="utf-8")
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _dated_commit(tmp_path, "2026-10-01", "sub/Docs/design/base.md")
+    _git(tmp_path, "checkout", "-q", "-b", "side")
+    _dated_commit(tmp_path, "2026-10-03", "sub/Docs/design/side.md")
+    _git(tmp_path, "checkout", "-q", "main")
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+    _git(tmp_path, *who, "merge", "-q", "--no-ff", "--no-commit", "side")
+    days, note = cd.read_added_days(tmp_path / "sub", fc.DocsConfig().terms_dirs, cd.run_git)
+    assert (days, note) == ({"Docs/design/base.md": "2026-10-02", "Docs/design/side.md": "2026-10-04"}, "")
+
+
+def test_a_renamed_document_takes_its_rename_s_day(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path, {"Docs/design/a.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/a.md")
+    _git(root, "mv", "Docs/design/a.md", "Docs/design/b.md")
+    _dated_commit(root, "2026-10-05")
+    days, _ = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days is not None and days.get("Docs/design/b.md") == "2026-10-06", days
+
+
+def test_a_document_first_added_in_a_merge_takes_the_merge_s_day(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path, {"Docs/design/base.md": _doc(), "Docs/design/side.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/base.md")
+    _git(root, "checkout", "-q", "-b", "side")
+    _dated_commit(root, "2026-10-03", "Docs/design/side.md")
+    _git(root, "checkout", "-q", "main")
+    (root / "Docs" / "design" / "base.md").write_text(_doc(body="Changed.\n"), encoding="utf-8")
+    _dated_commit(root, "2026-10-05", "Docs/design/base.md")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "--no-commit", "side")
+    (root / "Docs" / "design" / "merged.md").write_text(_doc(), encoding="utf-8")  # written in the merge itself
+    _dated_commit(root, "2026-10-09", "Docs/design/merged.md")
+    days, _ = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days == {
+        "Docs/design/base.md": "2026-10-02",
+        "Docs/design/side.md": "2026-10-04",
+        "Docs/design/merged.md": "2026-10-10",
+    }
+
+
+def test_a_document_a_merge_in_progress_brings_in_takes_its_own_commit_s_day(tmp_path: Path) -> None:
+    """The commit hook runs before a merge is committed: a document the merged branch added is staged but not yet in
+    HEAD's history, and read as never seen it would be held, so the hook would refuse the merge."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path, {"Docs/design/base.md": _doc(), "Docs/design/side.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/base.md")
+    _git(root, "checkout", "-q", "-b", "side")
+    _dated_commit(root, "2026-10-03", "Docs/design/side.md")
+    _git(root, "checkout", "-q", "main")
+    (root / "Docs" / "design" / "main.md").write_text(_doc(), encoding="utf-8")  # only on HEAD's side
+    _dated_commit(root, "2026-10-05", "Docs/design/main.md")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "--no-commit", "side")
+    days, _ = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days == {
+        "Docs/design/base.md": "2026-10-02",
+        "Docs/design/side.md": "2026-10-04",
+        "Docs/design/main.md": "2026-10-06",
+    }
+
+
+def test_an_octopus_merge_in_progress_dates_what_every_head_brings_in(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path, {"Docs/design/base.md": _doc(), "Docs/design/a.md": _doc(), "Docs/design/b.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/base.md")
+    for branch, day in (("a", "2026-10-03"), ("b", "2026-10-05")):
+        _git(root, "checkout", "-q", "-b", branch, "main")
+        _dated_commit(root, day, f"Docs/design/{branch}.md")
+    _git(root, "checkout", "-q", "main")
+    _git(root, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-commit", "a", "b")
+    assert len((root / ".git" / "MERGE_HEAD").read_text(encoding="ascii").split()) == 2  # the fixture is an octopus
+    days, _ = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days == {
+        "Docs/design/base.md": "2026-10-02",
+        "Docs/design/a.md": "2026-10-04",
+        "Docs/design/b.md": "2026-10-06",
+    }
+
+
+def test_a_merge_in_progress_in_a_linked_worktree_reads_the_worktree_s_own_merge_heads(tmp_path: Path) -> None:
+    """In a linked worktree ``.git`` is a file, and the merge's heads are under the main repository's ``.git``, which
+    only ``git rev-parse --git-path`` names."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path / "main", {"Docs/design/base.md": _doc(), "Docs/design/side.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-01", "Docs/design/base.md")
+    _git(root, "checkout", "-q", "-b", "side")
+    _dated_commit(root, "2026-10-03", "Docs/design/side.md")
+    _git(root, "checkout", "-q", "main")
+    linked = tmp_path / "linked"
+    _git(root, "worktree", "add", "-q", "-b", "work", str(linked), "main")
+    _git(linked, "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-ff", "--no-commit", "side")
+    assert (linked / ".git").is_file()  # the fixture is a linked worktree
+    days, _ = cd.read_added_days(linked, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days == {"Docs/design/base.md": "2026-10-02", "Docs/design/side.md": "2026-10-04"}
+
+
+def test_a_git_that_names_no_merge_head_path_stops_the_run(tmp_path: Path) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "--git-path" in argv:
+            return 0, "\n", ""
+        return 0, "abc\n", ""
+
+    with pytest.raises(cd.BaseError, match="answered no path"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+
+
+def test_merge_heads_are_none_with_no_file_and_every_line_of_one(tmp_path: Path) -> None:
+    assert cd._merge_heads(tmp_path / "MERGE_HEAD") == []
+    one, two = "a" * 40, "b" * 64  # SHA-1 and SHA-256 names
+    (tmp_path / "MERGE_HEAD").write_text(f"{one}\n{two}\n", encoding="ascii")
+    assert cd._merge_heads(tmp_path / "MERGE_HEAD") == [one, two]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"",
+        b"\n",
+        b"not-a-commit\n",
+        b"a" * 40 + b"\nnot-a-commit\n",
+        b"a" * 39 + b"\n",
+        b"a" * 41 + b"\n",
+        b"A" * 40 + b"\n",
+        b"\xff" * 40,
+        None,
+    ],
+    ids=["empty", "blank", "a word", "one good one bad", "short", "long", "upper case", "not ascii", "a folder"],
+)
+def test_a_merge_head_file_the_check_cannot_read_stops_the_run(tmp_path: Path, content: bytes | None) -> None:
+    path = tmp_path / "MERGE_HEAD"
+    if content is None:
+        path.mkdir()
+    else:
+        path.write_bytes(content)
+    with pytest.raises(cd.BaseError):
+        cd._merge_heads(path)
+
+
+def test_added_days_say_why_not_for_no_work_tree_no_commit_and_a_shallow_clone(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    loose = write_repo(tmp_path / "loose", {"a.md": "x\n"})
+    assert cd.read_added_days(loose, fc.DocsConfig().terms_dirs, cd.run_git) == (
+        None,
+        f"{loose} is not a git work tree",
+    )
+    empty = write_repo(tmp_path / "empty", {"a.md": "x\n"})
+    _git(empty, "init", "-q", "-b", "main")
+    assert cd.read_added_days(empty, fc.DocsConfig().terms_dirs, cd.run_git) == ({}, "")  # nothing committed: all new
+    full = write_repo(tmp_path / "full", {"Docs/design/d.md": _doc()})
+    _git(full, "init", "-q", "-b", "main")
+    _dated_commit(full, "2026-10-01", "Docs/design/d.md")
+    (full / "Docs" / "design" / "d.md").write_text(_doc("Living", "Changed.\n"), encoding="utf-8")
+    _dated_commit(full, "2026-10-02", "Docs/design/d.md")
+    (full / "Docs" / "design" / "d.md").write_text(_doc("Living", "Changed again.\n"), encoding="utf-8")
+    _dated_commit(full, "2026-10-03", "Docs/design/d.md")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", f"file://{full.as_posix()}", str(shallow)],
+        check=True,
+        capture_output=True,
+    )
+    days, note = cd.read_added_days(shallow, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days is None and note == "a shallow clone: history is cut, so the day each document was added is unknown"
+
+
+def test_added_days_are_none_with_no_git(tmp_path: Path) -> None:
+    def missing(argv: list[str]) -> tuple[int, str, str]:
+        raise FileNotFoundError("git")
+
+    days, note = cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, missing)
+    assert days is None and note.startswith("git could not be run (FileNotFoundError")
+
+
+@pytest.mark.parametrize("failing", ["--is-inside-work-tree", "HEAD", "--is-shallow-repository", "MERGE_HEAD", "log"])
+def test_a_git_that_fails_otherwise_stops_the_run(tmp_path: Path, failing: str) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if failing in argv:
+            return 128, "", "fatal: something broke"
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        return 0, "abc\n", ""
+
+    with pytest.raises(cd.BaseError, match="something broke"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+
+
+@pytest.mark.parametrize("stamp", ["garbage", "", "12x", "99999999999999999999", "-99999999999999"])
+def test_a_record_with_a_time_no_day_holds_stops_the_run_and_never_crashes(tmp_path: Path, stamp: str) -> None:
+    log = f"\x01{stamp}\n\0Docs/design/bad.md\0\x011791160200\n\0Docs/design/good.md\0"
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "log" in argv:
+            return 0, log, ""
+        return 0, "abc\n", ""
+
+    with pytest.raises(cd.BaseError, match="a record of git log that the check cannot read"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+
+
+def test_main_says_when_deferral_ticket_could_not_read_git(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_repo(tmp_path, base_files(), framework=toml(extra=DEFER_RULES))
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+
+    cd.main([str(root)], env={}, git=run)
+    assert f"deferral-ticket: skipped: {root} is not a git work tree" in capsys.readouterr().out
+
+
+def test_main_never_reads_add_days_with_no_deferral_rules_key(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_repo(tmp_path, base_files(), framework=toml())
+    asked: list[list[str]] = []
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        asked.append(argv)
+        return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+
+    cd.main([str(root)], env={}, git=run)
+    assert "deferral-ticket" not in capsys.readouterr().out
+    assert not [argv for argv in asked if "--diff-filter=A" in argv]
+
+
+def test_main_runs_deferral_ticket_over_git_s_add_days_and_reports_its_finding(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    files = directory_board()
+    files[DEFER_REL] = f"# A document\n\n**Status:** Proposed.\n\n{_section('- Curves, untracked.')}"
+    root = write_repo(tmp_path, files, framework=toml(extra=DEFER_RULES))
+    _git(root, "init", "-q", "-b", "main")
+    _dated_commit(root, "2026-10-12", ".")
+    code = cd.main([str(root)], env={})
+    out = capsys.readouterr().out
+    assert f"{DEFER_REL}:9" in out and UNTICKETED in out, out
+    assert code == 1
+
+
+def test_main_stops_with_exit_2_when_git_log_fails_and_never_skips_the_check(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_repo(tmp_path, base_files(), framework=toml(extra=DEFER_RULES))
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "--diff-filter=A" in argv:
+            return 128, "", "fatal: the add-day log broke"
+        if "--git-path" in argv:
+            return 0, ".git/MERGE_HEAD\n", ""  # no merge in progress: git names a file that is not there
+        if "--verify" in argv:
+            return 0, "abc\n", ""
+        return 128, "", "fatal: not a git repository (or any of the parent directories): .git"
+
+    code = cd.main([str(root)], env={}, git=run)
+    captured = capsys.readouterr()
+    assert "the add-day log broke" in captured.err and "deferral-ticket: skipped" not in captured.out
+    assert code == 2
+
+
+def test_a_document_listed_twice_takes_its_earliest_add_day(tmp_path: Path) -> None:
+    def stamp(day: str) -> int:
+        return int(datetime.fromisoformat(f"{day}T12:00:00+00:00").timestamp())
+
+    log = f"\x01{stamp('2026-10-01')}\n\0{DEFER_REL}\0\x01{stamp('2026-10-20')}\n\0{DEFER_REL}\0"
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "--diff-filter=A" in argv:
+            return 0, log, ""
+        return 0, "abc\n", ""
+
+    assert cd.read_added_days(tmp_path, ("Docs/design",), run) == ({DEFER_REL: "2026-10-01"}, "")
+
+
+def test_the_add_day_log_is_read_with_signatures_off(tmp_path: Path) -> None:
+    seen: list[list[str]] = []
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        seen.append(argv)
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "--git-path" in argv:
+            return 0, ".git/MERGE_HEAD\n", ""  # no merge in progress: git names a file that is not there
+        return 0, "abc\n" if "--verify" in argv else "", ""
+
+    cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+    (log,) = [argv for argv in seen if "--diff-filter=A" in argv]
+    at = log.index("log.showSignature=false")
+    assert log[at - 1] == "-c" and at < log.index("log")
+
+
+def test_a_git_that_says_not_a_repository_in_any_case_gives_no_add_days(tmp_path: Path) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        return 128, "", "fatal: Not a Git repository (or any of the parent directories): .git\n"
+
+    days, why = cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+    assert days is None and "not a git work tree" in why
+
+
+# ---- the key
+@pytest.mark.parametrize("value", ['"2026-10-10"', '"off"'])
+def test_deferral_rules_from_reads_a_day_or_off(tmp_path: Path, value: str) -> None:
+    config = fc.parse_framework_text(toml(extra=f"deferral_rules_from = {value}\n"))
+    assert config.deferral_rules_from == value.strip('"')
+    assert fc.parse_framework_text(fc.dump_framework(config)).deferral_rules_from == value.strip('"')
+
+
+@pytest.mark.parametrize("value", ['"2026-02-30"', '"soon"', "2026-10-10", '""', "1"])
+def test_deferral_rules_from_refuses_anything_else(value: str) -> None:
+    with pytest.raises(fc.ConfigError, match=r"checks\.deferral_rules_from.*must be a quoted day"):
+        fc.parse_framework_text(toml(extra=f"deferral_rules_from = {value}\n"))
+
+
+def _answering_git(tmp: Path, log: str = "", raise_at: str | None = None, error: type[OSError] = TimeoutError):
+    """A git that answers as a work tree with history, ``log`` for the log, and raises ``error`` at ``raise_at``."""
+
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if raise_at is not None and raise_at in argv:
+            raise error(f"git {raise_at} did not answer")
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, "false\n", ""
+        if "log" in argv:
+            return 0, log, ""
+        return 0, "abc\n", ""
+
+    return run
+
+
+@pytest.mark.parametrize("log", ["not a log at all\0Docs/design/a.md\0", "Docs/design/a.md\0"])
+def test_git_log_output_with_no_record_in_it_stops_the_run(tmp_path: Path, log: str) -> None:
+    with pytest.raises(cd.BaseError, match="git log wrote no record the check can read"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, _answering_git(tmp_path, log))
+
+
+def test_git_log_with_nothing_added_is_an_empty_answer(tmp_path: Path) -> None:
+    assert cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, _answering_git(tmp_path, "")) == ({}, "")
+
+
+@pytest.mark.parametrize("raise_at", ["--is-inside-work-tree", "HEAD", "--is-shallow-repository", "--git-path", "log"])
+@pytest.mark.parametrize("error", [TimeoutError, PermissionError], ids=["timeout", "refused"])
+def test_a_git_that_times_out_or_is_refused_stops_the_run_and_is_never_a_skip(
+    tmp_path: Path, raise_at: str, error: type[OSError]
+) -> None:
+    with pytest.raises(cd.BaseError, match="did not answer"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, _answering_git(tmp_path, "", raise_at, error))
+
+
+def test_a_context_not_built_by_main_holds_nothing_until_git_is_read(tmp_path: Path) -> None:
+    files = directory_board()
+    files[DEFER_REL] = f"# A document\n\n**Status:** Proposed.\n\n{_section('- Curves.')}"
+    ctx = cd.load_context(write_repo(tmp_path, files, framework=toml(extra=DEFER_RULES)))
+    assert ctx.added_days is None and cd.check_deferral_ticket(ctx) == []
+
+
+@pytest.mark.parametrize("rule", ["- - -", "* * *", "***", "___", "-----"])
+def test_deferral_ticket_reads_a_thematic_break_as_no_item(tmp_path: Path, rule: str) -> None:
+    body = _section("- Curves. No ticket: never.", rule, "- Instancers. No ticket: never.")
+    assert _deferred(tmp_path, body) == []
+
+
+def test_an_unreadable_design_earns_no_deferral_finding_and_is_left_to_the_corpus_check(tmp_path: Path) -> None:
+    files = directory_board()
+    root = write_repo(tmp_path, files, framework=toml(extra=DEFER_RULES))
+    (root / "Docs" / "design").mkdir(parents=True, exist_ok=True)
+    (root / DEFER_REL).write_bytes(b"\xff\xfe## Not in scope\n\n- Curves.\n")
+    ctx = dataclasses.replace(cd.load_context(root), added_days={})
+    assert DEFER_REL in ctx.unreadable and cd.check_deferral_ticket(ctx) == []
+
+
+@pytest.mark.parametrize("answer", ["", "maybe\n"], ids=["empty", "neither"])
+def test_a_work_tree_answer_that_is_neither_true_nor_false_stops_the_run(tmp_path: Path, answer: str) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        return (0, answer, "") if "--is-inside-work-tree" in argv else (0, "", "")
+
+    with pytest.raises(cd.BaseError, match="--is-inside-work-tree"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+
+
+def test_a_work_tree_answer_of_false_is_a_skip(tmp_path: Path) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        return (0, "false\n", "") if "--is-inside-work-tree" in argv else (0, "", "")
+
+    assert cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run) == (None, f"{tmp_path} is not a git work tree")
+
+
+@pytest.mark.parametrize("answer", ["", "maybe\n"], ids=["empty", "neither"])
+def test_a_shallow_answer_that_is_neither_true_nor_false_stops_the_run(tmp_path: Path, answer: str) -> None:
+    def run(argv: list[str]) -> tuple[int, str, str]:
+        if "--is-inside-work-tree" in argv:
+            return 0, "true\n", ""
+        if "--is-shallow-repository" in argv:
+            return 0, answer, ""
+        return 0, "abc\n", ""
+
+    with pytest.raises(cd.BaseError, match="--is-shallow-repository"):
+        cd.read_added_days(tmp_path, fc.DocsConfig().terms_dirs, run)
+
+
+def test_no_module_level_name_of_check_docs_is_assigned_twice() -> None:
+    tree = ast.parse(Path(cd.__file__).read_text(encoding="utf-8"))
+    names = [
+        target.id
+        for node in tree.body
+        if isinstance(node, (ast.Assign, ast.AnnAssign))
+        for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+        if isinstance(target, ast.Name)
+    ]
+    assert sorted({name for name in names if names.count(name) > 1}) == []
+
+
+@pytest.mark.parametrize("underline", ["-----", "====="])
+def test_an_underlined_title_is_no_heading_so_the_section_runs_on_and_none_opens(
+    tmp_path: Path, underline: str
+) -> None:
+    runs_on = f"Intro.\n\n## Not in scope\n\n- Curves. No ticket: never.\n\nLater\n{underline}\n\n- Instancers.\n"
+    assert _deferred(tmp_path / "on", runs_on) == [f"{DEFER_REL}:14 `Instancers.` {UNTICKETED}"]
+    opens = f"Intro.\n\nNot in scope\n{underline}\n\n- Curves.\n\n## Next\n\nMore.\n"
+    assert _deferred(tmp_path / "none", opens) == []
+
+
+@pytest.mark.parametrize(
+    "between",
+    [
+        "Some text\n```\ncode\n```\n---\n",
+        "Some text\n~~~\ncode\n~~~\n---\n",
+        "> a note\n---\n",
+        "| x |\n|---|\n| y |\n---\n",
+        "<br>\n---\n",
+        "Some text\n\n    code\n---\n",
+    ],
+    ids=["backtick-fence", "tilde-fence", "blockquote", "table", "html", "indented-code"],
+)
+def test_a_rule_after_any_block_keeps_the_section_open(tmp_path: Path, between: str) -> None:
+    body = f"## Not in scope\n\n- Curves. No ticket: never.\n\n{between}\n- Instancers.\n"
+    findings = _deferred(tmp_path, body)
+    assert len(findings) == 1 and f"`Instancers.` {UNTICKETED}" in findings[0], findings
+
+
+def test_a_title_above_a_fence_and_a_rule_opens_no_section(tmp_path: Path) -> None:
+    body = "## Design\n\nNot in this release; the reader is:\n```\nx\n```\n---\n\n- Curves.\n"
+    assert _deferred(tmp_path, body) == []
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("- Curves.\n- Animation. No ticket: later.\n", ["Curves."]),
+        ("1. Curves.\n2) Animation.\n* Rigs.\n+ Hair.\n", ["Curves.", "Animation.", "Rigs.", "Hair."]),
+        ("-\tCurves.\n", ["Curves."]),
+        ("-\n- Animation. No ticket: later.\n", [""]),
+        # a list marker needs a space after it, and the list starts at the margin
+        ("-Curves.\n", "prose"),
+        ("  - Curves.\n", "prose"),
+        ("\t- Curves.\n", "prose"),
+        # what follows the first line is the item's: a line with no blank before it, an indented one, a nested list
+        ("- Curves\nNo ticket: later.\n", []),
+        ("- Curves\n\n  No ticket: later.\n", []),
+        ("- Curves\n\n\tNo ticket: later.\n", []),
+        ("- Curves\n  - No ticket: in the list under it.\n", []),
+        ("- Curves\n  ```\n  x\n  ```\n  No ticket: after an indented fence.\n", []),
+        ("- Curves\n<details>No ticket: in a tag.</details>\n", []),
+        # an item ends at a line at the margin after a blank line, a rule, a fence or a comment at the margin
+        ("- Curves\n\nNo ticket: a paragraph after the list.\n", ["Curves"]),
+        ("- Curves\n---\nNo ticket: after a rule.\n", ["Curves"]),
+        ("- Curves\n  ---\n  No ticket: after a rule in the item.\n", []),
+        ("- Curves\n```\nx\n```\nNo ticket: after a fence.\n", ["Curves"]),
+        ("- Curves\n  ```\n  x\n  ```\nNo ticket: after a fence in the item.\n", ["Curves"]),
+        ("- Curves\n<!-- a note -->\nNo ticket: after a comment.\n", ["Curves"]),
+        ("- Curves\n```\nx\n```\n  No ticket: indented, after a fence at the margin.\n", ["Curves"]),
+        ("- Curves\n### Sub\nNo ticket: under a deeper heading.\n", ["Curves"]),
+        # a heading closes the section wherever it is indented, up to three spaces
+        ("- Curves. No ticket: later.\n  ## Detail\n- Animation.\n", []),
+        # four spaces in is no heading: the line is the item's
+        ("- Curves\n    ## Next\n  No ticket: later.\n", []),
+        # a heading of any level is no prose, and ends the item
+        ("#### Detail\n", []),
+        # an indented line after a rule, or after a paragraph that ended the item, is not the item's
+        ("- Curves\n---\n  No ticket: indented, after a rule.\n", ["Curves"]),
+        ("- Curves\n\nA paragraph.\n  No ticket: indented, after the paragraph.\n", ["Curves"]),
+        # two dashes are no rule, and ten digits no list marker
+        ("- Curves\n--\nNo ticket: after two dashes.\n", []),
+        ("1234567890. Curves.\n", "prose"),
+    ],
+    ids=[
+        "margin-items",
+        "every-marker",
+        "tab-after-marker",
+        "empty-item",
+        "no-space",
+        "indented-list",
+        "tabbed-list",
+        "line-with-no-blank",
+        "indented-after-blank",
+        "tab-after-blank",
+        "nested-list",
+        "indented-fence",
+        "tag-on-a-line",
+        "margin-after-blank",
+        "rule",
+        "indented-rule",
+        "margin-fence",
+        "fence-closing-the-item",
+        "margin-comment",
+        "indented-after-a-margin-fence",
+        "deeper-heading",
+        "indented-heading",
+        "four-spaces-is-no-heading",
+        "deepest-heading",
+        "indented-after-a-rule",
+        "indented-after-a-paragraph",
+        "two-dashes",
+        "ten-digits",
+    ],
+)
+def test_an_item_is_a_list_line_at_the_margin_and_runs_to_the_next_break(
+    tmp_path: Path, body: str, expected: object
+) -> None:
+    """The deferral section's reading, as the workflow states it: not CommonMark's, but one a writer can predict."""
+    findings = _deferred(tmp_path, f"## Not in scope\n\n{body}\n## Next\n\nMore.\n")
+    if expected == "prose":
+        assert findings == [f"{DEFER_REL}:5 `Not in scope` {PROSE}"]
+    else:
+        assert [f.split("`")[1] for f in findings] == expected, findings
+
+
+def test_a_deferral_heading_inside_an_open_section_neither_reopens_nor_resets_it(tmp_path: Path) -> None:
+    body = "## Not in scope\n\n- A. No ticket: x.\n\n### Out of scope\n\nProse.\n\n### Later\n\n- B.\n"
+    assert _deferred(tmp_path, body) == [f"{DEFER_REL}:15 `B.` {UNTICKETED}"]
+
+
+def test_an_item_of_forty_thousand_lines_is_read_in_linear_time() -> None:
+    text = "## Not in scope\n\n- Curves\n" + "  and more\n" * 40_000
+    began = time.monotonic()
+    (found,) = cd.deferrals(text)
+    assert time.monotonic() - began < 5, "the reader is not linear in an item's lines"
+    assert found.text.count("and more") == 40_000
+
+
+@pytest.mark.parametrize(
+    "item",
+    ["- Curves `No ticket: later`.", "- Curves `https://github.com/o/r/issues/3`."],
+    ids=["no-ticket", "issue-url"],
+)
+def test_a_tie_inside_a_code_span_is_no_tie(tmp_path: Path, item: str) -> None:
+    (finding,) = _deferred(tmp_path, _section(item))
+    assert finding.startswith(f"{DEFER_REL}:9 `Curves `") and finding.endswith(UNTICKETED), finding
+
+
+def test_an_issue_linked_by_a_reference_definition_ties_its_item(tmp_path: Path) -> None:
+    body = _section("- Curves, [the issue][r].", "", "[r]: https://github.com/o/r/issues/3")
+    assert _deferred(tmp_path, body) == []
+
+
+def test_a_url_search_over_hostile_text_is_linear() -> None:
+    text = "Curves http://" + "x.http://" * 20_000
+    began = time.monotonic()
+    assert not cd.deferral_tied(DEFER_REL, text, "", "Docs/plan/board")
+    assert time.monotonic() - began < 1, "the issue-URL search is not linear"
+
+
+def test_an_autolink_on_an_item_s_lazy_line_is_still_the_item_s(tmp_path: Path) -> None:
+    body = "## Not in scope\n\n- Curves, see\n<https://github.com/o/r/issues/3>\n"
+    assert _deferred(tmp_path, body) == []
+
+
+@pytest.mark.parametrize("block", ["```\nx\n```\n", "<!-- a note -->\n"], ids=["fence", "comment"])
+def test_a_block_at_the_margin_ends_an_item_and_one_indented_to_it_stays_its(tmp_path: Path, block: str) -> None:
+    ended = f"## Not in scope\n\n- Curves.\n{block}See No ticket: never.\n"
+    assert _deferred(tmp_path / "ended", ended) == [f"{DEFER_REL}:7 `Curves.` {UNTICKETED}"]
+    indented = "".join(f"  {part}\n" for part in block.splitlines())
+    kept = f"## Not in scope\n\n- Curves.\n{indented}  No ticket: never.\n"
+    assert _deferred(tmp_path / "kept", kept) == []
+
+
+def test_an_item_s_lazy_line_and_a_rule_under_it_make_no_heading(tmp_path: Path) -> None:
+    body = "## Not in scope\n\n- Curves. No ticket: never.\nwrapped on\n---\n\n- Instancers. No ticket: never.\n"
+    assert _deferred(tmp_path, body) == []
+
+
+def test_the_root_commit_s_documents_keep_their_day_whatever_log_show_root_says(tmp_path: Path) -> None:
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    root = write_repo(tmp_path, {"Docs/design/base.md": _doc()})
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "log.showRoot", "false")
+    _dated_commit(root, "2026-10-01", "Docs/design/base.md")
+    days, _ = cd.read_added_days(root, fc.DocsConfig().terms_dirs, cd.run_git)
+    assert days == {"Docs/design/base.md": "2026-10-02"}
+
+
+# --------------------------------------------------------------------------- a ticket's lane (ticket-field)
+VALUE_ROW = _roster_with('"builder"', '"old"')  # ada: builder, and old retired; Bo-B declares none
+LANED = f"{BOARD_DIR}/2026-10-07-laned.md"
+NOT_A_LANE = (
+    "`{name}` is declared by ai-studio without lane = true, and the roster declares lanes, so no ticket can carry one: "
+    "mark it lane = true ([[ticket_field]], form text or choice), or rename it"
+)
+
+
+def _off_row(value: str, login: str = "ada", lanes: str = "builder") -> str:
+    return f"`Lane` is '{value}', not a lane of @{login} (lanes on its [[people]] row: {lanes})"
+
+
+def _laned(
+    tmp_path: Path,
+    line: str,
+    *,
+    owner: str = "@ada",
+    section: str = "now",
+    extra: str = LANE_RULES + VALUE_ROW,
+    journal: str = "on",
+) -> list[cd.Finding]:
+    files = directory_board()
+    lines = ICEBOX_LINES if section == "icebox" else ""
+    state = "Draft" if section == "icebox" else "In progress"
+    files[LANED] = _ticket(section, "Laned", owner, state, lines + line)
+    return findings_of(write_repo(tmp_path, files, framework=toml(journal=journal, extra=extra)))
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["", "**Lane:** builder\n", "**Lane:** Builder\n", "**Lane:** old\n"],
+    ids=["none", "live", "case", "retired"],
+)
+def test_a_lane_on_its_owners_row_passes(tmp_path: Path, line: str) -> None:
+    assert _laned(tmp_path, line) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "shown"),
+    [("nobody", "nobody"), ("`builder`", "`builder`"), ("x" * 45, "x" * 40 + "...")],
+    ids=["off the row", "backticked", "cut"],
+)
+def test_a_lane_off_its_owners_row_is_one_ticket_field_finding(tmp_path: Path, value: str, shown: str) -> None:
+    found = _laned(tmp_path, f"**Lane:** {value}\n")
+    assert [(f.check, f.location, f.detail) for f in found] == [("ticket-field", LANED, _off_row(shown))]
+
+
+def test_the_templates_lane_off_the_row_is_a_finding_and_never_a_warning(tmp_path: Path) -> None:
+    files = directory_board()
+    files[LANED] = _ticket("now", "Laned", "@ada", "In progress", "**Lane:** nobody\n")
+    ctx = cd.load_context(write_repo(tmp_path, files, framework=toml(extra=LANE_RULES + VALUE_ROW)))
+    assert ctx.schema.lane_field is ts.CORE_LANE_FIELD and cd.lane_value_warnings(ctx) == []
+
+
+def test_an_owner_whose_row_declares_no_lane_is_held_with_none(tmp_path: Path) -> None:
+    found = _laned(tmp_path, "**Lane:** builder\n", owner="@Bo-B")
+    assert [(f.check, f.location, f.detail) for f in found] == [
+        ("ticket-field", LANED, _off_row("builder", "Bo-B", "none"))
+    ]
+
+
+def test_an_empty_lane_is_only_the_forms_finding(tmp_path: Path) -> None:
+    found = _laned(tmp_path, "**Lane:**\n")
+    assert len(found) == 1 and found[0].check == "ticket-field" and "empty" in found[0].detail, [str(f) for f in found]
+
+
+@pytest.mark.parametrize(
+    "owner",
+    ["none", "ada", "xada", "@carol"],
+    ids=["none", "no at", "no at, a login after one letter", "off the roster"],
+)
+def test_an_owner_not_on_the_roster_gives_nothing_from_the_lane_rule(tmp_path: Path, owner: str) -> None:
+    found = _laned(tmp_path, "**Lane:** nobody\n", owner=owner)
+    assert not any(f.detail.startswith("`Lane` is ") for f in found), [str(f) for f in found]
+
+
+def test_a_lane_on_an_icebox_ticket_is_the_sections_finding(tmp_path: Path) -> None:
+    found = _laned(tmp_path, "**Lane:** nobody\n", section="icebox")
+    assert [f.check for f in found] == ["ticket-field"] and "not allowed on a icebox ticket" in found[0].detail
+
+
+@pytest.mark.parametrize(
+    ("extra", "journal"),
+    [(VALUE_ROW, "on"), ('lane_rules_from = "off"\n' + VALUE_ROW, "on"), (LANE_RULES + VALUE_ROW, "off")],
+    ids=["no key", "off", "journal off"],
+)
+def test_without_the_key_a_lane_off_the_row_gives_nothing(tmp_path: Path, extra: str, journal: str) -> None:
+    assert _laned(tmp_path, "**Lane:** nobody\n", extra=extra, journal=journal) == []
+
+
+def test_with_no_row_declaring_a_lane_a_lane_line_is_undeclared_as_before(tmp_path: Path) -> None:
+    found = _laned(tmp_path, "**Lane:** builder\n", extra=LANE_RULES + ROSTER)
+    assert [(f.check, f.location) for f in found] == [("board", LANED)], [str(f) for f in found]
+
+
+@pytest.mark.parametrize("key", [LANE_RULES, ""], ids=["with the key", "without it"])
+@pytest.mark.parametrize("name", ["Lane", "lane"])
+def test_a_field_named_lane_without_lane_true_is_one_finding_at_framework_toml(
+    tmp_path: Path, name: str, key: str
+) -> None:
+    extra = key + VALUE_ROW + _lane_field(name=name, form="integer", lane="false")
+    found = findings_of(write_repo(tmp_path, directory_board(), framework=toml(extra=extra)))
+    assert [(f.check, f.location, f.detail) for f in found] == [
+        ("ticket-field", "framework.toml", NOT_A_LANE.format(name=name))
+    ]
+
+
+def test_a_field_named_lane_without_lane_true_is_no_finding_when_no_row_declares_a_lane(tmp_path: Path) -> None:
+    extra = LANE_RULES + ROSTER + _lane_field(name="Lane", form="integer", lane="false")
+    assert findings_of(write_repo(tmp_path, directory_board(), framework=toml(extra=extra))) == []
+
+
+ROLE_FIELD = _lane_field()  # a fork's text field Role, lane = true, in Now
+ROLE_WARNING = (
+    "ticket-field: warning: {rel}: @ada's lane '{value}' is on {n} ticket(s) and not on @ada's row; add it to lanes or "
+    "retired_lanes in [[people]] (it passes for now; a release that makes it fail says so in its notes)"
+)
+
+
+def _roled(tmp_path: Path, values: list[str], *, roster: str = VALUE_ROW) -> Path:
+    files = directory_board()
+    for i, value in enumerate(values):
+        files[f"{BOARD_DIR}/2026-10-{7 + i:02d}-roled.md"] = _ticket(
+            "now", "Roled", "@ada", "In progress", f"**Role:** {value}\n"
+        )
+    return write_repo(tmp_path, files, framework=toml(extra=LANE_RULES + roster + ROLE_FIELD))
+
+
+def test_a_forks_lane_value_on_the_row_passes_with_no_warning(tmp_path: Path) -> None:
+    root = _roled(tmp_path, ["builder"])
+    assert findings_of(root) == [] and cd.lane_value_warnings(cd.load_context(root)) == []
+
+
+def test_a_forks_lane_value_off_the_row_is_one_warning_and_no_finding(tmp_path: Path, capsys) -> None:
+    root = _roled(tmp_path, ["nobody"])
+    assert findings_of(root) == []
+    warning = ROLE_WARNING.format(rel=f"{BOARD_DIR}/2026-10-07-roled.md", value="nobody", n=1)
+    assert cd.lane_value_warnings(cd.load_context(root)) == [warning]
+    assert cd.main([str(root)], env={}, git=FakeGit({})) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out.count(warning) == 1
+    assert cd.main([str(root), cd.TICKET_STATUS_LIST], env={}, git=FakeGit({})) == 0
+    assert warning not in capsys.readouterr().out
+
+
+def test_one_warning_per_owner_and_value_counting_its_tickets_without_case(tmp_path: Path) -> None:
+    root = _roled(tmp_path, ["Nobody", "nobody", "NOBODY", "art"])
+    warnings = cd.lane_value_warnings(cd.load_context(root))
+    assert warnings == [
+        ROLE_WARNING.format(rel=f"{BOARD_DIR}/2026-10-07-roled.md", value="Nobody", n=3),
+        ROLE_WARNING.format(rel=f"{BOARD_DIR}/2026-10-10-roled.md", value="art", n=1),
+    ]
+
+
+def test_one_value_off_two_owners_rows_is_a_warning_for_each_owner(tmp_path: Path) -> None:
+    root = _roled(tmp_path, ["nobody"])
+    other = f"{BOARD_DIR}/2026-10-08-roled.md"
+    (root / other).write_text(
+        _ticket("now", "Roled", "@Bo-B", "In progress", "**Role:** nobody\n"), encoding="utf-8", newline="\n"
+    )
+    warnings = cd.lane_value_warnings(cd.load_context(root))
+    bob = ROLE_WARNING.format(rel=other, value="nobody", n=1).replace("@ada", "@Bo-B")
+    assert warnings == [ROLE_WARNING.format(rel=f"{BOARD_DIR}/2026-10-07-roled.md", value="nobody", n=1), bob]
+
+
+def test_a_forks_lane_value_is_not_warned_of_when_no_row_declares_a_lane(tmp_path: Path) -> None:
+    root = _roled(tmp_path, ["nobody"], roster=ROSTER)
+    assert findings_of(root) == [] and cd.lane_value_warnings(cd.load_context(root)) == []

@@ -211,7 +211,7 @@ def test_the_seeds_agree_on_the_journal_cadence_and_the_icebox_columns(made: Pat
 def test_a_made_repository_s_tickets_open_with_a_ticket_status(made: Path) -> None:
     """#584: the seed ticket's State was free text, so every new repository began with a ticket-status warning."""
     ctx = cd.load_context(made)
-    assert cd.ticket_status_warnings(ctx) == []
+    assert cd.free_text_states(ctx) == []
     assert [str(f) for f in cd.run(ctx) if "ticket-status" in str(f)] == []
 
 
@@ -300,6 +300,13 @@ def test_a_made_repository_ignores_the_caches_its_tools_and_an_editor_write(made
     ignored = (made / ".gitignore").read_text(encoding="utf-8").splitlines()
     for cache in ("__pycache__/", ".pytest_cache/", ".ruff_cache/", ".mypy_cache/"):
         assert cache in ignored, cache
+
+
+def test_a_made_repository_s_make_test_runs_the_gate_s_tests_stage(made: Path) -> None:
+    """``uv run pytest -q`` shares pytest's one temp folder per user with every other suite on the machine; the
+    gate's stage has a folder of its own, and cleans up what failed runs kept."""
+    makefile = (made / "Makefile").read_text(encoding="utf-8")
+    assert "\ntest:\n\tuv run python tools/check.py --only tests\n" in makefile
 
 
 def test_a_made_repository_ignores_the_rendered_journal_index_and_can_render_it(made: Path, tmp_path: Path) -> None:

@@ -83,6 +83,11 @@ the origin) gets that point in its test coordinates by name. Scattered or random
 **Skip with a reason, never silently.** A test that needs hardware, a service or a large payload skips with a reason when it
 is absent; a test that depends on an optional extra says so. A skip is never a way to get green.
 
+**A fake matches only the part of a path it owns.** A test double that chooses its answer from a path it is given
+reads the file's name, never the whole path: `Path(path).name`, not `"lit" in path`. Every folder above the name
+belongs to the runner, and pytest's temporary folder has a random name, so a word in it by chance makes the test fail
+rarely and never on demand. Its test uses a folder whose name holds the word and a file whose name does not.
+
 **Do not pin a hash of computed floats.** Recompute the value by the formula in the test, with a tolerance across machines.
 
 **The boundary test.** `tests/test_boundaries.py` holds the repository's own workspace members to the `[layers]` table of

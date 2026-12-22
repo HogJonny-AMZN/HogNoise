@@ -78,10 +78,14 @@ session ends): name its number.
 This checklist stays in the description and is never deleted. Tick a box only after checking it against the head commit.
 A box that cannot be true in this repository (no CI run here, say) stays unticked, with the reason on its line:
 "(not run: no CI for this repository)". Read the boxes again after every push that changes the head.
+`tools/review_policy.py remedied` reads every box against this template at the head: a box missing, or left
+unticked with no reason in parentheses on its line, in any words, is a finding; so is a ticked `make check` box
+whose *Verified* does not name the head, and a ticked last box over more than 8 decisions.
 -->
 
 - [ ] `make check` passes locally, **run unpiped** and its verdict read: the commit it names is this pull request's
-      head and its tree was clean, or *Verified* says what changed since and why that cannot matter
+      head and its tree was clean, or *Verified* says what changed since and why that cannot matter; either way,
+      *Verified* names the head
 - [ ] CI green on every leg, read with the forge's checks command, not assumed
 - [ ] New terms: every word this coins (a module, type, enum value, level, kind, CLI verb, document type) has its glossary
       row, and each new design, spec or plan ends with a `## Terms introduced` section (or says None)
@@ -91,5 +95,5 @@ A box that cannot be true in this repository (no CI run here, say) stays unticke
       `tools/review_policy.py remedied` passes
 - [ ] Error paths: code here that reads the filesystem, runs a subprocess, calls the network or parses text it did
       not write has a test for each case of `Docs/standards/testing.md`'s *Error paths* that applies, or *Verified*
-      names the case and why not (the review's *Error paths* table, where it ran)
+      names the case and why not, as the review's *Error paths* table does where it ran
 - [ ] Every two-way-door decision is in *Decisions*, and there are no more than 8

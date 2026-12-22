@@ -8,6 +8,7 @@ the brief are pure functions over copies a test builds, so each rule of the spec
 
 from __future__ import annotations
 
+import logging
 import os
 import posixpath
 import re
@@ -865,7 +866,13 @@ def brief(
     copies, _ = rs.choose_copies(list(blobs), BOARD, schema, never)
     streams, _ = rs.build_streams(copies, BOARD, schema)
     return rs.render_brief(
-        streams, me="dev-one", sessions=sessions, session=current, now=now, stalled_days=stalled_days
+        streams,
+        me="dev-one",
+        sessions=sessions,
+        session=current,
+        now=now,
+        stalled_days=stalled_days,
+        lanes=dict.fromkeys(sessions),
     )
 
 
@@ -2314,3 +2321,227 @@ def test_the_pages_lane_heading_is_cut_as_the_views() -> None:
     )
     cut = "x" * (rs.VALUE_MAX - 3) + "..."
     assert ("h2", f"@dev-one (lane: {cut})") in PageParts(page).blocks
+
+
+# -------------------------------------------------------------------------
+# lanes on tickets: one stream a lane without case, and the brief's --lane
+CORE = ts.with_core_lane(ts.TicketSchema(), [fc.Person("dev-one", "Dev", "owner", lanes=("builder",))])
+
+
+def test_a_lane_names_one_stream_without_case_shown_as_first_spelled() -> None:
+    streams, _ = streams_of(
+        blob("2026-12-01-a.md", ticket_text(section="next", state="Ready", lines="**Role:** Builder\n")),
+        blob("2026-12-02-b.md", ticket_text(section="next", state="Ready", lines="**Role:** builder\n")),
+        schema=LANES,
+    )
+    assert shape(streams) == [("dev-one", "Builder", [("Ready", "2026-12-01-a"), ("Ready", "2026-12-02-b")])]
+
+
+def test_the_templates_lane_field_places_a_ticket_in_its_lanes_stream() -> None:
+    assert CORE.lane_field is ts.CORE_LANE_FIELD
+    streams, _ = streams_of(
+        blob("2026-12-01-a.md", ticket_text(section="next", state="Ready", lines="**Lane:** builder\n")),
+        schema=CORE,
+    )
+    assert shape(streams) == [("dev-one", "builder", [("Ready", "2026-12-01-a")])]
+
+
+def test_a_lane_stream_from_a_tickets_lane_line_with_no_agent_module_over_real_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    origin = Origin(tmp_path)
+    laned = ticket_text(state="In progress", lines="**Lane:** builder\n", body=stopped_body())
+    origin.commit({"2026-12-01-a.md": laned}, 1_000)
+    origin.push("main")
+    clone = origin.clone()
+    roster = '[[people]]\nlogin = "dev-one"\nname = "Dev"\nrole = "owner"\nlanes = ["builder"]\n'
+    (clone / "framework.toml").write_text(FRAMEWORK.format(extra=roster), encoding="utf-8")
+    view = view_from_git(monkeypatch, capsys, clone)
+    assert "@dev-one (lane: builder)" in view.split("\n")
+
+
+def _two_streams(changed: int) -> list[rs.Stream]:
+    """dev-one's bare stream and its builder stream, one ticket each, changed at ``changed``."""
+    copies, _ = rs.choose_copies(
+        [
+            blob("2026-12-01-bare.md", ticket_text(section="next", state="Ready"), time=changed),
+            blob(
+                "2026-12-02-laned.md",
+                ticket_text(section="next", state="Ready", lines="**Lane:** builder\n"),
+                time=changed,
+            ),
+        ],
+        BOARD,
+        CORE,
+        never,
+    )
+    return rs.build_streams(copies, BOARD, CORE)[0]
+
+
+def _brief_of(streams: list[rs.Stream], lanes: dict[str, str | None], lane: str | None, *sessions: str) -> str:
+    return rs.render_brief(
+        streams,
+        me="dev-one",
+        sessions=sessions,
+        session=None,
+        now=START,
+        stalled_days=fc.DEFAULT_STALLED_DAYS,
+        lanes=lanes,
+        lane=lane,
+    )
+
+
+def test_with_a_lane_its_stream_is_own_and_the_bare_login_is_others() -> None:
+    streams = _two_streams(at(NINE, 60))
+    with_lane = _brief_of(streams, {}, "builder")
+    assert "  changed  @dev-one  2026-12-01-bare  Ready" in with_lane.split("\n")
+    assert "2026-12-02-laned" not in with_lane
+    without = _brief_of(streams, {}, None)
+    assert "  changed  @dev-one (lane: builder)  2026-12-02-laned  Ready" in without.split("\n")
+    assert "2026-12-01-bare" not in without
+
+
+def test_a_lane_spelled_otherwise_on_its_tickets_is_still_the_own_stream() -> None:
+    laned = blob(
+        "2026-12-02-laned.md",
+        ticket_text(section="next", state="Ready", lines="**Lane:** Builder\n"),
+        time=at(NINE, 60),
+    )
+    copies, _ = rs.choose_copies([laned], BOARD, CORE, never)
+    streams = rs.build_streams(copies, BOARD, CORE)[0]
+    assert [s.lane for s in streams] == ["Builder"] and _brief_of(streams, {}, "builder") == ""
+
+
+def test_since_is_the_newest_session_file_of_the_lane_asked_for() -> None:
+    laned, bare = session("dev-one", "2026-12-12", "0900"), session("dev-one", "2026-12-12", "1200")
+    theirs = blob(
+        "2026-12-03-theirs.md", ticket_text(section="next", owner="@dev-two", state="Ready"), time=at(NINE, 60)
+    )
+    copies, _ = rs.choose_copies([theirs], BOARD, CORE, never)
+    streams = rs.build_streams(copies, BOARD, CORE)[0]
+    lanes = {laned: "builder", bare: None}
+    with_lane = _brief_of(streams, lanes, "builder", laned, bare)
+    assert with_lane.startswith("Work streams: 1 changed since your session of 2026-12-12 09:00 UTC")
+    assert _brief_of(streams, lanes, None, laned, bare) == ""  # since the bare 12:00 file: nothing changed after it
+
+
+def _lane_file(root: Path, rel: str, *lanes: str) -> None:
+    write(root / rel, "# S\n\n**Status:** Living.\n" + "".join(f"**Lane:** {lane}\n" for lane in lanes))
+
+
+def test_my_session_lanes_reads_each_of_my_files_first_lane_line(tmp_path: Path) -> None:
+    root = tmp_path
+    first, empty, odd, bare = (session("dev-one", "2026-12-12", hhmm) for hhmm in ("0800", "0900", "1000", "1100"))
+    _lane_file(root, first, "Builder", "reviewer")
+    _lane_file(root, empty, "")
+    _lane_file(root, odd, "Main Lane")
+    _lane_file(root, bare)
+    assert rs.my_session_lanes(root, [first, empty, odd, bare], "Dev-One", None) == {
+        first: "builder",
+        empty: None,
+        odd: "main lane",
+        bare: None,
+    }
+
+
+def test_my_session_lanes_leaves_out_another_logins_files_the_session_file_and_a_file_gone(tmp_path: Path) -> None:
+    mine, current, gone = (session("dev-one", "2026-12-12", hhmm) for hhmm in ("0800", "0900", "1000"))
+    theirs = session("dev-two", "2026-12-12", "0800")
+    _lane_file(tmp_path, mine, "builder")
+    (tmp_path / current).mkdir(parents=True)  # unreadable, and never read: it is --session's
+    (tmp_path / theirs).mkdir(parents=True)  # unreadable, and never read: another login's
+    assert rs.my_session_lanes(tmp_path, [mine, current, gone, theirs], "dev-one", current) == {mine: "builder"}
+
+
+@pytest.mark.parametrize("kind", ["directory", "not utf-8"])
+def test_my_session_lanes_refuses_a_file_it_cannot_read(tmp_path: Path, kind: str) -> None:
+    rel = session("dev-one", "2026-12-12", "0800")
+    if kind == "directory":
+        (tmp_path / rel).mkdir(parents=True)
+    else:
+        (tmp_path / rel).parent.mkdir(parents=True)
+        (tmp_path / rel).write_bytes(b"\xff\xfe not utf-8")
+    with pytest.raises(rs.StreamsError, match=f"^cannot read {re.escape(rel)} \\("):
+        rs.my_session_lanes(tmp_path, [rel], "dev-one", None)
+
+
+def test_my_session_lanes_refuses_a_session_file_that_is_a_link_to_nothing(tmp_path: Path) -> None:
+    rel = session("dev-one", "2026-12-12", "0800")
+    (tmp_path / rel).parent.mkdir(parents=True)
+    try:
+        (tmp_path / rel).symlink_to(tmp_path / "nowhere.md")
+    except OSError as e:
+        pytest.skip(f"no symbolic link can be made here (Windows needs developer mode or the privilege): {e}")
+    with pytest.raises(rs.StreamsError, match=f"^cannot read {re.escape(rel)} \\(a link to nothing: "):
+        rs.my_session_lanes(tmp_path, [rel], "dev-one", None)
+
+
+def test_my_session_lanes_logs_how_many_files_it_read(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    mine, theirs = session("dev-one", "2026-12-12", "0800"), session("dev-two", "2026-12-12", "0800")
+    _lane_file(tmp_path, mine, "builder")
+    with caplog.at_level(logging.INFO, logger=rs._LOGGER.name):
+        rs.my_session_lanes(tmp_path, [mine, theirs], "dev-one", None)
+    assert "read the Lane line of 1 session file(s) of dev-one" in caplog.text
+
+
+def _laned_repo(tmp_path: Path) -> Repo:
+    bare = ticket_text(section="next", state="Ready")
+    laned = ticket_text(section="next", state="Ready", lines="**Lane:** builder\n")
+    roster = '[[people]]\nlogin = "dev-one"\nname = "Dev"\nrole = "owner"\nlanes = ["builder"]\n'
+    (tmp_path / "framework.toml").write_text(FRAMEWORK.format(extra=roster), encoding="utf-8")
+    return Repo(tmp_path, {"2026-12-01-bare.md": (bare, at(NINE, 60)), "2026-12-02-laned.md": (laned, at(NINE, 60))})
+
+
+def test_the_brief_with_lane_from_the_command_reads_it_without_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    repo = _laned_repo(tmp_path)
+    assert repo.main("--no-fetch", "--brief", "--me", "dev-one", "--lane", "Builder") == 0
+    out = capsys.readouterr().out
+    assert "2026-12-01-bare" in out and "2026-12-02-laned" not in out
+    assert repo.main("--no-fetch", "--brief", "--me", "dev-one") == 0
+    out = capsys.readouterr().out
+    assert "2026-12-02-laned" in out and "2026-12-01-bare" not in out
+
+
+def test_lane_without_brief_is_exit_2(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        rs.main(["--lane", "builder"], run=FakeRun({}))
+    assert raised.value.code == 2 and "--me, --lane and --session go with --brief" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("none", "streams: --lane none means the bare login: leave --lane out"),
+        ("None", "streams: --lane none means the bare login: leave --lane out"),
+        ("con", "streams: --lane names 'con', which is not a lane's name"),
+        ("", "streams: --lane names '', which is not a lane's name"),
+    ],
+)
+def test_lane_none_or_not_a_lanes_name_is_exit_2_and_nothing_else(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], value: str, said: str
+) -> None:
+    fake = FakeRun({})
+    argv = ["--root", str(tmp_path), "--brief", "--me", "dev-one", "--lane", value]
+    assert rs.main(argv, run=fake, now=lambda: MOCK_CLOCK) == 2
+    assert fake.calls == []
+    assert capsys.readouterr() == ("", said + "\n")
+
+
+def test_a_session_file_the_brief_cannot_read_is_exit_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = _laned_repo(tmp_path)
+    rel = session("dev-one", "2026-12-12", "0900")
+    (tmp_path / rel).mkdir(parents=True)
+    assert repo.main("--no-fetch", "--brief", "--me", "dev-one") == 1
+    assert capsys.readouterr().err.startswith(f"streams: cannot run: cannot read {rel} (")
+
+
+def test_a_session_file_gone_since_it_was_listed_is_left_out_of_the_brief(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _laned_repo(tmp_path)
+    gone = session("dev-one", "2026-12-12", "0900")
+    monkeypatch.setattr(rs, "journal_sessions", lambda root, journal_dir: [gone])
+    assert repo.main("--no-fetch", "--brief", "--me", "dev-one") == 0
+    assert "(no earlier session of yours to compare with)" in capsys.readouterr().out

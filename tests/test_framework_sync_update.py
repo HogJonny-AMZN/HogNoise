@@ -1598,11 +1598,14 @@ def test_the_message_names_the_release_the_counts_the_groups_and_the_sign_off(
     assert plan.message == (
         "chore(framework): take template v0.2.0 (from v0.1.0)\n"
         "\n"
-        "2 managed file(s) changed, 3 added, 0 removed; 1 project-owned seed(s) added.\n"  # updating.md is new too
+        "2 managed file(s) changed, 3 added, 0 removed; 1 project-owned seed(s) added;\n"
+        "framework.toml and framework.lock updated.\n"  # updating.md is new; the two are in every such commit
         "\n"
         "Kept, overridden, and changed by the release (merge by hand):\n"
         "- tools/five.py: five is ours\n"
         "  see: git diff v0.1.0 v0.2.0 -- payload/tools/five.py, in a clone of the template\n"
+        "  merge: git merge-file <your copy> <its v0.1.0> <its v0.2.0>, all three with the same line endings\n"
+        "  (updating.md, step 4)\n"
         "1 other override(s) in force, unchanged by this release.\n"
         "\n"
         "Overrides removed (the new lock makes them stale or unknown):\n"
@@ -2001,10 +2004,11 @@ def test_the_report_is_the_message_then_each_hand_step_s_text_then_where_and_wha
     assert rest[1].startswith("hand steps, oldest first, by updating.md's Several releases at once")
     assert rest[4] == "## 0.2.0: the second"
     assert "2. **And this.**" in rest
-    assert rest[-7:] == [
+    assert rest[-8:] == [
         "release: https://github.com/acme/template/releases/tag/v0.2.0",
         "branch: template-update/v0.2.0, one commit, not pushed",
-        "next: sync as your CI syncs, extras included (make sync syncs the dev group only and removes them),",
+        "next: no sync: this commit changed no pyproject.toml or uv.lock (when a hand step changes one, sync",
+        "      as your CI syncs, extras included; make sync syncs the dev group only and removes them),",
         # the branch's one commit brings no session file (#303); the entry is staged, not committed alone,
         # since the hook runs the whole docs check and a release's new findings would refuse that commit
         "      then write and stage your journal entry (the branch's one commit has none: journal-branch),",
@@ -2030,6 +2034,44 @@ def test_the_report_names_the_seeds_it_wrote_so_a_hand_step_that_copies_one_is_s
     assert seeded in fs._report(plan)
     plan.seeds = []
     assert not any(line.startswith("seeded by this run") for line in fs._report(plan))
+
+
+def _next_lines(**files: list[str]) -> list[str]:
+    """The report's closing ``next:`` lines up to the journal entry, for a plan that wrote, seeded or deleted
+    ``files``."""
+    plan = fs.UpdatePlan(
+        tag="v0.2.0",
+        old_tag="v0.1.0",
+        start="main",
+        branch="template-update/v0.2.0",
+        scratch=Path("."),
+        upstream="acme/template",
+        message="m",
+        **files,
+    )
+    report = fs._report(plan)
+    first = next(i for i, line in enumerate(report) if line.startswith("next: "))
+    last = next(i for i, line in enumerate(report) if "write and stage your journal entry" in line)
+    return report[first:last]
+
+
+def test_the_next_line_asks_for_a_sync_only_when_the_commit_changed_a_manifest_or_the_lock() -> None:
+    # #601's first finding: a sync is not free (it removes what is installed beside the lock), and 0.16.1's
+    # update changed no manifest, yet the report asked for one unconditionally.
+    no_sync = [
+        "next: no sync: this commit changed no pyproject.toml or uv.lock (when a hand step changes one, sync",
+        "      as your CI syncs, extras included; make sync syncs the dev group only and removes them),",
+    ]
+    assert _next_lines(write=["tools/a.py", "Docs/uv.lock.md", "tools/not-pyproject.toml"]) == no_sync
+    assert _next_lines() == no_sync
+    for files in ({"seeds": ["apps/x/pyproject.toml"]}, {"write": ["uv.lock"]}, {"delete": ["uv.lock"]}):
+        [path] = next(iter(files.values()))
+        assert _next_lines(**files) == [
+            f"next: this commit changed {path}: sync as your CI syncs, extras included (make sync syncs",
+            "      the dev group only and removes them),",
+        ], files
+    both = _next_lines(seeds=["uv.lock"], write=["pyproject.toml"])
+    assert both[0].startswith("next: this commit changed pyproject.toml, uv.lock: sync"), both
 
 
 def test_the_report_carries_the_notes(made: Callable[..., Path]) -> None:
@@ -2161,14 +2203,16 @@ def test_the_last_day_there_is_gets_the_by_hand_note_and_not_a_traceback() -> No
     assert fs._add_journal_rules(text, datetime.date.max) == (text, NOT_ADDED)
 
 
+#: The days a new repository is made with, each a line in its framework.toml.
+RULE_KEYS = ("journal_rules_from", "stream_rules_from", "lane_rules_from", "deferral_rules_from")
+
+
 def _without_the_day_and_with_the_journal_on(repo: Path, inline: bool = False) -> None:
     toml = repo / "framework.toml"
     lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
-    # made with the three days (journal, streams, lanes): this one stands for an older repository, made before
-    kept = [
-        line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from", "lane_rules_from"))
-    ]
-    assert len(kept) == len(lines) - 3
+    # made with the four days (journal, streams, lanes, deferrals): this one stands for an older repository
+    kept = [line for line in lines if not line.startswith(RULE_KEYS)]
+    assert len(kept) == len(lines) - 4
     text = _journal_on("".join(kept))
     if inline:
         assert text.count("[checks]\nhandoff_max_lines = 150\n") == 1
@@ -2378,23 +2422,110 @@ def test_an_update_adds_the_lane_rules_day_and_says_it(made: Callable[..., Path]
     assert f"\n{LANE_LINE}\n" in toml.read_text(encoding="utf-8")
 
 
-def test_an_update_adds_the_three_days_and_says_each_in_a_note_of_its_own(
+def test_an_update_adds_the_four_days_and_says_each_in_a_note_of_its_own(
     made: Callable[..., Path],
 ) -> None:
     repo = made()
     toml = repo / "framework.toml"
     lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept = [
-        line for line in lines if not line.startswith(("journal_rules_from", "stream_rules_from", "lane_rules_from"))
-    ]
-    assert len(kept) == len(lines) - 3  # the repository was made with the three days: this one stands for an older one
+    kept = [line for line in lines if not line.startswith(RULE_KEYS)]
+    assert len(kept) == len(lines) - 4  # the repository was made with the four days: this one stands for an older one
     toml.write_text(_journal_on("".join(kept)), encoding="utf-8")
     _commit_all(repo)
     code, out = _update(repo, today=RULES_TODAY)
     assert code == 0, out
     shown = [line.strip() for line in out.splitlines()]
-    notes = (f"note: {ADDED}", f"note: {STREAM_ADDED}", f"note: {LANE_ADDED_ON}")
-    assert all(note in shown for note in notes)  # three notes, each its own line
+    notes = (f"note: {ADDED}", f"note: {STREAM_ADDED}", f"note: {LANE_ADDED_ON}", f"note: {DEFERRAL_ADDED}")
+    assert all(note in shown for note in notes)  # four notes, each its own line
     text = toml.read_text(encoding="utf-8")
-    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n{LANE_LINE}\n" in text
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n{LANE_LINE}\n{DEFERRAL_LINE}\n" in text
     assert gu.git(repo, "status", "--porcelain=v1").strip() == ""
+
+
+# ---- the day the deferral rules start (#609): added where there is no key, after the lane rules day
+DEFERRAL_LINE = 'deferral_rules_from = "2027-01-01"'
+DEFERRAL_ADDED = (
+    f"framework.toml: {DEFERRAL_LINE} added: from that day a design, spec or plan git adds ties each item of its "
+    "deferral sections to a board ticket or issue, or says `No ticket:` and why (Docs/standards/workflow.md)"
+)
+DEFERRAL_NOT_ADDED = (
+    "framework.toml: deferral_rules_from could not be added by a plain edit; add it by hand "
+    "(Docs/standards/updating.md)"
+)
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_the_deferral_rules_day_is_added_with_its_note(newline: str) -> None:
+    text = _toml().replace("\n", newline)
+    out, said = fs._add_deferral_rules(text, RULES_TODAY)
+    assert out == text.replace(
+        f"handoff_max_lines = 150{newline}", f"handoff_max_lines = 150{newline}{DEFERRAL_LINE}{newline}"
+    )
+    assert said == DEFERRAL_ADDED
+    assert _config(out).deferral_rules_from == "2027-01-01"
+
+
+def test_the_deferral_rules_day_goes_after_the_lane_rules_day_the_update_added() -> None:
+    text, _ = fs._add_journal_rules(_journal_on(_toml()), RULES_TODAY)
+    text, _ = fs._add_stream_rules(text, RULES_TODAY)
+    text, _ = fs._add_lane_rules(text, RULES_TODAY)
+    out, note = fs._add_deferral_rules(text, RULES_TODAY)
+    assert f"handoff_max_lines = 150\n{RULES_LINE}\n{STREAM_LINE}\n{LANE_LINE}\n{DEFERRAL_LINE}\n" in out
+    assert note == DEFERRAL_ADDED
+
+
+@pytest.mark.parametrize("value", ["2026-01-05", "off"])
+def test_with_a_deferral_rules_day_or_off_nothing_is_done_or_said(value: str) -> None:
+    text = _toml().replace("handoff_max_lines = 150\n", f'handoff_max_lines = 150\ndeferral_rules_from = "{value}"\n')
+    assert fs._add_deferral_rules(text, RULES_TODAY) == (text, None)
+
+
+def test_an_inline_checks_table_gets_the_deferral_rules_by_hand_note_and_is_left() -> None:
+    text = "checks = { handoff_max_lines = 150 }\n" + _toml().replace("[checks]\nhandoff_max_lines = 150\n", "")
+    assert _config(text).deferral_rules_from is None
+    assert fs._add_deferral_rules(text, RULES_TODAY) == (text, DEFERRAL_NOT_ADDED)
+
+
+def test_the_last_day_there_is_gets_the_deferral_rules_by_hand_note() -> None:
+    text = _toml()
+    assert fs._add_deferral_rules(text, datetime.date.max) == (text, DEFERRAL_NOT_ADDED)
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        lambda text: text.replace('core = "on"', 'core = "on"\ndeferral_rules_from = "2027-01-01"'),  # does not parse
+        lambda text: text.replace(
+            "handoff_max_lines = 150", 'handoff_max_lines = 151\ndeferral_rules_from = "2027-01-01"'
+        ),
+        lambda text: text.replace(
+            "handoff_max_lines = 150", 'handoff_max_lines = 150\ndeferral_rules_from = "2027-01-02"'
+        ),
+        lambda text: text,  # nothing added
+    ],
+    ids=["in another table", "another key changed too", "another day", "unchanged"],
+)
+def test_a_deferral_rules_edit_that_is_not_the_one_asked_for_is_left_to_be_made_by_hand(
+    wrong, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The same distrust of a plain edit as the journal day's: a wrong edit comes back as the text it was given."""
+    import framework_config as fc
+
+    text = _toml()
+    assert fs._add_deferral_rules(text, RULES_TODAY)[1] == DEFERRAL_ADDED  # the control: the real edit is taken
+    monkeypatch.setattr(fc, "with_checks_key", lambda given, key, day: wrong(given))
+    assert fs._add_deferral_rules(text, RULES_TODAY) == (text, DEFERRAL_NOT_ADDED)
+
+
+def test_an_update_adds_the_deferral_rules_day_and_says_it(made: Callable[..., Path]) -> None:
+    repo = made()
+    toml = repo / "framework.toml"
+    lines = toml.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if not line.startswith("deferral_rules_from")]
+    assert len(kept) == len(lines) - 1  # the repository was made with the day: this one stands for an older one
+    toml.write_text("".join(kept), encoding="utf-8")
+    _commit_all(repo)
+    code, out = _update(repo, today=RULES_TODAY)
+    assert code == 0, out
+    assert f"note: {DEFERRAL_ADDED}" in [line.strip() for line in out.splitlines()]
+    assert f"\n{DEFERRAL_LINE}\n" in toml.read_text(encoding="utf-8")

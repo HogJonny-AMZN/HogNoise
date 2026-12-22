@@ -40,6 +40,15 @@ the body to the file from the environment, never into the script::
 
     uv run python tools/check_commit_msg.py --range BASE..HEAD --opened-by LOGIN --pr-body FILE
 
+**The attribution rule of the description is a switch** (#551): ``[ci] check_pr_attribution = false`` in
+``framework.toml`` turns it off, for a repository whose pull requests are opened from a tool that writes its
+attribution footer into the description, where the author cannot take it out. Only that rule: the two below still
+hold, and every commit is still held to attribution and the sign-off, at the hook and in the range. The count line
+says the rule was not read (``ATTRIBUTION_OFF``), and, where the range's base had it on, that this pull request
+turns it off (``TURNED_OFF``, ``base_attribution``); where the base's ``framework.toml`` cannot be read or is not
+valid, that this could not be told (``UNTOLD``). The switch is read from the ``framework.toml`` under ``--root``,
+as the roster is, so the workflow passes nothing for it.
+
 **Two more rules of the description** (the design *Tickets take the pipeline's best*, section 2), read the same way
 and outside HTML comments too, so the template's own examples are not read:
 
@@ -84,6 +93,18 @@ What the narrower reading gives up, each on purpose (review 3, review 4):
 CI reads the description from the forge when the job runs (#489), so an edit is read when the failed job runs
 again, or at the next push: each rejection of the description says so (``REPUSH_NOTE``).
 
+**The description's links are warned of, never rejected** (``description_warnings``; the ticket *A description's
+links are checked*, from #390's *Not covered*). ``workflow.md``'s rule is that every reference in a description is a
+link that opens, and two breaks of it are found in its prose: a relative link, which a description does not
+resolve, and a bare ``#12`` whose number is linked nowhere in the description (the owner, 2026-12-17: "Linked once
+is enough"). ``Closes #12`` stays bare, and so does the pull request's own number, which CI's ``GITHUB_REF`` gives;
+elsewhere none is known. Code is not read, so a quoted command is no alarm: fenced code (one that never closes too,
+unlike the attribution rule), indented code, ``<pre>``, an inline code span and an HTML comment. Each warning is a
+line on standard error, or on GitHub Actions an annotation on the run's page, ten at most, the tenth counting the
+rest; a count line follows them. A warning changes neither the count line nor the exit code, and a fault in reading
+the links is logged and is one warning (``LINKS_UNREAD``). A description one of ``BOTS`` opened is not warned of:
+its numbers are its upstream's.
+
 ``--opened-by`` is the pull request's opener as GitHub recorded it. A commit gets one more accepted sign-off, a bot's
 own, only when the opener is one of ``BOTS``, the commit's author is that bot, and its sign-off names it: Dependabot
 signs off as itself, which no roster can hold. A commit's author and sign-off are text anyone can write, which is why
@@ -102,10 +123,12 @@ from __future__ import annotations
 import argparse
 import bisect
 import logging as _logging
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import TextIO
 
 import framework_config as fc
 import log_setup
@@ -113,8 +136,8 @@ import log_setup
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.check_commit_msg"
-__version__ = "0.6.4"
-__updated__ = "2026-12-07"
+__version__ = "0.7.0"
+__updated__ = "2026-12-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -259,6 +282,12 @@ REPUSH_NOTE = (
     "CI reads the description from the forge when its job runs: after editing the description, re-run the failed job, "
     "or push again, for the check to read the edit"
 )
+#: What the count line says of a description read with the attribution rule switched off (#551).
+ATTRIBUTION_OFF = "attribution not checked: [ci] check_pr_attribution is false"
+#: What it adds when the range's base had the rule on: the pull request is the one that turns it off.
+TURNED_OFF = "this pull request turns it off"
+#: What it adds when the base's ``framework.toml`` cannot be read: not knowing is said, never taken for "it does not".
+UNTOLD = "whether this pull request turns it off could not be told"
 #: One part of a ticket file's path: a ticket id, or a child's name under its module's scheme. No dot, so a path that
 #: climbs out of the board directory (``..``) names nothing.
 _TICKET_PART = r"[A-Za-z0-9][A-Za-z0-9_-]*"
@@ -271,6 +300,71 @@ _LOGINS_RE = re.compile(rf"@({fc.LOGIN_PATTERN})(?:[ \t]*,[ \t]*@({fc.LOGIN_PATT
 _LOGIN_IN_RE = re.compile(rf"@({fc.LOGIN_PATTERN})")
 #: A question or an answer whose parentheses open with a login: outside *Open questions*, the only kind read.
 _LOGIN_FIRST_RE = re.compile(r"[QA][0-9]{1,3}[ \t]*\([ \t]*@")
+#: What the description is warned of (``description_warnings``), each with what to do. A warning, never a reason.
+RELATIVE_LINK = (
+    "a relative link, which a description does not resolve, so it opens nothing: {}; "
+    "link the file by its address on its branch"
+)
+BARE_NUMBER = (
+    "a bare number, linked nowhere in the description: {}; link the pull request or the issue by its address "
+    "once (the number after Closes, Fixes or Resolves stays bare)"
+)
+#: The title of the annotation each warning of the description is on GitHub Actions: no colon or comma in it.
+WARNING_TITLE = "Description link"
+#: The one warning when reading the links fails: the reason is in the log, and the check goes on.
+LINKS_UNREAD = "the description's links could not be read"
+#: How many warning annotations GitHub shows for one step; past it, the last one counts the rest, which the log lists.
+ANNOTATION_LIMIT = 10
+#: How many characters of a target or a number a warning quotes: a description is text someone else wrote.
+QUOTED = 120
+#: The count of the description's warnings, always on standard error after them.
+WARNING_COUNT = "{} warning(s) of its links, which fail nothing"
+#: What the warnings read, each pattern possessive and stopping at a character the next try starts at, so a long
+#: hostile line is read in linear time (``_BOARD_LINK_RE`` reads one Board value and is not built to). A blank line
+#: ends a paragraph, which an inline link and a code span cannot go past.
+_PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*+\n")
+_BACKTICKS_RE = re.compile(r"`++")
+#: An inline link or an image, from its text's opening bracket: text with no bracket in it, then a destination in
+#: angle brackets or a run with no blank or angle bracket and one level of balanced parentheses (``A_(b)``), an
+#: optional title, and the closing parenthesis.
+_INLINE_LINK_RE = re.compile(
+    r"""\[([^\[\]]*+)\]\([ \t\n]*+(?:<([^<>\n\x00]*+)>|((?:[^()<>\s\x00]|\([^()<>\s\x00]*+\))++))"""
+    r"""(?:[ \t\n]++(?:"[^"]*+"|'[^']*+'))?+[ \t\n]*+\)"""
+)
+#: A line after which a definition may start: a heading, a setext heading's underline or a thematic break, at most
+#: three blanks into the line (four are indented code, or a paragraph's continuation).
+_BLOCK_ENDS_RE = re.compile(r" {0,3}(?:#{1,6}(?:[ \t]|$)|=++[ \t]*+$|-++[ \t]*+$|([-*_])(?:[ \t]*+\1){2,}[ \t]*+$)")
+#: What a code span becomes when it is read past: neither a blank, so a line of spans alone ends no paragraph, nor a
+#: word's character, so a number beside it is still read; no link's destination holds one.
+_SPAN = "\x00"
+#: A link reference definition (``[label]: destination``) as the whole of a line, at most three blanks into it: a
+#: label that is not a footnote's (``[^1]:``), a destination, then only an optional title in quotes or parentheses.
+#: ``_definitions`` says which lines may be one.
+_LINK_DEFINITION_RE = re.compile(
+    r""" {0,3}\[(?!\^)([^\[\]\n]++)\]:[ \t]*+(?:<([^<>\n\x00]*+)>|([^\s\x00]++))"""
+    r"""(?:[ \t]++(?:"[^"\n]*+"|'[^'\n]*+'|\([^()\n]*+\)))?+[ \t\r]*+"""
+)
+#: A full or a shortcut reference link (``[text][label]``, ``[label]``): a link only where its label is defined.
+_REFERENCE_RE = re.compile(r"\[([^\[\]]*+)\](?:\[([^\[\]]*+)\])?+")
+#: A scheme, which makes a destination an address (``https:``, ``mailto:``).
+_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]{0,31}:")
+#: A URL as the forge links one in prose, and a tag (an autolink ``<https://...>`` is one too): read past, so the
+#: ``#12`` in an address's fragment or query is not a number.
+_URL_RE = re.compile(r"(?:[A-Za-z][A-Za-z0-9+.-]{0,31}://|www\.)[^\s<>]*+")
+_TAG_RE = re.compile(r"</?[A-Za-z][^<>]*+>")
+#: The opening tag of an HTML element whose text is a link's or code's (``_without_elements``).
+_ELEMENT_RE = re.compile(r"<(a|code|kbd|samp|pre|script|style|textarea)(?=[\s>])[^<>]*+>", re.IGNORECASE)
+#: A pull request's or an issue's address, by the number it ends in: that number is linked in the description.
+_LINKED_RE = re.compile(r"/(?:pull|issues)/0*+([0-9]++)(?![0-9])")
+#: What GitHub sets ``GITHUB_REF`` to on a pull request's run: the pull request's own number.
+_OWN_REF_RE = re.compile(r"refs/pull/([0-9]{1,9})/(?:merge|head)")
+#: A pull request's or an issue's number, as the forge would link it, not inside a word, a character reference
+#: (``&#123;``), a path or after a backslash. An underscore beside it is emphasis (``_#12_``), not a word.
+_BARE_NUMBER_RE = re.compile(r"(?<![^\W_]|[&#/\\])#0*+([0-9]++)(?![^\W_])")
+#: A closing keyword, as the forge reads one, just before a number: that number stays bare. ``_CLOSES_REACH`` is how
+#: far back it is looked for, so a long run of them is not read again for each number.
+_CLOSES_RE = re.compile(r"(?<![\w-])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?[ \t]++\Z", re.IGNORECASE)
+_CLOSES_REACH = 24
 
 
 class RangeError(Exception):
@@ -393,7 +487,7 @@ def _still_open(flat: str, end: int, boxes: list[int], quotes: list[int]) -> tup
     return n, pos
 
 
-def _outside_fences(text: str) -> list[str]:
+def _outside_fences(text: str, prose_only: bool = False) -> list[str]:
     """The lines of markdown ``text`` outside fenced code blocks; a fence that never closes keeps its lines.
 
     A fence is read where CommonMark reads one (#351). Its line starts at most three blanks into what holds it,
@@ -408,6 +502,12 @@ def _outside_fences(text: str) -> list[str]:
     innermost holds an open fence, raw HTML or a paragraph. A paragraph matters because a line may go on one
     without its quote's marker or its item's indentation, and because some blocks cannot break into one. Link
     definitions, tables and the forge's own extensions are not read, and a tab is four columns wherever it falls.
+
+    With ``prose_only`` the lines of code are empty too, as CommonMark reads them: a fence that never closes, which
+    runs to the end of what holds it, indented code, and a ``<pre>`` (script, style, textarea) block, up to its
+    closing tag. The
+    attribution rule reads without it, since a footer in a fence that never closes ships; the description's
+    warnings read with it (``description_warnings``).
     """
     out: list[str] = []
     held: list[str] = []
@@ -445,6 +545,10 @@ def _outside_fences(text: str) -> list[str]:
             html, para, bare = () if html == _UNTIL_BLANK else html, False, False
             continue
         if html:
+            if prose_only and html == _LITERAL_ENDS:  # inside the block, and after its closing tag only prose
+                low = line.lower()
+                closed = [low.find(stop) + len(stop) for stop in html if stop in low]
+                out[-1] = line[min(closed) :] if closed else ""
             html = () if any(stop in flat[pos:].lower() for stop in html) else html
             continue
         last = flat[end - 1]
@@ -474,6 +578,8 @@ def _outside_fences(text: str) -> list[str]:
             continue  # an item's empty first line
         bare = False
         if at - pos > 3:
+            if prose_only and not para:
+                out[-1] = ""  # indented code
             continue  # indented: code, or more of the paragraph
         opening = _opens_fence(rest)
         if opening:
@@ -482,6 +588,8 @@ def _outside_fences(text: str) -> list[str]:
             continue
         ends = _raw_html(rest, para)
         if ends is not None:
+            if prose_only and ends == _LITERAL_ENDS and not any(stop in rest.lower() for stop in ends):
+                out[-1] = ""  # a block that goes on: on one line, ``_without_elements`` reads past the element
             html, para = () if any(stop in rest.lower() for stop in ends) else ends, False
         elif _HEADING_RE.match(rest) or (at >= tail and flat.count(last, at, end) >= 3):
             para = False
@@ -489,7 +597,7 @@ def _outside_fences(text: str) -> list[str]:
             para = False
         else:
             para = True
-    return out + (held if char else [])
+    return out + (held if char and not prose_only else [])
 
 
 def _joined(lines: list[str]) -> list[str]:
@@ -527,6 +635,209 @@ def check_description(text: str) -> list[str]:
     :param text: The description as the forge holds it; CRLF or LF.
     """
     return _attributions(_joined([_bare(line) for line in _outside_fences(text)]))
+
+
+def _without_spans_and_comments(text: str) -> str:
+    """``text`` with each inline code span a ``_SPAN`` and each HTML comment a blank, read left to right as
+    CommonMark reads them: whichever opens first wins, so a ``<!--`` in a code span opens no comment and a backtick in
+    a comment opens no span. A run of backticks opens a span and the next run of the same length in its paragraph
+    closes it; a comment may go past a blank line. One that never closes is text, and a comment opening with no
+    ``-->`` after it means no later one can close either. Each run's closing is looked up by its length and each
+    search starts past the last, so the text is read once. A backslash before a backtick is not read as an escape."""
+    breaks = [m.start() for m in _PARAGRAPH_BREAK_RE.finditer(text)]
+    runs = [m.span() for m in _BACKTICKS_RE.finditer(text)]
+    by_length: dict[int, list[int]] = {}
+    for i, (start, end) in enumerate(runs):
+        by_length.setdefault(end - start, []).append(i)
+    out: list[str] = []
+    kept = i = 0
+    comment = text.find("<!--")
+    while comment != -1 or i < len(runs):
+        if comment != -1 and (i >= len(runs) or comment < runs[i][0]):
+            end = text.find("-->", comment + 4)
+            if end == -1:
+                comment = -1
+                continue
+            out += [text[kept:comment], " "]
+            kept = end + 3
+            i = bisect.bisect_left(runs, (kept, kept))  # a backtick in the comment opens nothing
+            comment = text.find("<!--", kept)
+            continue
+        start, end = runs[i]
+        same = by_length[end - start]
+        later = bisect.bisect_right(same, i)
+        at = bisect.bisect_left(breaks, start)
+        if later == len(same) or (at < len(breaks) and runs[same[later]][0] > breaks[at]):
+            i += 1  # no run of its length closes it in its paragraph: it is text
+            continue
+        out += [text[kept:start], _SPAN]
+        kept, i = runs[same[later]][1], same[later] + 1
+        if comment != -1 and comment < kept:  # a comment's opening in the span opens nothing
+            comment = text.find("<!--", kept)
+    return "".join([*out, text[kept:]])
+
+
+def _without_elements(text: str) -> str:
+    """``text`` with each HTML link and inline code element a blank (``<a ...>#12</a>``, ``<code>``, ``<kbd>``,
+    ``<samp>``), its text with it: a link's text is linked, and code is not prose. One whose closing tag never
+    comes is read as text, and so is every later one of its name, which could not close either: the text is read
+    once."""
+    low = text.lower()
+    out: list[str] = []
+    unclosed: set[str] = set()
+    kept = at = 0
+    while m := _ELEMENT_RE.search(text, at):
+        name = m.group(1).lower()
+        closing = -1 if name in unclosed else low.find(f"</{name}>", m.end())
+        if closing == -1:
+            unclosed.add(name)
+            at = m.end()
+            continue
+        out += [text[kept : m.start()], " "]
+        kept = at = closing + len(name) + 3
+    return "".join([*out, text[kept:]])
+
+
+def _label(text: str) -> str:
+    """A link reference's label as CommonMark matches one: blanks collapsed, without case."""
+    return " ".join(text.split()).casefold()
+
+
+def _definitions(part: str) -> tuple[list[re.Match[str]], str]:
+    """A paragraph's link reference definitions, and the paragraph with their lines blanked. As CommonMark reads
+    them, one cannot interrupt a paragraph: only a line that opens the paragraph, or follows a blank line, another
+    definition or the end of a block (``_BLOCK_ENDS_RE``), is read, and only as a definition in full
+    (``_LINK_DEFINITION_RE``)."""
+    found: list[re.Match[str]] = []
+    lines = part.split("\n")
+    may_define = True
+    for i, line in enumerate(lines):
+        m = _LINK_DEFINITION_RE.fullmatch(line) if may_define else None
+        if m:
+            found.append(m)
+            lines[i] = ""
+        else:
+            may_define = not line.strip() or bool(_BLOCK_ENDS_RE.match(line))
+    return found, "\n".join(lines)
+
+
+def _quoted(token: str) -> str:
+    """A target or a number as a warning quotes it: at most ``QUOTED`` characters, then ``...``."""
+    return repr(token if len(token) <= QUOTED else token[:QUOTED] + "...")
+
+
+def _relative(target: str) -> bool:
+    """Whether a link's destination is one a description does not resolve: no scheme and no host, and more than a
+    fragment of the page itself. A path from the host's root (``/Docs/x.md``) counts: it is not the file's address."""
+    return bool(target) and not target.startswith(("#", "//")) and not _SCHEME_RE.match(target)
+
+
+def description_warnings(text: str, own: int | None = None) -> list[str]:
+    """What a pull request's description is warned of, once each, and never rejected for (#390's *Not covered*).
+
+    The rule is ``workflow.md``'s *Every reference is a link that opens*, as the owner settled it on 2026-12-17
+    ("Linked once is enough"). Two things break it that text can show: a relative link (an inline link, an image or
+    a link reference definition whose destination ``_relative`` says is one), which a description does not resolve
+    against the repository's files, and a bare number (``#12``) that is linked nowhere in the description: no
+    address of a pull request or an issue ending in it (``/pull/12``, ``/issues/12``) is in its prose, in a link or
+    alone. ``own``, the pull request's own number, is never warned of, nor is a number that a closing keyword stands
+    before (``Closes #12``, ``fixes: #3``). A number is not read inside a link's text (a markdown link's, a defined
+    reference's or an HTML ``<a>``'s), a URL, a tag or a word (``C#``, ``repo#12``, ``&#123;``, ``#1st``), nor after
+    a backslash.
+
+    Only prose is read: not fenced code (one that never closes included, as CommonMark reads it, where the
+    attribution rule reads its lines), indented code, a ``<pre>`` block, an inline code span, a ``<code>``,
+    ``<kbd>``, ``<samp>`` or ``<pre>`` element, nor an HTML comment, so the template's own examples and a quoted
+    command are not read. The fences are ``_outside_fences``'s, the attribution rule's reader, so the two rules see
+    one page. What is not read: a link in raw HTML's ``href`` (though its address links its number), a link whose
+    text holds a bracket, a definition in a block quote or on a list item's marker line, and a number another
+    repository's name stands before (``owner/repo#12``), which the forge links.
+
+    :param text: The description as the forge holds it; CRLF or LF.
+    :param own: The pull request's own number, when it is known.
+    """
+    # The order is load-bearing. Blocks of code go first, then spans and comments together, left to right, since
+    # either can hide the other's opening. Numbers are linked by any address left after that, before links and
+    # elements are taken out. Then, a paragraph at a time: elements with their text, links (each destination read
+    # for a relative one), reference links, then URLs and tags; what is left is prose, read for numbers.
+    prose = _without_spans_and_comments("\n".join(_outside_fences(text, prose_only=True)))
+    linked = set(_LINKED_RE.findall(prose)) | (set() if own is None else {str(own)})
+    paragraphs = [_without_elements(part) for part in _PARAGRAPH_BREAK_RE.split(prose)]
+    defined = [_definitions(part) for part in paragraphs]
+    labels = {_label(m.group(1)) for matches, _ in defined for m in matches}
+    found: list[str] = []
+
+    def link(m: re.Match[str]) -> str:
+        target = m.group(2) if m.group(2) is not None else m.group(3)
+        if _relative(target):
+            found.append(RELATIVE_LINK.format(_quoted(target)))
+        return " "
+
+    def reference(m: re.Match[str]) -> str:
+        return " " if _label(m.group(2) or m.group(1)) in labels else m.group(0)
+
+    for matches, part in defined:
+        for m in matches:
+            link(m)
+        part = _INLINE_LINK_RE.sub(link, part)
+        part = _TAG_RE.sub(" ", _URL_RE.sub(" ", _REFERENCE_RE.sub(reference, part)))
+        for m in _BARE_NUMBER_RE.finditer(part):
+            if m.group(1) in linked or _CLOSES_RE.search(part, max(0, m.start() - _CLOSES_REACH), m.start()):
+                continue
+            found.append(BARE_NUMBER.format(_quoted(m.group(0))))
+    return list(dict.fromkeys(found))
+
+
+def _own_number() -> int | None:
+    """The pull request's own number, where CI knows it: on a pull request's run GitHub sets ``GITHUB_REF`` to
+    ``refs/pull/<n>/merge``. Elsewhere none is known, and no number is exempt for being the pull request's own."""
+    m = _OWN_REF_RE.fullmatch(os.environ.get("GITHUB_REF", ""))
+    return int(m.group(1)) if m else None
+
+
+def _link_warnings(body: str) -> list[str]:
+    """``description_warnings`` with the pull request's own number, never raising: a fault in it is logged with its
+    reason, and is one warning, ``LINKS_UNREAD``."""
+    try:
+        return description_warnings(body, own=_own_number())
+    except Exception as e:  # a broad catch on purpose: a warning reads text someone else wrote, and fails nothing
+        _LOGGER.warning(f"the description's links could not be read: {type(e).__name__}: {e}", exc_info=True)
+        return [LINKS_UNREAD]
+
+
+def _annotation(message: str) -> str:
+    """A warning annotation, a workflow command, with its message escaped as one needs."""
+    return f"::warning title={WARNING_TITLE}::" + message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+
+
+def _say(line: str, stream: TextIO) -> None:
+    """Write a line of a warning to ``stream``, what its encoding cannot hold escaped (``\\u6587``): a runner's
+    stream need not be UTF-8, and a description's text is not the check's to fail on."""
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    print(line.encode(encoding, "backslashreplace").decode(encoding), file=stream)
+
+
+def _warn(reasons: list[str]) -> None:
+    """Say the description's warnings, then their count on standard error. On GitHub Actions they are annotations,
+    which the run's page shows where a line in a green job's log is read by nobody: up to ``ANNOTATION_LIMIT``, the
+    last of them then counting the rest, which are lines on standard error. Elsewhere each is a line there. Nothing
+    here changes the exit code."""
+    if not reasons:
+        return
+    said = [f"the pull request's description: {reason}" for reason in reasons]
+    shown = 0
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        shown = len(said) if len(said) <= ANNOTATION_LIMIT else ANNOTATION_LIMIT - 1
+        for line in said[:shown]:
+            _say(_annotation(line), sys.stdout)
+        if shown < len(said):
+            _say(
+                _annotation(f"{len(said) - shown} more warning(s) of the description's links, in the job's log"),
+                sys.stdout,
+            )
+    for line in said[shown:]:
+        _say(f"[commit-msg] warning: {line}", sys.stderr)
+    print(f"[commit-msg] the pull request's description: {WARNING_COUNT.format(len(said))}", file=sys.stderr)
 
 
 def _kept_lines(text: str) -> list[str]:
@@ -1064,20 +1375,50 @@ def release_tag(root: Path, sha: str) -> str | None:
     return next((tag for tag in listed.split("\n") if _RELEASE_TAG_RE.fullmatch(tag)), None)
 
 
+def base_attribution(root: Path, revision_range: str) -> bool | None:
+    """``[ci] check_pr_attribution`` in the ``framework.toml`` of the range's base (#551): ``True`` where the base
+    has no such file, or the file no key; ``None`` where it cannot be told, git failing or the file not valid.
+
+    The job runs the pull request's own ``framework.toml``, so a pull request can turn its own check off; this is
+    how the count line says so. Not knowing fails nothing, the rule being off either way, but it is said
+    (``UNTOLD``): "could not tell" takes the answer that does more work (``python.md``), so whoever merges looks.
+    """
+    try:
+        base, _ = _parse_range(revision_range)
+        text = _blob(root, base, "framework.toml")
+        return True if text is None else fc.parse_framework_text(text).check_pr_attribution
+    except (RangeError, fc.ConfigError) as e:
+        _LOGGER.info(
+            f"the base's framework.toml cannot be read, so whether this range turns the switch off is untold: {e}"
+        )
+        return None
+
+
+def _off_note(root: Path, revision_range: str) -> str:
+    """The count line's words for a description read with the attribution rule off."""
+    at_base = base_attribution(root, revision_range)
+    told = {True: f", and {TURNED_OFF}", None: f", and {UNTOLD}"}.get(at_base, "")
+    return f"; {ATTRIBUTION_OFF}{told}"
+
+
 def _check_range(
     root: Path,
     revision_range: str,
     opened_by: str | None,
     project: fc.ProjectConfig,
     people: tuple[fc.Person, ...],
+    *,
     pr_body: Path | None = None,
     board_dir: str = fc.DocsConfig().board_dir,
+    attribution: bool = True,
 ) -> int:
     """The range mode: every commit checked, each rejection named by sha and subject, then a count.
 
     :param pr_body: A file holding the pull request's description, for ``check_description``, ``question_reasons``
         and ``ticket_reasons``; ``None`` reads none.
     :param board_dir: Where the ticket files are, for the tickets the description's Board line names.
+    :param attribution: Whether the description is held to the attribution rule (``[ci] check_pr_attribution``);
+        the commits always are.
     :return: 0 every commit (and the description) accepted, 1 any rejected, 2 the range, the file or a ticket in the
         range cannot be read.
     """
@@ -1090,7 +1431,7 @@ def _check_range(
             []
             if body is None
             else [
-                *check_description(body),
+                *(check_description(body) if attribution else []),
                 *question_reasons(body, roster),
                 *board_line_reasons(body, board_dir, required=opened_by not in BOTS, tickets=form),
                 *ticket_reasons(root, revision_range, board_tickets(body, board_dir) if form else []),
@@ -1136,6 +1477,9 @@ def _check_range(
                 file=sys.stderr,
             )
         rejected += bool(reasons)
+    # A warning, never a reason: it changes no count and no exit. A bot's description is its upstream's notes.
+    if body is not None and opened_by not in BOTS:
+        _warn(_link_warnings(body))
     summary = f"commit-msg: {len(found)} commit(s) checked, {rejected} rejected"
     if released:
         summary += f"; {released} a bot's, accepted under a release tag"
@@ -1145,7 +1489,7 @@ def _check_range(
         print(f"[commit-msg] the pull request's description: {REPUSH_NOTE}", file=sys.stderr)
     if body is not None:
         summary += f"; the description: {'rejected' if described else 'accepted'}"
-        summary += f" (the board is {FORM_NAMES[form]})"
+        summary += f" (the board is {FORM_NAMES[form]}" + ("" if attribution else _off_note(root, revision_range)) + ")"
     print(summary)
     return 1 if rejected or described else 0
 
@@ -1170,9 +1514,17 @@ def main(argv: list[str] | None = None) -> int:
         config = _framework(args.root)
         people = config.people if config is not None else ()
         board_dir = (config.docs if config is not None else fc.DocsConfig()).board_dir
+        attribution = config.check_pr_attribution if config is not None else True
         if args.revision_range is not None:
             return _check_range(
-                args.root, args.revision_range, args.opened_by, project, people, args.pr_body, board_dir
+                args.root,
+                args.revision_range,
+                args.opened_by,
+                project,
+                people,
+                pr_body=args.pr_body,
+                board_dir=board_dir,
+                attribution=attribution,
             )
         message = args.message_file.read_text(encoding="utf-8", errors="replace")
     except (fc.ConfigError, OSError) as e:

@@ -72,8 +72,8 @@ import framework_config as fc
 # -------------------------------------------------------------------------
 # module global scope
 _MODULE_NAME = "tools.init"
-__version__ = "0.3.1"
-__updated__ = "2026-12-04"
+__version__ = "0.4.1"
+__updated__ = "2026-12-18"
 _LOGGER = _logging.getLogger(_MODULE_NAME)
 
 SOURCE = Path(__file__).resolve().parents[1]
@@ -799,12 +799,12 @@ def _seed_harnesses(data: bytes, harnesses: tuple[str, ...], left_out: tuple[str
 
 
 def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
-    """The seeded ``framework.toml`` with ``checks.journal_rules_from``, ``checks.stream_rules_from`` and
-    ``checks.lane_rules_from`` all set to the day after ``run_day``, whatever the modules' states, and the plan's note
-    that names the day.
+    """The seeded ``framework.toml`` with ``checks.journal_rules_from``, ``checks.stream_rules_from``,
+    ``checks.lane_rules_from`` and ``checks.deferral_rules_from`` all set to the day after ``run_day``, whatever the
+    modules' states, and the plan's note that names the day.
 
     :raises fc.ConfigError: a line cannot be added to the payload's file by plain lines, or the result is not the
-        same configuration with those three keys (a fault in the payload, never in the target); the field names the key.
+        same configuration with those four keys (a fault in the payload, never in the target); the field names the key.
     """
     try:
         day = fc.day_after(run_day)
@@ -813,7 +813,7 @@ def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
     text = data.decode("utf-8")
     config = fc.parse_framework_text(text)
     seeded = text
-    for key in ("journal_rules_from", "stream_rules_from", "lane_rules_from"):
+    for key in ("journal_rules_from", "stream_rules_from", "lane_rules_from", "deferral_rules_from"):
         added = fc.with_checks_key(seeded, key, day)
         config = dataclasses.replace(config, **{key: day})
         if added is None or fc.parse_framework_text(added) != config:
@@ -823,7 +823,9 @@ def _seed_journal_rules(data: bytes, run_day: str) -> tuple[bytes, str]:
                 "a line of its own, that does not have the key",
             )
         seeded = added
-    return seeded.encode("utf-8"), f"journal rules from {day}; stream rules from {day}; lane rules from {day}"
+    return seeded.encode("utf-8"), (
+        f"journal rules from {day}; stream rules from {day}; lane rules from {day}; deferral rules from {day}"
+    )
 
 
 def _seed_roster(data: bytes, project: fc.ProjectConfig, kept: tuple[fc.Person, ...] | None) -> tuple[bytes, str]:
@@ -1343,6 +1345,12 @@ def main(
         "--take", action="append", metavar="PATH", help="overwrite this differing file with the template's"
     )
     adopt.add_argument("--take-all", action="store_true", help="overwrite every differing file with the template's")
+    adopt.add_argument(
+        "--take-python",
+        action="store_true",
+        help="overwrite every differing Python (.py) file with the template's, and keep the documents (a kept "
+        "document the template's tests read can fail them: review the report's documents too)",
+    )
     adopt.add_argument("--json", action="store_true", help="print the report as JSON (not with --apply)")
     adopt.add_argument("-v", "--verbose", action="store_true", help="list every file, not only the ones that differ")
     adopt.add_argument(

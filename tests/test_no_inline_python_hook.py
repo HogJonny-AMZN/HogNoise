@@ -8,7 +8,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import os
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
@@ -18,6 +20,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOK = ROOT / ".claude" / "hooks" / "no_inline_python.py"
+RUN_WITH_UV = ROOT / ".claude" / "hooks" / "run_with_uv.sh"
 _spec = importlib.util.spec_from_file_location("no_inline_python", HOOK)
 hook = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(hook)
@@ -339,7 +342,9 @@ def test_a_payload_it_cannot_read_is_allowed_and_never_crashes(payload: str) -> 
 def _wired(settings: dict, *, no_config: bool = False) -> bool:
     """Whether a ``PreToolUse`` entry on the shell tools runs this hook, however the rest of the file is laid out.
 
-    With ``no_config``, the entry must also run it with ``uv run --no-config``, so a uv floor cannot refuse it.
+    With ``no_config``, a uv floor must not refuse the entry: a ``uv run`` must skip uv's configuration
+    (``--no-config``), and a command that does not start with ``uv``, such as the seed's ``bash … run_with_uv.sh``,
+    passes, since the script skips it itself.
     """
     for entry in (settings.get("hooks") or {}).get("PreToolUse") or []:
         if not {"Bash", "PowerShell"} <= set((entry.get("matcher") or "").split("|")):
@@ -406,14 +411,15 @@ def test_the_matrix_shows_the_entry_the_seed_carries() -> None:
 
 
 @pytest.mark.skipif(not (ROOT / "payload").is_dir(), reason="the template's own: the seed's command")
-def test_the_seed_s_hook_command_skips_uv_s_configuration() -> None:
+def test_the_seed_s_hook_command_runs_run_with_uv() -> None:
     # The hook runs before every shell call, and `[tool.uv] required-version` makes a uv below it refuse even
-    # `uv run --no-project`: without `--no-config` the floor would refuse every shell call, `uv self update` included.
-    # This holds the command; that it runs under an old uv was proved by hand (the spec's acceptance 5).
+    # `--no-project`: `run_with_uv.sh` asks uv for a Python with `--no-config` (the fake uv's tests below hold that),
+    # and it finds a uv the harness's path does not reach. That it runs under an old uv was proved by hand (0.11.0's
+    # spec).
     seed = json.loads((ROOT / "payload/.claude/settings.json").read_text(encoding="utf-8"))
     commands = [h["command"] for entry in seed["hooks"]["PreToolUse"] for h in entry["hooks"]]
-    assert commands
-    assert all(c.startswith("uv run --no-config ") for c in commands), commands
+    hooks = "$CLAUDE_PROJECT_DIR/.claude/hooks"
+    assert commands == [f'bash "{hooks}/run_with_uv.sh" "{hooks}/no_inline_python.py"']
 
 
 def test_the_wiring_check_can_say_no() -> None:
@@ -457,6 +463,17 @@ def test_the_wiring_check_can_say_no() -> None:
         }
     }
     assert _wired(right, no_config=True)
+    through = {  # the seed's form: run_with_uv.sh asks uv with --no-config itself
+        "hooks": {
+            "PreToolUse": [
+                {
+                    "matcher": "Bash|PowerShell",
+                    "hooks": [{"command": f'bash "$D/.claude/hooks/run_with_uv.sh" {script}'}],
+                }
+            ]
+        }
+    }
+    assert _wired(through, no_config=True)
     assert not _wired({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"command": "x"}]}]}})
     assert _wired(
         {
@@ -470,6 +487,425 @@ def test_the_wiring_check_can_say_no() -> None:
             }
         }
     )
+
+
+# ---- run_with_uv.sh: the hook runs under a uv the harness's path does not reach (the ticket
+# 2026-12-15-the-inline-python-hook-runs-without-uv)
+
+
+def _posix_bash() -> str | None:
+    """A bash that runs a POSIX script: Git's own on Windows (never WSL's, another system), else the system's."""
+    if sys.platform != "win32":
+        return shutil.which("bash")
+    git = shutil.which("git")
+    if git is None:
+        return None
+    for top in Path(git).resolve().parents[:3]:
+        for candidate in (top / "bin" / "bash.exe", top / "usr" / "bin" / "bash.exe"):
+            if candidate.is_file():
+                return str(candidate)
+    return None
+
+
+BASH = _posix_bash()
+needs_bash = pytest.mark.skipif(BASH is None, reason="needs a POSIX bash (Git's own on Windows) to run run_with_uv.sh")
+
+#: A stand-in for uv. It answers only ``python find`` with the flags the script must pass, with ``answer`` (by
+#: default the Python beside it), or failing as uv does with no Python; it reads stdin, so a script that does not keep
+#: the hook's input from it loses that input.
+_FAKE_UV = """#!/bin/bash
+read -r ignored
+if [ "$*" != "python find --no-config --no-project" ]; then echo "{name}: not a find: $*" >&2; exit 3; fi
+if [ {find_code} -ne 0 ]; then
+  {failing_answer}
+  printf "{error}" >&2
+  exit {find_code}
+fi
+{answer}
+"""
+_THE_PYTHON_BESIDE_IT = 'echo "${0%/uv}/python"'
+#: uv's error with no Python: several lines (a hint after a blank one), here ending \r\n, so only the first goes in
+#: the message, without its \r.
+_NO_PYTHON = "error: No interpreter found for any Python\\r\\n\\r\\nhint: a hint on another line\\r\\n"
+#: A stand-in for the Python uv finds: says whose it is, its arguments and the line it read, and exits as told.
+_FAKE_PYTHON = '#!/bin/bash\nread -r line\necho "{name}: $* <<$line>>"\nexit {code}\n'
+
+
+def _fake_uv(
+    folder: Path,
+    name: str,
+    code: int = 0,
+    find_code: int = 0,
+    answer: str = _THE_PYTHON_BESIDE_IT,
+    failing_answer: str = ":",
+    error: str = _NO_PYTHON,
+) -> Path:
+    """A fake uv and the Python beside it in ``folder``. With ``find_code``, its find fails: it runs
+    ``failing_answer`` (by default it prints nothing), writes ``error`` to stderr and exits with that code."""
+    folder.mkdir(parents=True, exist_ok=True)
+    fields = {"name": name, "code": code, "find_code": find_code, "answer": answer}
+    fields |= {"failing_answer": failing_answer, "error": error}
+    for file, text in (("uv", _FAKE_UV), ("python", _FAKE_PYTHON)):
+        (folder / file).write_text(text.format(**fields), encoding="utf-8", newline="\n")
+        (folder / file).chmod(0o755)
+    return folder
+
+
+def _launch(
+    *,
+    path: list[Path],
+    home: Path,
+    install_dir: Path | None = None,
+    profile: Path | None = None,
+    hook: str = "the/hook.py",
+    hook_file: bool = True,
+) -> subprocess.CompletedProcess:
+    """``run_with_uv.sh``, run as the harness runs it: with only ``path`` on the path, so no real uv is found.
+
+    It runs in the folder that holds ``home``, where ``hook`` is made as a file unless ``hook_file`` is false.
+    """
+    folder = home.parent
+    if hook_file and hook:
+        (folder / hook).parent.mkdir(parents=True, exist_ok=True)
+        (folder / hook).write_text("# a hook the fake Python never reads\n", encoding="utf-8")
+    env = {"PATH": os.pathsep.join(str(p) for p in path), "HOME": str(home)}
+    if install_dir is not None:
+        env["UV_INSTALL_DIR"] = str(install_dir)
+    if profile is not None:
+        env["USERPROFILE"] = str(profile)
+    if "SYSTEMROOT" in os.environ:  # Windows starts no program without it
+        env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    done = subprocess.run(  # bytes, so Windows' text mode does not turn the line's end into \r\n
+        [str(BASH), str(RUN_WITH_UV), hook, "--flag"],  # str(): run only under needs_bash
+        input=b'{"tool_input": {}}\n',
+        capture_output=True,
+        cwd=folder,
+        env=env,
+        timeout=60,
+        check=False,
+    )
+    return subprocess.CompletedProcess(done.args, done.returncode, done.stdout.decode(), done.stderr.decode())
+
+
+@needs_bash
+def test_run_with_uv_runs_the_uv_on_the_path_first(tmp_path: Path) -> None:
+    on_path = _fake_uv(tmp_path / "on-path", "path-uv")
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    done = _launch(path=[on_path], home=home, install_dir=_fake_uv(tmp_path / "install", "install-uv"))
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == ('path-uv: the/hook.py --flag <<{"tool_input": {}}>>')
+
+
+@needs_bash
+def test_run_with_uv_finds_uv_in_uv_install_dir_when_the_path_has_none(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    install_dir = _fake_uv(tmp_path / "install", "install-uv")
+    done = _launch(path=[tmp_path / "empty"], home=home, install_dir=install_dir)
+    assert done.stdout.startswith("install-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+@needs_bash
+def test_run_with_uv_finds_uv_in_the_installers_default_folder(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.stdout.startswith("home-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+@needs_bash
+def test_run_with_uv_finds_uv_under_userprofile_when_home_is_elsewhere(tmp_path: Path) -> None:
+    # On Windows the installer puts uv in %USERPROFILE%\.local\bin, and a HOME set to another folder (a network
+    # drive) does not point there.
+    profile = tmp_path / "profile"
+    _fake_uv(profile / ".local" / "bin", "profile-uv")
+    done = _launch(path=[tmp_path / "empty"], home=tmp_path / "home", profile=profile)
+    assert done.stdout.startswith("profile-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+def _not_runnable(uv: Path, kind: str) -> None:
+    uv.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "a folder":
+        uv.mkdir()
+    elif kind == "a file that is not a program":
+        uv.write_text("not a program\n", encoding="utf-8")
+        uv.chmod(0o644)
+    else:
+        try:
+            uv.symlink_to(uv.parent / "gone")
+        except OSError:  # Windows without the right to make one
+            pytest.skip("cannot make a symbolic link here")
+
+
+@needs_bash
+@pytest.mark.parametrize("kind", ["a folder", "a file that is not a program", "a link to nothing"])
+def test_run_with_uv_looks_past_a_uv_it_cannot_run(tmp_path: Path, kind: str) -> None:
+    install_dir = tmp_path / "install"
+    _not_runnable(install_dir / "uv", kind)
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    done = _launch(path=[tmp_path / "empty"], home=home, install_dir=install_dir)
+    assert done.returncode == 0, (kind, done.stderr)
+    assert done.stdout.startswith("home-uv: the/hook.py --flag <<{"), (kind, done.stdout, done.stderr)
+
+
+@needs_bash
+def test_run_with_uv_looks_past_a_uv_on_the_path_it_cannot_run(tmp_path: Path) -> None:
+    # bash's `command -v` answers with a file it cannot run when the path has nothing better.
+    on_path = tmp_path / "on-path"
+    _not_runnable(on_path / "uv", "a file that is not a program")
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    done = _launch(path=[on_path], home=home)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("home-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("failing_answer", "kind"), [(":", "printing nothing"), (_THE_PYTHON_BESIDE_IT, "printing a Python anyway")]
+)
+def test_when_uv_finds_no_python_run_with_uv_says_so_and_does_not_block(
+    tmp_path: Path, failing_answer: str, kind: str
+) -> None:
+    # uv's own failure exits 2, the harness's refusal: passed on, it would refuse every shell call until a Python is
+    # there, the `uv sync` that brings one included. A find that fails gives no Python, whatever it printed.
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv", find_code=2, failing_answer=failing_answer)
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 1, (kind, done.stdout, done.stderr)
+    assert done.stdout == "", kind  # the fake Python never ran
+    assert done.stderr.count("\n") == 1, (kind, done.stderr)
+    assert "hook.py did not run" in done.stderr and "no Python" in done.stderr and "unchecked" in done.stderr
+    assert "uv sync" in done.stderr
+    assert "(uv: error: No interpreter found for any Python)" in done.stderr  # uv's own reason, so another cause shows
+
+
+@needs_bash
+def test_when_uv_fails_with_no_reason_the_line_says_so(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv", find_code=1, error="")
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stderr.count("\n") == 1, done.stderr
+    assert "(uv: no reason given)" in done.stderr, done.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("answer", "kind"),
+    [
+        (":", "nothing"),
+        ('echo "${0%/uv}/no-such-python"', "a path to nothing"),
+        ('mkdir -p "${0%/uv}/a-folder"; echo "${0%/uv}/a-folder"', "a folder"),
+    ],
+)
+def test_when_uv_s_answer_is_no_python_run_with_uv_says_so_and_does_not_block(
+    tmp_path: Path, answer: str, kind: str
+) -> None:
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv", answer=answer)  # uv exits 0
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 1, (kind, done.stdout, done.stderr)
+    assert done.stdout == ""
+    assert done.stderr.count("\n") == 1, (kind, done.stderr)
+    assert done.stderr.startswith("hook.py did not run:") and "no Python" in done.stderr, (kind, done.stderr)
+
+
+@needs_bash
+def test_run_with_uv_runs_a_python_uv_names_with_a_carriage_return(tmp_path: Path) -> None:
+    # A line ending \r\n: the \r is not part of the path. Git Bash's command substitution drops it by itself (probed),
+    # so this holds the script's own strip only where bash does not, on Linux and macOS.
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv", answer='printf "%s\\r\\n" "${0%/uv}/python"')
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("home-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+@needs_bash
+def test_run_with_uv_runs_the_first_line_of_an_answer_of_two(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv", answer='echo "${0%/uv}/python"; echo "a second line"')
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.startswith("home-uv: the/hook.py --flag <<{"), (done.stdout, done.stderr)
+
+
+@needs_bash
+def test_when_uv_names_a_python_it_cannot_run_run_with_uv_says_so_and_does_not_block(tmp_path: Path) -> None:
+    home = tmp_path / "home"
+    answer = 'f="${0%/uv}/not-a-program"; echo "not a program" > "$f"; chmod 644 "$f"; echo "$f"'
+    _fake_uv(home / ".local" / "bin", "home-uv", answer=answer)
+    done = _launch(path=[tmp_path / "empty"], home=home)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stderr.count("\n") == 1, done.stderr
+    assert "(uv named " in done.stderr and "not-a-program, which it cannot run)" in done.stderr, done.stderr
+
+
+@needs_bash
+@pytest.mark.parametrize(
+    ("hook", "kind"), [("the/gone.py", "a path to nothing"), ("the/a-folder", "a folder"), ("", "no hook named")]
+)
+def test_with_no_hook_file_run_with_uv_says_so_and_runs_no_python(tmp_path: Path, hook: str, kind: str) -> None:
+    # Python's own exit for a file it cannot open is 2, the harness's refusal of every call; and a Python started
+    # with no file runs its stdin, the harness's JSON, as a program. Bash opens a folder for reading (probed).
+    if kind == "a folder":
+        (tmp_path / hook).mkdir(parents=True)
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    done = _launch(path=[tmp_path / "empty"], home=home, hook=hook, hook_file=False)
+    assert done.returncode == 1, (kind, done.stdout, done.stderr)
+    assert done.stdout == "", kind  # the fake Python never ran
+    assert done.stderr.count("\n") == 1, (kind, done.stderr)
+    name = hook.rpartition("/")[2] or "the hook"
+    assert done.stderr.startswith(f"{name} did not run:"), (kind, done.stderr)
+    assert "unchecked" in done.stderr, (kind, done.stderr)
+    assert (f"{hook} is not a file it can read" if hook else "no hook named") in done.stderr, (kind, done.stderr)
+
+
+def _unreadable(file: Path) -> None:
+    """Take reading ``file`` away from this account: ``chmod`` on POSIX, a deny entry on Windows (``_readable``
+    gives it back, so the test's folder can be removed). Where the hook's bash still opens it, as Git's bash on the
+    forge's Windows runner does past a deny entry (issue 634), reading is given back and the test skips."""
+    if os.name == "nt":
+        subprocess.run(["icacls", str(file), "/deny", f"{os.environ['USERNAME']}:(R)"], capture_output=True, check=True)
+    elif os.geteuid() == 0:
+        pytest.skip("root reads any file")
+    else:
+        file.chmod(0)
+    # The hook's own test is bash's open, so this asks bash: on the forge's Windows runner Python's open is refused and
+    # Git's bash still opens the file (issue 634), so asking Python would not tell what the hook will be told.
+    if BASH is not None:
+        opens = subprocess.run([BASH, "-c", ': <"$1"', "_", str(file)], capture_output=True).returncode == 0
+    else:
+        try:
+            file.open("rb").close()
+        except OSError:
+            opens = False
+        else:
+            opens = True
+    if not opens:
+        return
+    _readable(file)
+    pytest.skip("the hook's bash still reads a file whose read was taken away (Git's bash past a deny entry)")
+
+
+def _readable(file: Path) -> None:
+    if os.name == "nt":
+        subprocess.run(["icacls", str(file), "/remove:d", os.environ["USERNAME"]], capture_output=True, check=False)
+    else:
+        file.chmod(0o644)
+
+
+def test_a_file_this_account_still_reads_after_its_read_is_taken_away_skips_the_test(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Issue 634: an administrator on the forge's Windows runner reads past the deny entry; a deny that does not hold
+    # proves nothing about the hook, so the test that needs it skips, and says why.
+    held = tmp_path / "held.py"
+    held.write_text("# still readable\n", encoding="utf-8")
+    monkeypatch.setattr(subprocess, "run", lambda argv, **_: subprocess.CompletedProcess(argv, 0))
+    monkeypatch.setattr(Path, "chmod", lambda self, mode: None)
+    if os.name != "nt" and os.geteuid() == 0:
+        pytest.skip("root reads any file")
+    with pytest.raises(pytest.skip.Exception, match="still reads"):
+        _unreadable(held)
+
+
+@needs_bash
+def test_a_file_bash_still_opens_skips_the_test_though_python_cannot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # What the forge's Windows runner showed (issue 634): Python's open refused, Git's bash's open allowed. The hook
+    # asks bash, so the take-away is judged by bash. Here the read is really taken away, and bash is made to say yes.
+    if os.name != "nt" and os.geteuid() == 0:
+        pytest.skip("root reads any file")
+    held = tmp_path / "held.py"
+    held.write_text("# bash reads it\n", encoding="utf-8")
+    real = subprocess.run
+
+    def bash_opens(argv, **kwargs):
+        if argv[0] == str(BASH):
+            return subprocess.CompletedProcess(argv, 0)
+        return real(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", bash_opens)
+    try:
+        with pytest.raises(pytest.skip.Exception, match="still reads"):
+            _unreadable(held)
+    finally:
+        _readable(held)
+
+
+@needs_bash
+def test_with_a_hook_file_it_cannot_read_run_with_uv_says_so_and_runs_no_python(tmp_path: Path) -> None:
+    # Python's own exit for a file it cannot read is 2, as for one that is not there.
+    home = tmp_path / "home"
+    _fake_uv(home / ".local" / "bin", "home-uv")
+    locked = tmp_path / "the" / "locked.py"
+    locked.parent.mkdir()
+    locked.write_text("# a hook nobody may read\n", encoding="utf-8")
+    _unreadable(locked)
+    try:
+        done = _launch(path=[tmp_path / "empty"], home=home, hook="the/locked.py", hook_file=False)
+    finally:
+        _readable(locked)
+    assert done.returncode == 1, (done.stdout, done.stderr)
+    assert done.stdout == ""  # the fake Python never ran
+    assert done.stderr.count("\n") == 1, done.stderr
+    assert done.stderr.startswith("locked.py did not run: the/locked.py is not a file it can read"), done.stderr
+
+
+@needs_bash
+def test_the_line_names_a_hook_given_by_a_windows_path(tmp_path: Path) -> None:
+    hook = r"C:\project\.claude\hooks\no_inline_python.py"
+    done = _launch(path=[tmp_path / "empty"], home=tmp_path / "home", hook=hook, hook_file=False)
+    assert done.returncode == 1
+    assert done.stderr.startswith("no_inline_python.py did not run:"), done.stderr
+
+
+@needs_bash
+def test_run_with_uv_keeps_the_hooks_exit_code(tmp_path: Path) -> None:
+    refusing = _fake_uv(tmp_path / "on-path", "path-uv", code=2)  # 2 is the hook's refusal: it must reach the harness
+    assert _launch(path=[refusing], home=tmp_path / "home").returncode == 2
+
+
+@needs_bash
+def test_with_no_uv_anywhere_run_with_uv_says_so_and_does_not_block(tmp_path: Path) -> None:
+    done = _launch(path=[tmp_path / "empty"], home=tmp_path / "home", install_dir=tmp_path / "nowhere")
+    assert done.returncode == 1  # the harness's non-blocking error: never 2, which would refuse every shell call
+    assert done.stdout == ""
+    assert done.stderr.count("\n") == 1, done.stderr
+    assert "hook.py did not run" in done.stderr and "unchecked" in done.stderr
+    assert "Set up this machine" in done.stderr
+
+
+@needs_bash
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv to run the real hook through run_with_uv.sh")
+def test_run_with_uv_runs_the_real_hook_which_still_refuses() -> None:
+    def launched(command: str) -> int:
+        payload = json.dumps({"tool_name": "Bash", "tool_input": {"command": command}})
+        return subprocess.run(
+            [str(BASH), str(RUN_WITH_UV), str(HOOK)],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=False,
+        ).returncode
+
+    assert launched("python -c 1") == 2
+    assert launched("uv run python tools/check.py") == 0
+
+
+def test_run_with_uv_is_lf_and_runs_the_python_uv_finds() -> None:
+    # `--no-config`: a uv floor in pyproject.toml cannot refuse the find (the fake uv holds the flags as well).
+    text = RUN_WITH_UV.read_bytes()
+    assert b"\r" not in text, "a carriage return stops bash on Linux and macOS reading it"
+    assert b'"$uv" python find --no-config --no-project' in text
+    assert b'exec "$python" "$@"' in text
 
 
 def test_a_command_nested_past_the_recursion_limit_fails_open(monkeypatch: pytest.MonkeyPatch, capsys) -> None:

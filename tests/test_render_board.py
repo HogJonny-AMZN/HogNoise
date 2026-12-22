@@ -10,10 +10,13 @@ on it.
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 from dataclasses import replace
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -72,15 +75,26 @@ def tickets() -> dict[str, str]:
             "now", "Build it", "@ada", "Started, see [the design](../../design/x.md)"
         ),
         f"{BOARD_DIR}/2026-10-06-newer.md": ticket("now", "Newer", "@Bo-B", "Open"),
-        f"{BOARD_DIR}/2026-10-03-then-this.md": ticket("next", "Then this", "@bo-b", "Queued"),
-        f"{BOARD_DIR}/2026-10-04-stuck.md": ticket("blocked", "Stuck", "@ada", "Waiting on G1"),
-        f"{BOARD_DIR}/2026-10-05-an-idea.md": ticket("icebox", "An idea", "none", "Iceboxed", ICEBOX),
+        f"{BOARD_DIR}/2026-10-03-then-this.md": ticket("next", "Then this", "@bo-b", "Ready: queued"),
+        f"{BOARD_DIR}/2026-10-04-stuck.md": ticket("blocked", "Stuck", "@ada", "Blocked: waiting on G1"),
+        f"{BOARD_DIR}/2026-10-05-an-idea.md": ticket("icebox", "An idea", "none", "Draft: iceboxed", ICEBOX),
         f"{BOARD_DIR}/2026-09-30-done-thing.md": ticket("now", "Done thing", "@ada", "Landed 2026-10-01 as #12"),
     }
 
 
+def checked_corpus() -> dict[str, str]:
+    """``corpus()`` with a status opening each *Now* ticket's ``State``: the docs check fails a free-text one (0.18.0),
+    and ``corpus()`` keeps two, which the page shows under *No status*."""
+    files = corpus()
+    for name in ("2026-10-02-build-it", "2026-10-06-newer"):
+        rel = f"{BOARD_DIR}/{name}.md"
+        files[rel] = files[rel].replace("**State:** ", "**State:** In progress: ", 1)
+    return files
+
+
 def corpus() -> dict[str, str]:
-    """A corpus the docs check passes in directory form, with the page absent."""
+    """A corpus in directory form, with the page absent; the docs check passes ``checked_corpus()``, not this, whose two
+    *Now* tickets open with free text so the page has a *No status* column."""
     return {
         "README.md": "# Project\n\nSee [the docs](Docs/README.md).\n",
         "Docs/README.md": (
@@ -152,7 +166,7 @@ def test_the_icebox_table_carries_cost_and_verdict_and_the_owner_none(tmp_path: 
     _, text = render_in(make_repo(tmp_path, corpus()))
     icebox = text.split("## Icebox", 1)[1].split("## By owner", 1)[0]
     assert "| Idea | Owner | Cost | Verdict | State |" in icebox
-    assert "| [An idea](board/2026-10-05-an-idea.md) | none | 2 d | Good | Iceboxed |" in icebox
+    assert "| [An idea](board/2026-10-05-an-idea.md) | none | 2 d | Good | Draft: iceboxed |" in icebox
 
 
 def test_by_owner_lists_each_logins_open_tickets_ignoring_case_without_the_icebox_or_done_ones(tmp_path: Path) -> None:
@@ -200,6 +214,32 @@ def test_a_ticket_that_fails_the_rules_is_in_the_warnings_block_and_the_run_exit
     assert "[board] Docs/plan/board/2026-10-07-bad.md" in capsys.readouterr().out
     assert "[Bad]" not in text  # listed by its file, never in a section
     assert text.index("## Warnings") < text.index("## Waiting on you") < text.index("## Gates")  # seen first
+
+
+def test_a_ticket_with_its_own_conflict_marker_size_is_rendered_not_warned(tmp_path: Path) -> None:
+    """The page reads a ticket at the size git's attributes give it, as the docs check does (#581)."""
+    if shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    files = corpus()
+    conflict = f"{'<' * 7} HEAD\nours\n{'=' * 7}\ntheirs\n{'>' * 7} fix/other\n"
+    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = ticket("now", "Newer", "@Bo-B", "Open", body=conflict)
+    files[".gitattributes"] = f"{BOARD_DIR}/2026-10-06-newer.md conflict-marker-size=32\n"
+    root = make_repo(tmp_path, files)
+    subprocess.run(["git", "-C", str(root), "init", "-q", "-b", "main"], check=True, capture_output=True)
+    code, text = render_in(root)
+    assert code == 0 and "[Newer]" in text
+
+
+def test_a_ticket_with_a_conflict_marker_is_in_the_warnings_block_naming_the_line(tmp_path: Path) -> None:
+    """A merge left unfinished in a ticket (#581): the page names the file and the line, and does not render it."""
+    files = corpus()
+    conflict = f"{'<' * 7} HEAD\nours\n{'=' * 7}\ntheirs\n{'>' * 7} fix/other\n"
+    files[f"{BOARD_DIR}/2026-10-06-newer.md"] = ticket("now", "Newer", "@Bo-B", "Open", body=conflict)
+    code, text = render_in(make_repo(tmp_path, files))
+    warnings = text.split("## Warnings", 1)[1].split("## Waiting on you", 1)[0]
+    assert code == 1 and "2026-10-06-newer.md" in warnings
+    assert "a conflict marker at line 7" in warnings and "line 9" in warnings and "line 11" in warnings
+    assert "[Newer]" not in text
 
 
 def test_the_page_is_the_same_text_every_time(tmp_path: Path) -> None:
@@ -371,7 +411,7 @@ def test_the_command_line_exits_with_the_same_codes(tmp_path: Path) -> None:
 
 # --------------------------------------------------------------------------- the docs check and the page
 def test_the_docs_check_passes_with_the_page_absent_rendered_and_hand_edited(tmp_path: Path) -> None:
-    root = make_repo(tmp_path, corpus())
+    root = make_repo(tmp_path, checked_corpus())
     assert cd.run(cd.load_context(root)) == []  # absent: the links to it resolve anyway
     assert rb.main([], root=root) == 0
     assert cd.run(cd.load_context(root)) == []  # rendered: skipped
@@ -465,7 +505,7 @@ def family() -> dict[str, str]:
 
 
 def test_a_parent_is_listed_once_with_its_childrens_counts_and_a_link_to_their_list(tmp_path: Path) -> None:
-    root = make_repo(tmp_path, {**corpus(), **family()})
+    root = make_repo(tmp_path, {**checked_corpus(), **family()})
     assert cd.run(cd.load_context(root)) == []  # the docs check passes the family too
     code, text = render_in(root)
     assert code == 0, text
@@ -501,6 +541,22 @@ def test_the_children_of_a_parent_with_a_problem_say_their_parent_is_in_the_warn
 
 
 # --------------------------------------------------------------------------- waiting on you (section 3)
+def test_a_lane_line_renders_without_a_problem_when_its_owners_row_declares_a_lane(tmp_path: Path) -> None:
+    files = corpus()
+    files[f"{BOARD_DIR}/2026-10-07-laned.md"] = ticket("now", "Laned", "@ada", "Open", "**Lane:** builder\n")
+    roster = PEOPLE.replace('role = "owner"\n', 'role = "owner"\nlanes = ["builder"]\n', 1)
+    code, text = render_in(make_repo(tmp_path, files, extra=roster))
+    assert code == 0 and "## Warnings" not in text and "[Laned]" in text
+
+
+def test_a_lane_line_is_undeclared_as_before_when_no_row_declares_a_lane(tmp_path: Path, capsys) -> None:
+    files = corpus()
+    files[f"{BOARD_DIR}/2026-10-07-laned.md"] = ticket("now", "Laned", "@ada", "Open", "**Lane:** builder\n")
+    code, text = render_in(make_repo(tmp_path, files, extra=PEOPLE))
+    assert code == 1 and "## Warnings" in text and "[Laned]" not in text
+    assert "[board] Docs/plan/board/2026-10-07-laned.md" in capsys.readouterr().out
+
+
 PEOPLE = (
     '[[people]]\nlogin = "ada"\nname = "Ada"\nrole = "owner"\n\n'
     '[[people]]\nlogin = "Bo-B"\nname = "Bo"\nrole = "contributor"\n\n'

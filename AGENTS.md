@@ -9,8 +9,10 @@ and this is the map. It carries no status, counts or phase; the state is in the 
 repository's root has no `.venv`, follow the [set-up-this-machine](.agents/skills/set-up-this-machine/SKILL.md)
 skill before other work.
 
-1. *Know your lane. The person says it when starting the session ("you are `builder`"); if they did not, ask once.
-   "None" is the bare login. Never choose one yourself.* Then
+1. *Know your lane, when the roster declares lanes for your login (`lanes` on your `[[people]]` row in
+   `framework.toml`). The person says it when starting the session ("you are `builder`"); if they did not, ask
+   once. "None" is the bare login. Never choose one yourself. With no lanes declared for you, you are the bare
+   login: do not ask.* Then
    [Docs/handoffs/CURRENT.md](Docs/handoffs/CURRENT.md): where the project is (project truth), then your lane's
    `Docs/handoffs/people/<login>.<lane>.md` when you have a lane, then your own `Docs/handoffs/people/<login>.md` if
    you have one (session truth: your branch, what you were mid-way through).

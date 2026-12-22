@@ -56,14 +56,24 @@ deliberate: a page that does not mention a path is not proof that the harness ig
     `Bash|PowerShell` covers both shell tools; `shell` picks the shell that runs the command; exit code 2 blocks the
     call with stderr shown to the agent; any other exit, or a hook that cannot start, is a non-blocking error and the
     call goes ahead.
-  - **So it fails open:** the command needs `bash` and `uv` on the path; without either, every shell call shows a hook
-    error and nothing is refused.
+  - **So it fails open:** the command needs `bash`, `uv` and a Python `uv` can find; without one, every shell call
+    shows a hook error and nothing is refused.
+  - **The command runs `.claude/hooks/run_with_uv.sh`**, which finds `uv` where the harness's path does not reach it:
+    on the path, then in `UV_INSTALL_DIR`, then in `.local/bin` under `HOME` and under `USERPROFILE` (where the
+    installer puts it by default, on Windows under `USERPROFILE`), passing over one it cannot run. It asks that `uv`
+    for a Python (`uv python find`, which never downloads one) and runs the hook under it, so the hook's exit code is
+    the only one the harness sees: `uv`'s own errors exit 2 too, the code that refuses a call. So a `uv` installed
+    during the session, which is not on the harness's path, runs the hook once it has a Python (after `uv sync`, as a
+    rule). With no hook file it can read, no `uv` it can run, or no Python, it says so in one line, a non-blocking
+    error, and the call goes ahead. A `uv` in another of the installer's folders (such as `XDG_BIN_HOME`) is found
+    only on the path.
   - **Observed, not documented** (a made repository, 2026-11-16): a running session loads a new hook once `/hooks` is
     opened or the session restarts.
   - No other harness's hook is verified, so none is shipped.
-  - The command runs `uv run --no-config`, so a uv floor in `pyproject.toml` cannot refuse it. That also skips a
-    user's or a system `uv.toml`; a machine that needs one for the hook's Python sets the `UV_*` environment
-    variable instead.
+  - `run_with_uv.sh` runs `uv python find --no-config`, so a uv floor in `pyproject.toml` cannot refuse it. That also
+    skips a user's or a system `uv.toml`, and a `.python-version`; a machine that needs one for the hook's Python sets
+    the `UV_*` environment variable instead (`UV_PYTHON_PREFERENCE`, say; `uv python find` does not read
+    `UV_PYTHON`).
 
   ```json
   "PreToolUse": [
@@ -72,7 +82,7 @@ deliberate: a page that does not mention a path is not proof that the harness ig
       "hooks": [
         {
           "type": "command",
-          "command": "uv run --no-config --no-project --quiet python \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_inline_python.py\"",
+          "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/run_with_uv.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/no_inline_python.py\"",
           "shell": "bash",
           "timeout": 10,
           "statusMessage": "Checking for inline Python (failure-modes entry 48)"
