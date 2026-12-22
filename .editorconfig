@@ -1,0 +1,10 @@
+# The C# port's formatting (Docs/standards/csharp.md): dotnet format reads this, and checks line endings only where
+# end_of_line is set (the C# port's spec, S7).
+root = true
+
+[*.cs]
+end_of_line = lf
+charset = utf-8
+insert_final_newline = true
+indent_style = space
+indent_size = 4

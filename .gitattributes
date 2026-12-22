@@ -24,6 +24,17 @@
 *.c       text eol=lf
 *.cpp     text eol=lf
 
+# The C# port: LF on every checkout, as the root .editorconfig's end_of_line has it, so dotnet format passes on a fresh
+# Windows checkout (a CRLF .cs fails it); dotnet writes the solution with CRLF, and it is committed with LF (the C# port's
+# spec, S7).
+*.cs        text eol=lf
+*.csproj    text eol=lf
+*.sln       text eol=lf
+*.props     text eol=lf
+global.json   text eol=lf
+.editorconfig text eol=lf
+packages/csharp/**/packages.lock.json  text eol=lf
+
 # The port spec's JSON: LF on every checkout, so a port hashing it gets the manifest's sha256 (the port spec's S9).
 spec/**/*.json  text eol=lf
 

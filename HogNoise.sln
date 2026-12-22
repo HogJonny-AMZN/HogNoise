@@ -1,0 +1,40 @@
+
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "packages", "packages", "{D7066C8F-105E-49A9-A4E2-B0B54346F03B}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "csharp", "csharp", "{60FCC2A1-30B1-4DA9-AEAF-0DEDF2A030C0}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "HogNoise", "HogNoise", "{CA5790CB-9168-4123-895D-B345DA3E8853}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HogNoise", "packages\csharp\HogNoise\src\HogNoise.csproj", "{7D39C6FC-EF65-4B2C-B356-F573DB89C228}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "HogNoise.Tests", "packages\csharp\HogNoise\tests\HogNoise.Tests.csproj", "{BB070F5B-983C-414F-992C-9D078EBDF3EA}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Any CPU = Debug|Any CPU
+		Release|Any CPU = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{7D39C6FC-EF65-4B2C-B356-F573DB89C228}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7D39C6FC-EF65-4B2C-B356-F573DB89C228}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7D39C6FC-EF65-4B2C-B356-F573DB89C228}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{7D39C6FC-EF65-4B2C-B356-F573DB89C228}.Release|Any CPU.Build.0 = Release|Any CPU
+		{BB070F5B-983C-414F-992C-9D078EBDF3EA}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{BB070F5B-983C-414F-992C-9D078EBDF3EA}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{BB070F5B-983C-414F-992C-9D078EBDF3EA}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{BB070F5B-983C-414F-992C-9D078EBDF3EA}.Release|Any CPU.Build.0 = Release|Any CPU
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{60FCC2A1-30B1-4DA9-AEAF-0DEDF2A030C0} = {D7066C8F-105E-49A9-A4E2-B0B54346F03B}
+		{CA5790CB-9168-4123-895D-B345DA3E8853} = {60FCC2A1-30B1-4DA9-AEAF-0DEDF2A030C0}
+		{7D39C6FC-EF65-4B2C-B356-F573DB89C228} = {CA5790CB-9168-4123-895D-B345DA3E8853}
+		{BB070F5B-983C-414F-992C-9D078EBDF3EA} = {CA5790CB-9168-4123-895D-B345DA3E8853}
+	EndGlobalSection
+EndGlobal

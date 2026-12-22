@@ -15,7 +15,7 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help sync check fast test lint format docs adapters journal board streams hooks hooks-check doctor shaders spec
+.PHONY: help sync check fast test lint format docs adapters journal board streams hooks hooks-check doctor shaders spec csharp-tables
 
 help:
 	@echo Every task is a thin wrapper over uv. Without make, each is one uv command, and Docs/standards/tooling.md lists them
@@ -34,7 +34,8 @@ help:
 	@echo   make hooks-check - say whether the git hooks are installed
 	@echo   make doctor      - say whether this machine is ready to work here, and what to do if not
 	@echo   make shaders     - write the HLSL, GLSL, SPIR-V, Metal, tables and manifest from noise.wgsl with the pinned naga
-	@echo   make spec        - write the port spec under spec/ from hog_noise, and hog-noise-spec --check checks it
+	@echo   make spec        - write the port spec under spec/ from hog_noise, and --check checks it
+	@echo   make csharp-tables - write Tables.g.cs of the port in packages/csharp from spec/tables, after make spec
 
 sync:
 	uv sync --group dev
@@ -83,3 +84,6 @@ shaders:
 
 spec:
 	uv run hog-noise-spec
+
+csharp-tables:
+	uv run hog-noise-csharp-tables
