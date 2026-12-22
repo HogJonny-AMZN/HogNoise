@@ -1,6 +1,6 @@
 # The C# port, increment 2: the rest of the originals
 
-**Status:** Proposed 2026-12-22. Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md) (Accepted 2026-12-21,
+**Status:** Accepted 2026-12-22 in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (proposed 2026-12-22). Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md) (Accepted 2026-12-21,
 [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132)), its *What increment 1's build found*, and
 [increment 1's plan](2026-12-21-csharp-port-increment-1.md) as built in
 [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136). Its trial was probes, the decisive one a line-for-line

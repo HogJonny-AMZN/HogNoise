@@ -2,7 +2,7 @@
 
 **Section:** now
 **Owner:** @HogJonny-AMZN
-**State:** In progress: [the design](../../design/2026-12-20-a-csharp-port.md) Accepted 2026-12-20 in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131), CS1 to CS13; [the spec](../../superpowers/specs/2026-12-20-a-csharp-port.md) Accepted 2026-12-21 in [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), S1 to S10, with [csharp.md](../../standards/csharp.md); [increment 1's plan](../../superpowers/plans/2026-12-21-csharp-port-increment-1.md) Accepted 2026-12-21 in [PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133); increment 1, 85 hog cases bit for bit, landed 2026-12-22 in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136); [increment 2's plan](../../superpowers/plans/2026-12-22-csharp-port-increment-2.md) Proposed
+**State:** In progress: [the design](../../design/2026-12-20-a-csharp-port.md) Accepted 2026-12-20 in [PR #131](https://github.com/HogJonny-AMZN/HogNoise/pull/131), CS1 to CS13; [the spec](../../superpowers/specs/2026-12-20-a-csharp-port.md) Accepted 2026-12-21 in [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132), S1 to S10, with [csharp.md](../../standards/csharp.md); [increment 1's plan](../../superpowers/plans/2026-12-21-csharp-port-increment-1.md) Accepted 2026-12-21 in [PR #133](https://github.com/HogJonny-AMZN/HogNoise/pull/133); increment 1, 85 hog cases bit for bit, landed 2026-12-22 in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136); [increment 2's plan](../../superpowers/plans/2026-12-22-csharp-port-increment-2.md) Accepted 2026-12-22 in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138)
 **Cost:** 3 to 5 d (the design: the Rust crate has already resolved each step's type)
 **Verdict:** Good: Unity and Godot .NET are the largest group of game developers who use noise
 **Raised:** [the session journal, 2026-12-11](../../journal/2026-12/2026-12-11-HogJonny-AMZN-0519.md): the owner, *"board them all, pull forward C, C#, Metal and OSL, the rest icebox"*
@@ -16,9 +16,9 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `docs/csharp-plan-2`, not pushed
-- **Half-built:** nothing: increment 2's plan is written, its trial a C# `white_noise3` bit for bit in Debug and Release
-- **Next:** the owner's acceptance of increment 2's plan, then the builder session builds it on `feat/csharp-port-2`
+- **Line:** `feat/csharp-port-2`, not pushed
+- **Half-built:** increment 2, building: its ten tasks in order on `feat/csharp-port-2`
+- **Next:** the build to its pass line, `419 pass, 0 fail, 275 advisory, 88 unsupported`, then the full gate and a draft pull request
 
 ## Activity log
 
@@ -31,3 +31,4 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 - 2026-12-21 17:53 | @HogJonny-AMZN | In review | The builder session built increment 1's ten tasks on `feat/csharp-port-1`: `85 pass, 0 fail, 87 advisory, 610 unsupported` in Debug and Release, the full gate passed, and CI is green on both legs in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136); it waits on the owner's merge.
 - 2026-12-22 04:20 | @HogJonny-AMZN | In progress | The owner merged increment 1 in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136) (`52c9419`, 04:13 UTC) after choosing (a) for its third review round; the comment on ai-first-template#649 is posted; template 0.18.0 goes in before increment 2's plan.
 - 2026-12-22 05:20 | @HogJonny-AMZN | In progress | Template 0.18.0 merged in [PR #137](https://github.com/HogJonny-AMZN/HogNoise/pull/137); increment 2's plan is written, ten tasks on the Rust increment 2's order, its trial a C# `white_noise3` matching its hog case bit for bit, Proposed.
+- 2026-12-22 08:10 | @HogJonny-AMZN | In progress | The owner merged increment 2's plan in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (`818016d`, 08:06 UTC), its acceptance; the builder session builds it on `feat/csharp-port-2`.
