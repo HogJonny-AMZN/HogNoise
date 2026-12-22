@@ -1,6 +1,6 @@
 # The C# port, increment 2: the rest of the originals
 
-**Status:** Accepted 2026-12-22 in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (proposed 2026-12-22). Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md) (Accepted 2026-12-21,
+**Status:** Accepted 2026-12-22 in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (proposed 2026-12-22); built in [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140). Written from [the C# spec](../specs/2026-12-20-a-csharp-port.md) (Accepted 2026-12-21,
 [PR #132](https://github.com/HogJonny-AMZN/HogNoise/pull/132)), its *What increment 1's build found*, and
 [increment 1's plan](2026-12-21-csharp-port-increment-1.md) as built in
 [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136). Its trial was probes, the decisive one a line-for-line
@@ -246,23 +246,30 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 10: close-out
 
-- [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
+- [x] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped; the tests stage's time against increment 1's. CI green on every leg, both `check` legs' logs showing
   the C# tests ran, and each leg's minutes against `timeout-minutes` 25.
   *Ran, the gate:* after `HogShade Main`'s slot, with `gpu-holds.txt` read and empty: `All 9 stages passed at d9f25b5
   (clean)`, 357.8s; the tests stage 5924 passed, 2945 skipped, 342.4s against increment 1's 82.7s. Alone,
   `test_csharp_port.py` gives 62 passed, its long test 154.7s, the slowest test in the suite, and in a parallel run
   the stage cannot end before it; the rest of the rise was not measured (the suite has 559 more tests than at
-  increment 1). No skip names C#. CI waits on the push.
+  increment 1). No skip names C#. The head, `873e9c7`, had its own gate after the review's fixes: all 9 stages,
+  5924 passed, 2945 skipped (32 more than `a0cd1c3`'s, every one a `wgpu` test the new worktree had not installed:
+  ledger P-41), the tests stage 247.7s.
+  *CI, ticked by the coordinator after the merge:* 20 of 20 green at `873e9c7` in
+  [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140); `ubuntu-latest` 8m2s and `windows-latest` 10m58s,
+  each with `HOG_NOISE_REQUIRE_DOTNET=1`, against `timeout-minutes` 25.
 - [x] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists nothing.
   *Ran:* at d9f25b5 against `origin/main` 818016d: nothing listed.
 - [x] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` and *Where it stopped*; the
   handoff's ports row; the journal.
   *Ran:* Tasks 1 to 9 ticked, *Built* filled in, the ticket's *Where it stopped* and log, the handoff's lead and
   ports row, and the journal, before the review.
-- [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so the
+- [x] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so the
   deliberate review. Message the coordinator with its link and anything the spec got wrong. Never merge. After the
   merge, clean up (the worktree, the local and remote branch).
+  *Ran:* [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140), the deliberate review's round 2 passed;
+  the owner merged it (`1599cdb`, 2026-12-22 20:18 UTC), and the coordinator cleaned up.
 
 ## Built
 
