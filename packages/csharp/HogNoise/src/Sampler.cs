@@ -14,6 +14,7 @@ namespace HogNoise
         private static readonly NoiseType[] NoisesPorted =
         {
             NoiseType.OpenSimplex2, NoiseType.OpenSimplex2S, NoiseType.Perlin, NoiseType.ValueCubic, NoiseType.Value,
+            NoiseType.WhiteNoise,
         };
 
         /// <summary>The fractal types this build has ported, beside <c>None</c>.</summary>

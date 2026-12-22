@@ -110,9 +110,13 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 2: white noise, and the FastNoiseSIMD hashes
 
-- [ ] `src/Fns.cs`'s hashes and `WhiteNoiseIn2D/3D`, with unit tests worked from Python's values: `_fns_bits(-1.0)`,
+- [x] `src/Fns.cs`'s hashes and `WhiteNoiseIn2D/3D`, with unit tests worked from Python's values: `_fns_bits(-1.0)`,
   `_fns_bits(0.0) == 0`, and one `_fns_hash` by hand. Remove `noise:WHITE_NOISE`. Its 3 hog cases and its judged
-  original fail on a stub returning 0.0, then pass bit for bit in Debug and Release.
+  original fail on a stub returning 0.0, then pass bit for bit in Debug and Release. *Ran:* `FnsTests` (`FnsBits` at
+  -1, 0, -0, 1.5 and 1e300; `FnsHash` by hand and a second; `FnsValCoord`; white noise 3D, 2D, and 2D as 3D at z = 0,
+  the Rust crate's values from `scalar.py`) failed on the stubs; on the stub the three hog cases and
+  `original/fns/whitenoise_none/scatter_3d` failed, 4,093 of 4,096 values off; then
+  `vectors: 782 cases: 89 pass, 0 fail, 88 advisory, 605 unsupported` in Debug and Release, 293 tests.
 
 ### Task 3: classic Simplex
 
