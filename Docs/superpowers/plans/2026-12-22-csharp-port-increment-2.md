@@ -207,12 +207,19 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 8: the sampler's contract, extended
 
-- [ ] `Extremes` gains `3e38`, and increment 1's configurations pass at it in Debug and Release.
-- [ ] `tests/SamplerTests.cs`'s extreme-coordinate test runs over every configuration this increment adds, not only
+- [x] `Extremes` gains `3e38`, and increment 1's configurations pass at it in Debug and Release.
+  *Ran:* every configuration passes at `3e38` in Debug and Release, the 209 extreme-coordinate tests.
+- [x] `tests/SamplerTests.cs`'s extreme-coordinate test runs over every configuration this increment adds, not only
   Tasks 4, 6 and 7's: each noise under each fractal, each cellular distance and return, each warp type and fractal,
   each perturb type. The eight-thread test runs over every ported hog case, the warp outputs among them through
   `WarpPoints(2D)`. Each is seen to fail once, on a mutation of what it holds (an `unchecked` removed; a shared
   scratch field).
+  *Ran:* `Noises` now holds all eight and `Fractals` all six of the noise fractals, 144 configurations; with classic
+  Simplex's lattice product left checked its 18 threw in Debug. The cellular (45), warp (9) and perturb (5) tests are
+  Tasks 4, 6 and 7's, each seen to fail there. The eight-thread test runs over all 368 ported hog cases; with a
+  `double[3]` field shared by `Point3D` in place of its locals, 229 failed (the mutation was in `Point3D` alone, so
+  the 2D cases and the warps, which do not reach it, could not meet it). Its warp handling went in at Task 6. 731
+  tests pass in Debug and Release.
 
 ### Task 9: the mutations, and the documents
 

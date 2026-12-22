@@ -18,17 +18,19 @@ namespace HogNoise.Tests
 
         private static readonly double[] Extremes =
         {
-            double.PositiveInfinity, double.NegativeInfinity, double.NaN, 1e30, -1e30,
+            double.PositiveInfinity, double.NegativeInfinity, double.NaN, 1e30, -1e30, 3e38,
         };
 
         private static readonly NoiseType[] Noises =
         {
             NoiseType.OpenSimplex2, NoiseType.OpenSimplex2S, NoiseType.Perlin, NoiseType.ValueCubic, NoiseType.Value,
+            NoiseType.WhiteNoise, NoiseType.SimplexClassic, NoiseType.Cellular,
         };
 
         private static readonly FractalType[] Fractals =
         {
-            FractalType.None, FractalType.Fbm, FractalType.Ridged, FractalType.PingPong,
+            FractalType.None, FractalType.Fbm, FractalType.Ridged, FractalType.PingPong, FractalType.Billow,
+            FractalType.RigidMulti,
         };
 
         private static readonly Rotation3D[] Rotations =
