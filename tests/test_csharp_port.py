@@ -296,7 +296,8 @@ def ci_findings(text: str) -> list[str]:
     """What ``ci.yml``'s ``check`` job lacks: an ``actions/setup-dotnet`` step reading ``global.json`` with the NuGet
     cache; a tests step setting ``HOG_NOISE_REQUIRE_DOTNET`` to ``"1"`` and deselecting the end-to-end test by its id;
     and a ``C# port`` step after it that runs that test alone (``uv run pytest -q -n 0 <id>``, nothing after the id),
-    with ``if: ${{ !cancelled() }}`` and the same variable. A comment line counts for none of them. It holds one
+    with ``if: ${{ !cancelled() }}`` and the same variable. A comment line counts for none of them, and inside a
+    folded ``run:`` a ``#`` line is the command's text, as YAML reads it, so it hides what follows. It holds one
     spelling: ``--deselect=<id>``, ``-n0`` or ``if: always()`` are findings too. One line per finding."""
     jobs = _blocks(text.splitlines(), 2, "check:")
     if not jobs:
@@ -315,13 +316,16 @@ def ci_findings(text: str) -> list[str]:
     tests = [s for s in steps if re.search(r"-\s*name:\s*Tests\s*$", s[0])]
     if not tests or not _sets_require(tests[0]):
         found.append(f'the tests step does not set {REQUIRE_DOTNET}: "1"')
-    if tests and f"--deselect {END_TO_END}" not in _words(tests[0]):
+    deselect = rf"--deselect {re.escape(END_TO_END)}(\s|$)"
+    if tests and not re.search(deselect, _run_of(tests[0]).split(" #")[0]):
         found.append("the tests step runs the C# end-to-end test beside the parallel suite: deselect it there")
     alone = [s for s in steps if re.search(r"-\s*name:\s*C# port\s*$", s[0])]
-    if not alone or (tests and steps.index(alone[0]) < steps.index(tests[0])):
+    if not alone:
         found.append("no C# port step running the end-to-end test alone")
         return found
-    if not re.search(rf"uv run pytest -q -n 0 {re.escape(END_TO_END)}( [\w-]+:|$)", _words(alone[0])):
+    if tests and steps.index(alone[0]) < steps.index(tests[0]):
+        found.append("the C# port step comes before the tests step: move it after")
+    if _run_of(alone[0]) != f"uv run pytest -q -n 0 {END_TO_END}":
         found.append("the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)")
     if not any(re.search(r"if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$", line) for line in _live(alone[0])):
         found.append("the C# port step does not run when the tests step failed (if: ${{ !cancelled() }})")
@@ -339,10 +343,19 @@ def _sets_require(step: list[str]) -> bool:
     return any(re.search(rf'^\s*{REQUIRE_DOTNET}:\s*"1"\s*$', line) for line in _live(step))
 
 
-def _words(step: list[str]) -> str:
-    """A step's lines but its comments, each run of whitespace one space, so a folded ``run: >-`` reads as the one
-    line it runs."""
-    return " ".join(" ".join(_live(step)).split())
+def _run_of(step: list[str]) -> str:
+    """The command a step's ``run:`` holds, each run of whitespace one space, so a folded ``run: >-`` reads as the one
+    line it runs. Inside the scalar a ``#`` line is text of the command, as YAML reads it, not a comment."""
+    for at, line in enumerate(step):
+        key = re.match(r"^(\s*)run:\s*(.*)$", line)
+        if key:
+            indent, body = len(key.group(1)), [key.group(2)]
+            for more in step[at + 1 :]:
+                if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                    break
+                body.append(more)
+            return " ".join(" ".join(body).split()).removeprefix(">-").strip()
+    return ""
 
 
 GOOD_CI = """jobs:
@@ -448,7 +461,27 @@ def _c_sharp_step_first(text: str) -> str:
             GOOD_CI.replace(f"          {END_TO_END}\n  commits:", f"          {END_TO_END} tests\n  commits:"),
             ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
         ),
-        (_c_sharp_step_first(GOOD_CI), ["no C# port step running the end-to-end test alone"]),
+        (
+            GOOD_CI.replace(f"          {END_TO_END}\n  commits:", f"          {END_TO_END} tests:\n  commits:"),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (
+            GOOD_CI.replace(f"          --deselect {END_TO_END}\n", f"          --deselect {END_TO_END}_typo\n"),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace(
+                f"          --deselect {END_TO_END}\n", f"          # off\n          --deselect {END_TO_END}\n"
+            ),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace(
+                f"          {END_TO_END}\n  commits:", f"          # off\n          {END_TO_END}\n  commits:"
+            ),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (_c_sharp_step_first(GOOD_CI), ["the C# port step comes before the tests step: move it after"]),
     ],
 )
 def test_ci_findings_names_each_gap(text: str, found: list[str]) -> None:
