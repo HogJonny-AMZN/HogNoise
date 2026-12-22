@@ -1,6 +1,6 @@
 // The sampler: a validated record and its calls (the spec's *The interface*). A capability this build has not ported
 // yet is refused at new Sampler, as Unsupported, by the names the tests' pending list uses: noise:<NAME>,
-// fractal:<NAME> and perturb.
+// fractal:<NAME>.
 using System;
 using System.Collections.Generic;
 
@@ -61,7 +61,7 @@ namespace HogNoise
         public NoiseParams Params => _params.Clone();
 
         /// <summary>Every capability <paramref name="p"/> needs that this build has not ported, in the order noise,
-        /// fractal, <c>perturb</c>; empty when <c>new Sampler</c> accepts it.</summary>
+        /// fractal; empty when <c>new Sampler</c> accepts it.</summary>
         private static List<string> Unported(NoiseParams p)
         {
             var missing = new List<string>();
@@ -72,10 +72,6 @@ namespace HogNoise
             if (p.FractalType != FractalType.None && Array.IndexOf(FractalsPorted, p.FractalType) < 0)
             {
                 missing.Add($"fractal:{p.FractalType.Name()}");
-            }
-            if (p.Perturb != PerturbType.None)
-            {
-                missing.Add("perturb");
             }
             return missing;
         }
@@ -377,6 +373,10 @@ namespace HogNoise
                 fx = xw * _kernel.Frequency;
                 fy = yw * _kernel.Frequency;
             }
+            if (_kernel.PerturbType != PerturbType.None)
+            {
+                (fx, fy) = Perturb.In2D(_kernel, _seed, fx, fy);
+            }
             (fx, fy) = Transforms.Apply2D(_kernel.NoiseType, fx, fy);
             return Fractal.In2D(_kernel, _seed, fx, fy);
         }
@@ -401,6 +401,10 @@ namespace HogNoise
                 fx = xw * _kernel.Frequency;
                 fy = yw * _kernel.Frequency;
                 fz = zw * _kernel.Frequency;
+            }
+            if (_kernel.PerturbType != PerturbType.None)
+            {
+                (fx, fy, fz) = Perturb.In3D(_kernel, _seed, fx, fy, fz);
             }
             (fx, fy, fz) = Transforms.Apply3D(_transform3D, fx, fy, fz);
             return Fractal.In3D(_kernel, _seed, fx, fy, fz);

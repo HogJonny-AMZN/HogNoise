@@ -8,7 +8,6 @@ namespace HogNoise.Tests
         public static readonly string[] Entries =
         {
             "fractal:SLOPE_DAMPED",
-            "perturb",
             "output:gradient",
         };
     }

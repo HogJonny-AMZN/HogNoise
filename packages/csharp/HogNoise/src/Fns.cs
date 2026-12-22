@@ -34,6 +34,16 @@ namespace HogNoise
             return b ^ (b >> 16);
         }
 
+        /// <summary>The perturb's random vector at a lattice point: FastNoiseSIMD's <c>HashHB</c>, with no shift-xor,
+        /// ten bits per axis, each centred on zero (±511.5).</summary>
+        /// <remarks>scalar.py: _fns_grad_vec</remarks>
+        internal static (double X, double Y, double Z) FnsGradVec(long seed, long xp, long yp, long zp)
+        {
+            long h = Hash.Wrap32(seed ^ xp ^ yp ^ zp);
+            h = Hash.Wrap32(unchecked(Hash.Wrap32(unchecked(Hash.Wrap32(unchecked(h * h)) * FnsHashMul)) * h));
+            return ((h & 1023) - 511.5, ((h >> 10) & 1023) - 511.5, ((h >> 20) & 1023) - 511.5);
+        }
+
         /// <remarks>scalar.py: _fns_hash</remarks>
         internal static long FnsHash(long seed, long xp, long yp, long zp)
         {

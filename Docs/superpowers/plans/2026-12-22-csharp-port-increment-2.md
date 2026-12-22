@@ -188,14 +188,22 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 7: the perturbs
 
-- [ ] `src/Perturb.cs` and `FnsGradVec`, into the point path after the frequency and before the transform; remove
+- [x] `src/Perturb.cs` and `FnsGradVec`, into the point path after the frequency and before the transform; remove
   `perturb`. The 15 hog cases (every one over classic Simplex) and the 5 judged perturb originals fail on a stub that
   leaves the point unmoved, then pass. A unit test holds the origin's normalise to `(0, 0, 0)`, not NaN, seen to fail
   with the `length > 0.0` guard removed. Each type at the five `Extremes`.
-- [ ] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in Debug and Release, as the Rust
+  *Ran:* on the stub, 15 hog cases and 5 judged originals failed, as planned, with the unit tests of `FnsGradVec` and
+  the perturb. With the guard removed the origin test failed, and with `perturb2`'s z set to 1 the 2D-is-3D test
+  failed (it passed on the stub, which moved nothing). The perturb unit tests set the noise's frequency to 1 and the
+  normalise length to 0.01: a frequency of 0.01 is rounded through float before it multiplies, and the normalise was
+  then not the 0.01 the Rust tests pass. With the lattice product's `unchecked` removed, the four lattice types threw
+  at the extremes in Debug (Normalise has no lattice).
+- [x] `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, in Debug and Release, as the Rust
   increment 2 counted: 368 hog cases (85 and 283), the 51 judged originals, and 88 unsupported, increment 3's.
   `Pending.Entries` is exactly `fractal:SLOPE_DAMPED` and `output:gradient`, and no entry is stale. If the count
   differs, find why before going on.
+  *Ran:* 419 pass, 0 fail, 275 advisory, 88 unsupported, Debug and Release, 646 tests; `Pending.Entries` is exactly
+  the two, and the stale-entry test passes.
 
 ### Task 8: the sampler's contract, extended
 

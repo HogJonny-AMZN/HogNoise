@@ -35,6 +35,12 @@ namespace HogNoise.Tests
         public void TheGradientPicksScalarPysEdge(long seed, long xp, long yp, long zp, double x, double y, double z, double want) =>
             Assert.That(Fns.FnsGradCoord(seed, xp, yp, zp, x, y, z), Is.EqualTo(want));
 
+        [TestCase(1337L, 1619L, 31337L, 6971L, 0.5, 117.5, 329.5)]
+        [TestCase(-5L, 123456L, -98765L, 42L, 488.5, -484.5, 109.5)]
+        public void ThePerturbsVectorTakesTenBitsPerAxisCentred(
+            long seed, long xp, long yp, long zp, double wantX, double wantY, double wantZ) =>
+            Assert.That(Fns.FnsGradVec(seed, xp, yp, zp), Is.EqualTo((wantX, wantY, wantZ)));
+
         [Test]
         public void WhiteNoiseMatchesScalarPyAnd2DIs3DAtZ0()
         {

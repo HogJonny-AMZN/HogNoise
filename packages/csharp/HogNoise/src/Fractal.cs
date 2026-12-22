@@ -27,6 +27,13 @@ namespace HogNoise
             WarpAmp = p.DomainWarpAmp * p.FractalBounding();
             WarpFractal = p.WarpFractal();
             WarpTransform = p.WarpTransform3D();
+            PerturbType = p.Perturb;
+            PerturbAmp = p.PerturbAmp;
+            PerturbFrequency = p.PerturbFrequency;
+            PerturbOctaves = p.PerturbOctaves;
+            PerturbLacunarity = p.PerturbLacunarity;
+            PerturbGain = p.PerturbGain;
+            PerturbNormalise = p.PerturbNormaliseLength * Frequency;
         }
 
         internal NoiseType NoiseType { get; }
@@ -57,6 +64,19 @@ namespace HogNoise
 
         /// <summary><c>warp_transform_3d()</c>, the warp's own 3D transform.</summary>
         internal Transform3D WarpTransform { get; }
+
+        /// <summary><c>perturb</c>: <c>None</c> leaves a point where it is.</summary>
+        internal PerturbType PerturbType { get; }
+
+        internal double PerturbAmp { get; }
+        internal double PerturbFrequency { get; }
+        internal long PerturbOctaves { get; }
+        internal double PerturbLacunarity { get; }
+        internal double PerturbGain { get; }
+
+        /// <summary><c>perturb_normalise_length</c> times <see cref="Frequency"/>: the length a normalising perturb
+        /// scales a point to.</summary>
+        internal double PerturbNormalise { get; }
     }
 
     /// <summary>The fractal sum over a noise's octaves.</summary>

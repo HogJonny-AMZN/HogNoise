@@ -341,6 +341,15 @@ namespace HogNoise.Tests
             }
         }
 
+        /// <summary>Every perturb type, over the default fractal, at an extreme coordinate.</summary>
+        [TestCase(PerturbType.Gradient)]
+        [TestCase(PerturbType.GradientFractal)]
+        [TestCase(PerturbType.Normalise)]
+        [TestCase(PerturbType.GradientNormalise)]
+        [TestCase(PerturbType.GradientFractalNormalise)]
+        public void EveryPerturbTypeAtAnExtremeCoordinateThrowsNothing(PerturbType perturb) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams { Perturb = perturb }));
+
         /// <summary>The sampler's 3D and 2D calls at each of <see cref="Extremes"/>, on each axis and all at once.</summary>
         private static void NothingThrownAtTheExtremes(Sampler s)
         {
