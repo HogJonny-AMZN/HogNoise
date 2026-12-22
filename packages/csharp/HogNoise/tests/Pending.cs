@@ -17,7 +17,6 @@ namespace HogNoise.Tests
             "fractal:SLOPE_DAMPED",
             "warp",
             "perturb",
-            "output:warp",
             "output:gradient",
         };
     }

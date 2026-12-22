@@ -22,6 +22,7 @@ namespace HogNoise
             CellularJitter = p.CellularJitter;
             LookupType = p.CellularLookupType;
             LookupFrequency = p.CellularLookupFrequency;
+            WarpType = p.DomainWarp;
         }
 
         internal NoiseType NoiseType { get; }
@@ -37,6 +38,9 @@ namespace HogNoise
         internal double CellularJitter { get; }
         internal NoiseType LookupType { get; }
         internal double LookupFrequency { get; }
+
+        /// <summary><c>domain_warp</c>: <c>None</c> leaves a point where it is.</summary>
+        internal DomainWarpType WarpType { get; }
     }
 
     /// <summary>The fractal sum over a noise's octaves.</summary>

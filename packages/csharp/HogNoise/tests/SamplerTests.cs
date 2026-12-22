@@ -78,6 +78,45 @@ namespace HogNoise.Tests
             RefusedNaming<ArgumentException>(named, () => s.SamplePoints2D(xs, ys, output), output);
         }
 
+        // A warp output is three values a point (two in 2D), and a length is named as SamplePoints' are
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("zs", "zs")]
+        [TestCase("output", "output")]
+        public void WarpPointsRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] zs = new float[wrong == "zs" ? 5 : 4];
+            // One value a point, the noise's length, is the wrong one here
+            float[] output = Filled(wrong == "output" ? 4 : 12);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints(xs, ys, zs, output), output);
+            RefusedNaming<ArgumentException>(
+                named, () => s.WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan()), output);
+            if (wrong != "output")
+            {
+                Assert.That(Assert.Throws<ArgumentException>(() => s.WarpPoints(xs, ys, zs))!.ParamName, Is.EqualTo(named));
+            }
+        }
+
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("output", "output")]
+        public void WarpPoints2DRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] output = Filled(wrong == "output" ? 12 : 8);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints2D(xs, ys, output), output);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan()), output);
+            if (wrong != "output")
+            {
+                Assert.That(Assert.Throws<ArgumentException>(() => s.WarpPoints2D(xs, ys))!.ParamName, Is.EqualTo(named));
+            }
+        }
+
         [Test]
         public void SampleGridRefusesAnOutputThatIsNotTheShapesProduct()
         {
@@ -150,6 +189,28 @@ namespace HogNoise.Tests
             Assert.That(Bits(gridSpan), Is.EqualTo(Bits(grid)), "SampleGrid");
         }
 
+        [Test]
+        public void TheWarpsThreeFormsGiveTheSameBits()
+        {
+            var s = new Sampler(new NoiseParams { DomainWarp = DomainWarpType.None });
+            (float[] xs, float[] ys, float[] zs) = Points(64);
+            var array = new float[192];
+            var span = new float[192];
+            s.WarpPoints(xs, ys, zs, array);
+            s.WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "WarpPoints, span");
+            Assert.That(Bits(s.WarpPoints(xs, ys, zs)), Is.EqualTo(Bits(array)), "WarpPoints, returned");
+            // Under no warp, each raw point, row-major
+            Assert.That(array.Where((_, i) => i % 3 == 2), Is.EqualTo(zs), "the third of each point is its z");
+            array = new float[128];
+            span = new float[128];
+            s.WarpPoints2D(xs, ys, array);
+            s.WarpPoints2D(xs.AsSpan(), ys.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "WarpPoints2D, span");
+            Assert.That(Bits(s.WarpPoints2D(xs, ys)), Is.EqualTo(Bits(array)), "WarpPoints2D, returned");
+            Assert.That(array.Where((_, i) => i % 2 == 1), Is.EqualTo(ys), "the second of each point is its y");
+        }
+
         // A null array is refused by name, never read as an empty one (AsSpan of null is empty) nor as a length mismatch
         [TestCase("xs", "xs")]
         [TestCase("ys", "ys")]
@@ -172,6 +233,27 @@ namespace HogNoise.Tests
                 Assert.That(two!.ParamName, Is.EqualTo(named), "SamplePoints2D");
             }
             Assert.That(output, Is.All.EqualTo(0.0f), "nothing is written");
+            var warped = new float[12];
+            var warp = Assert.Throws<ArgumentNullException>(
+                () => s.WarpPoints(Or("xs", xs)!, Or("ys", ys)!, Or("zs", zs)!, Or("output", warped)!));
+            Assert.That(warp!.ParamName, Is.EqualTo(named), "WarpPoints");
+            Assert.That(warped, Is.All.EqualTo(0.0f), "nothing is warped");
+            if (nulled != "output")
+            {
+                var returned = Assert.Throws<ArgumentNullException>(() => s.WarpPoints(Or("xs", xs)!, Or("ys", ys)!, Or("zs", zs)!));
+                Assert.That(returned!.ParamName, Is.EqualTo(named), "WarpPoints, returned");
+            }
+            if (nulled != "zs")
+            {
+                var warp2 = Assert.Throws<ArgumentNullException>(
+                    () => s.WarpPoints2D(Or("xs", xs)!, Or("ys", ys)!, Or("output", warped)!));
+                Assert.That(warp2!.ParamName, Is.EqualTo(named), "WarpPoints2D");
+                if (nulled != "output")
+                {
+                    var returned2 = Assert.Throws<ArgumentNullException>(() => s.WarpPoints2D(Or("xs", xs)!, Or("ys", ys)!));
+                    Assert.That(returned2!.ParamName, Is.EqualTo(named), "WarpPoints2D, returned");
+                }
+            }
         }
 
         [Test]

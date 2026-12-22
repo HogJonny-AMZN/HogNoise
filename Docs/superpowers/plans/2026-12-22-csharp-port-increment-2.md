@@ -85,21 +85,28 @@ judged (43 `points`, 8 `shape`) pass their rules. `tests/Pending.cs` is left hol
 
 Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
-- [ ] The judging is built: increment 1's `tests/HarnessTests.cs` holds the four warp tests
+- [x] The judging is built: increment 1's `tests/HarnessTests.cs` holds the four warp tests
   (`AWarpCaseJudgesEveryComponentAgainstItsPointsOwnBound`, `AWarpShapeCaseIsJudgedOverEveryComponent`,
   `AWarpPointsCaseTakesItsCorrelationOverEveryComponentAndWithinPerPoint`,
   `AHogWarpCaseFailsOnOneBitInAnyComponentNamingThePoint`), and `Compare.Judge` names the point and component. Prove
-  they bite: mutate `Judge` to judge only component 0, see each of the four fail, revert by editing.
-- [ ] Test first, the harness's warp dispatch: `Compare.Sample` calls `SampleGrid` or `SamplePoints(2D)` for every case,
+  they bite: mutate `Judge` to judge only component 0, see each of the four fail, revert by editing. *Ran:* the
+  mutation (every component but the first taken from the file) failed all eight, 2D and 3D; reverted by editing.
+- [x] Test first, the harness's warp dispatch: `Compare.Sample` calls `SampleGrid` or `SamplePoints(2D)` for every case,
   with no branch for a warp output. Add one, a `warp` case through `WarpPoints` or `WarpPoints2D` by its point set's
-  dimensions, with a test that a warp case reaches it, seen to fail first (the case sampled as noise).
-- [ ] `"warp"` in `Compare.OutputsPorted`; `WarpPoints` and `WarpPoints2D` in `Sampler.cs`, porting `warp_2d` and
+  dimensions, with a test that a warp case reaches it, seen to fail first (the case sampled as noise). *Ran:*
+  `AWarpCaseIsSampledThroughWarpPointsByItsPointSetsDimensions` failed in 2D and 3D, two noise values where four and
+  six were wanted; the branch is first, before the grid's, as the Rust harness's `sample` matches the output first.
+- [x] `"warp"` in `Compare.OutputsPorted`; `WarpPoints` and `WarpPoints2D` in `Sampler.cs`, porting `warp_2d` and
   `warp_3d`'s `WARP_NONE` path (the raw point), each refusing as the spec's S3 says and as increment 1's build found:
   a length refusal names the first argument that differs from `xs`'s, and an array form throws
   `ArgumentNullException` naming the first null argument, before anything is written. Their tests in
   `tests/SamplerTests.cs`, each seen to fail on a mutation. Remove `output:warp` from `Pending.Entries` here, not in
   Task 6: with the call in place no case is refused for it, and the stale rule fails the entry. The 54 warp-output
-  cases stay refused by `new Sampler` for `warp`.
+  cases stay refused by `new Sampler` for `warp`. *Ran:* three mutations, each reverted by editing: no output width
+  check failed both length tests' `output` cases; no null check of `output` failed `ANullArrayIsRefusedByName`; the 2D
+  warp's second component written as x failed the forms test and the harness's 2D dispatch. The run-order test moved
+  from `output:warp` to `output:gradient` and `fractal:SLOPE_DAMPED`, the two increment 2 leaves. 283 tests pass;
+  `vectors: 782 cases: 85 pass, 0 fail, 87 advisory, 610 unsupported`, unchanged, as the 54 warp outputs stay refused.
 
 ### Task 2: white noise, and the FastNoiseSIMD hashes
 

@@ -146,6 +146,127 @@ namespace HogNoise
             SamplePoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan());
         }
 
+        /// <summary>Refuse <paramref name="name"/>'s length when it is not <paramref name="width"/> values for each of
+        /// <paramref name="n"/> points.</summary>
+        private static void Width(string name, int length, int n, int width)
+        {
+            if (length != (long)n * width)
+            {
+                throw new ArgumentException(
+                    $"{name} has {length} values, and xs has {n}: each point has {width}", name);
+            }
+        }
+
+        /// <summary>The domain warp alone at each 3D point: the warped raw coordinates into <paramref name="output"/>,
+        /// three a point, row-major, each rounded to float32.</summary>
+        /// <remarks>scalar.py: warp_3d</remarks>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, or
+        /// <paramref name="output"/> when it is not three times that, before anything is written.</exception>
+        public void WarpPoints(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, ReadOnlySpan<float> zs, Span<float> output)
+        {
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            SameLength(nameof(zs), zs.Length, xs.Length);
+            Width(nameof(output), output.Length, xs.Length, 3);
+            for (int i = 0; i < xs.Length; i++)
+            {
+                (double x, double y, double z) = Warp3D(xs[i], ys[i], zs[i]);
+                output[3 * i] = (float)x;
+                output[(3 * i) + 1] = (float)y;
+                output[(3 * i) + 2] = (float)z;
+            }
+        }
+
+        /// <summary>The domain warp alone at each 3D point, into <paramref name="output"/>, three a point.</summary>
+        /// <remarks>scalar.py: warp_3d</remarks>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null, before anything is
+        /// written.</exception>
+        /// <exception cref="ArgumentException">As the span form's, before anything is written.</exception>
+        public void WarpPoints(float[] xs, float[] ys, float[] zs, float[] output)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            NotNull(zs, nameof(zs));
+            NotNull(output, nameof(output));
+            WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan());
+        }
+
+        /// <summary>The domain warp alone at each 3D point, in a new array, three a point.</summary>
+        /// <remarks>scalar.py: warp_3d</remarks>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null.</exception>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">For more points than an array of three a point holds. Each
+        /// before anything is allocated.</exception>
+        public float[] WarpPoints(float[] xs, float[] ys, float[] zs)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            NotNull(zs, nameof(zs));
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            SameLength(nameof(zs), zs.Length, xs.Length);
+            var output = new float[Values(nameof(xs), xs.Length, 3)];
+            WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan());
+            return output;
+        }
+
+        /// <summary>The domain warp alone at each 2D point: the warped raw coordinates into <paramref name="output"/>,
+        /// two a point, row-major, each rounded to float32.</summary>
+        /// <remarks>scalar.py: warp_2d</remarks>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s, or
+        /// <paramref name="output"/> when it is not twice that, before anything is written.</exception>
+        public void WarpPoints2D(ReadOnlySpan<float> xs, ReadOnlySpan<float> ys, Span<float> output)
+        {
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            Width(nameof(output), output.Length, xs.Length, 2);
+            for (int i = 0; i < xs.Length; i++)
+            {
+                (double x, double y) = Warp2D(xs[i], ys[i]);
+                output[2 * i] = (float)x;
+                output[(2 * i) + 1] = (float)y;
+            }
+        }
+
+        /// <summary>The domain warp alone at each 2D point, into <paramref name="output"/>, two a point.</summary>
+        /// <remarks>scalar.py: warp_2d</remarks>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null, before anything is
+        /// written.</exception>
+        /// <exception cref="ArgumentException">As the span form's, before anything is written.</exception>
+        public void WarpPoints2D(float[] xs, float[] ys, float[] output)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            NotNull(output, nameof(output));
+            WarpPoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan());
+        }
+
+        /// <summary>The domain warp alone at each 2D point, in a new array, two a point.</summary>
+        /// <remarks>scalar.py: warp_2d</remarks>
+        /// <exception cref="ArgumentNullException">Naming the first argument that is null.</exception>
+        /// <exception cref="ArgumentException">Naming the argument whose length is not <paramref name="xs"/>'s.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">For more points than an array of two a point holds. Each
+        /// before anything is allocated.</exception>
+        public float[] WarpPoints2D(float[] xs, float[] ys)
+        {
+            NotNull(xs, nameof(xs));
+            NotNull(ys, nameof(ys));
+            SameLength(nameof(ys), ys.Length, xs.Length);
+            var output = new float[Values(nameof(xs), xs.Length, 2)];
+            WarpPoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan());
+            return output;
+        }
+
+        /// <summary><paramref name="width"/> values for each of <paramref name="n"/> points, refused past
+        /// <c>int.MaxValue</c>.</summary>
+        private static int Values(string name, int n, int width)
+        {
+            long values = (long)n * width;
+            if (values > int.MaxValue)
+            {
+                throw new ArgumentOutOfRangeException(
+                    name, $"{name} has {n} points, and {width} values a point is more than an array holds");
+            }
+            return (int)values;
+        }
+
         /// <summary>An array argument refused when null: <c>AsSpan</c> would read it as empty.</summary>
         private static void NotNull(float[] array, string name)
         {
@@ -227,6 +348,28 @@ namespace HogNoise
         }
 
         private static bool LastCellOverflows(long start, int count) => count > 0 && start > long.MaxValue - (count - 1);
+
+        /// <summary><c>warp2</c> on a raw point widened, at the wrapped seed.</summary>
+        /// <remarks>scalar.py: warp2</remarks>
+        private (double X, double Y) Warp2D(float x, float y)
+        {
+            if (_kernel.WarpType == DomainWarpType.None)
+            {
+                return (x, y);
+            }
+            throw new InvalidOperationException("the warp is not ported: new Sampler refuses it");
+        }
+
+        /// <summary><c>warp3</c> on a raw point widened, at the wrapped seed.</summary>
+        /// <remarks>scalar.py: warp3</remarks>
+        private (double X, double Y, double Z) Warp3D(float x, float y, float z)
+        {
+            if (_kernel.WarpType == DomainWarpType.None)
+            {
+                return (x, y, z);
+            }
+            throw new InvalidOperationException("the warp is not ported: new Sampler refuses it");
+        }
 
         /// <summary><c>sample_2d</c>'s body for one point, before its rounding to float32.</summary>
         /// <remarks>scalar.py: sample_2d</remarks>
