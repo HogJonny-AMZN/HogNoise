@@ -568,6 +568,26 @@ session caught it before anyone ran it. The owner agreed the entry (2026-12-15).
 checked out, the checkout's tools, tests and hooks are the snapshot's own October copies, so no check tracked here can
 see it. Not proposed to the template: a private local `main` beside a published one is HogNoise's own history.
 
+### P-41 · A new worktree's gate quietly drops the `wgpu` tests
+
+**Trigger:** you run the full gate in a worktree whose `.venv` is new, or you compare a gate's pass count with one
+from another checkout.
+**Do:** read the gate's skipped count beside its passed count. Where the `wgpu` tests should run, run
+`uv run --group gpu` once in that worktree first, or set `HOG_NOISE_REQUIRE_GPU=1` so a missing `wgpu` fails
+instead of skipping ([testing-project.md](testing-project.md), the GPU rung). Before calling two pass counts
+different, diff their skip reasons (`pytest -rs`) and check the totals match.
+**Because:** C# increment 2's full gate (2026-12-22, commit `873e9c7`, worktree `HogNoise-cs2`) reported 5,924
+passed. The template 0.18.0 gate before it (`a0cd1c3`, worktree `HogNoise-tpl018`) reported 5,956 on the same
+tree of Python. The total was 8,869 both times: the 32 were skips, 24 in `test_gpu.py` and 8 in `test_hosts.py`
+and `test_package_boundary.py`, "wgpu is not installed". The new worktree's `.venv` had never had the root `gpu`
+group; the older one kept `wgpu` from an earlier `--group gpu` run, since a plain `uv run` syncs inexactly. The
+gate passed in both, and nothing said the `wgpu` rung had not run. CI's GPU legs set `HOG_NOISE_REQUIRE_GPU=1`, so
+no fault could have merged unseen; the local gate's claim was the weaker one. The owner agreed the entry
+(2026-12-22). Not mechanised yet: a gate that names the `wgpu` rung's skips is
+[an Icebox ticket](../plan/board/2026-12-22-the-gate-says-when-the-wgpu-tests-skipped.md). Not proposed to the
+template yet: an optional dependency group dropped by a fresh environment would repeat in any repository with one,
+and filing is the owner's call.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
