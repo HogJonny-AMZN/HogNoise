@@ -7,17 +7,7 @@ namespace HogNoise.Tests
     {
         public static readonly string[] Entries =
         {
-            "noise:CELLULAR",
-            "noise:WHITE_NOISE",
-            "noise:SIMPLEX_CLASSIC",
-            "fractal:DOMAIN_WARP_PROGRESSIVE",
-            "fractal:DOMAIN_WARP_INDEPENDENT",
-            "fractal:BILLOW",
-            "fractal:RIGID_MULTI",
             "fractal:SLOPE_DAMPED",
-            "warp",
-            "perturb",
-            "output:warp",
             "output:gradient",
         };
     }

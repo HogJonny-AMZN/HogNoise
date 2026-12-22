@@ -46,7 +46,7 @@ namespace HogNoise.Tests.Common
     {
         /// <summary>The outputs this build has a call for; a case with another is refused by the harness as
         /// <c>output:&lt;name&gt;</c>, before <c>new Sampler</c> (increment 1's plan, Q2).</summary>
-        internal static readonly string[] OutputsPorted = { "noise" };
+        internal static readonly string[] OutputsPorted = { "noise", "warp" };
 
         /// <summary>Sample one case with the library and judge it. The output is checked first, then <c>new
         /// Sampler</c>: a case refused is judged by every name of both (<see cref="Capabilities.Refused"/>); one refused
@@ -88,11 +88,17 @@ namespace HogNoise.Tests.Common
             return Judge(c, ps, ours);
         }
 
-        /// <summary>The library's values for a noise case: through <c>SampleGrid</c> when its point set has a grid,
-        /// reordered when the grid's order is <c>F</c>, else <c>SamplePoints</c> or <c>SamplePoints2D</c>.</summary>
+        /// <summary>The library's values for a case: a warp case's through <c>WarpPoints</c> or <c>WarpPoints2D</c> by its
+        /// point set's dimensions, <c>dims</c> a point, row-major, on its axes whether or not they come from a grid, as
+        /// the Rust harness's; a noise case's through <c>SampleGrid</c> when its point set has a grid, reordered when
+        /// the grid's order is <c>F</c>, else <c>SamplePoints</c> or <c>SamplePoints2D</c>.</summary>
         internal static float[] Sample(Case c, PointSet ps, Sampler sampler)
         {
             float[][] a = ps.Axes;
+            if (c.Output == "warp")
+            {
+                return ps.Dims == 3 ? sampler.WarpPoints(a[0], a[1], a[2]) : sampler.WarpPoints2D(a[0], a[1]);
+            }
             if (ps.From is Grid g)
             {
                 float[] cOrder = sampler.SampleGrid(

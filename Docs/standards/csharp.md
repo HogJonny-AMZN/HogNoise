@@ -95,8 +95,8 @@ These are what stay in `csharp-project.md` when the template's standard arrives:
 - **Python's `min` and `max` are `PyMin` and `PyMax`** (`b < a ? b : a`, `b > a ? b : a`). `Math.Min`, `Math.Max`,
   `Math.Clamp`, `MathF` and `Math.Pow` are not used: their NaN rules or rounding are not Python's. `Math.Floor` is used
   only where Python calls `np.floor`; `FastFloor` truncates with `(long)`.
-- **Extreme coordinates throw nothing**, in Debug or Release: the tests sample every ported feature at ±infinity, NaN
-  and 1e30. Their values are not promised.
+- **Extreme coordinates throw nothing**, in Debug or Release: the tests sample every ported feature at ±infinity, NaN,
+  ±1e30 and 3e38 (the largest a float32 coordinate comes near). Their values are not promised.
 - **The port is held to the vectors bit for bit**, and a mutation in each increment proves the test bites.
 
 ## Hygiene

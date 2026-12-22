@@ -14,14 +14,16 @@ It is built in increments ([the C# port's spec](../../../Docs/superpowers/specs/
 | Feature | State |
 | --- | --- |
 | The parameter record: every field, its defaults, its refusals and derived values | all of it |
-| OpenSimplex2, OpenSimplex2S, Perlin, Value and ValueCubic, 2D and 3D, with the 3D rotations | ported |
-| The fractals none, FBm, Ridged and PingPong | ported |
-| Cellular, white noise, classic Simplex, Billow, RigidMulti, the domain warp and the perturbs | increment 2 |
+| Every noise, 2D and 3D, with the 3D rotations: OpenSimplex2, OpenSimplex2S, Perlin, Value, ValueCubic, Cellular (every distance and return, Cave and NoiseLookup among them), white noise and classic Simplex | ported |
+| The fractals none, FBm, Ridged, PingPong, Billow and RigidMulti | ported |
+| The domain warp (OpenSimplex2, OpenSimplex2Reduced and BasicGrid; single, progressive and independent), in the point path and alone through `WarpPoints` | ported |
+| The perturbs, every type | ported |
 | The gradient call and the slope-damped fractal | increment 3 |
 
 `new Sampler` refuses a record needing what is not ported yet, as `NoiseParamsException` with `Kind`
-`Unsupported`, naming each missing capability in its message. 85 hog cases pass bit for bit; the rest of the hog set
-comes with increments 2 and 3.
+`Unsupported`, naming each missing capability in its message. 368 hog cases pass bit for bit, and the 51 original cases
+this build can sample pass as `hog_noise.conformance` judges them; the rest of the hog set, the gradients and the
+slope-damped fractal, comes with increment 3.
 
 ## Using it
 
@@ -50,6 +52,10 @@ float[] field = sampler.SampleGrid((0, 0, 0), (256, 256, 1), (1.0, 1.0, 1.0));
 
 // One point, as a double and unrounded, as Python's `sample` returns it.
 double value = sampler.Sample(10.0, 20.0, 30.0);
+
+// The domain warp alone: where each point moves to, three values a point (x, y, z), in the points' order.
+var warp = new Sampler(new NoiseParams { Frequency = 0.1, DomainWarp = DomainWarpType.OpenSimplex2, DomainWarpAmp = 30.0 });
+float[] moved = warp.WarpPoints(xs, ys, zs); // and WarpPoints2D, two a point; each also takes an output or spans
 ```
 
 `NoiseParams.FromFields` reads the record from name and value pairs, the vectors' form, refusing what Python's

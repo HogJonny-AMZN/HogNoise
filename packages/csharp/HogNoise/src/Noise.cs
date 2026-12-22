@@ -1,5 +1,5 @@
-// The single-octave noises' dispatch (scalar.py's noise_single2 and noise_single3), with an arm per noise this build
-// has ported, and the lattice noises: Value and Perlin.
+// The single-octave noises' dispatch (scalar.py's noise_single2 and noise_single3), cellular's lookup (its
+// _lookup_single2 and _lookup_single3), and the lattice noises: Value and Perlin.
 using System;
 
 namespace HogNoise
@@ -9,8 +9,6 @@ namespace HogNoise
     {
         /// <summary>One 2D noise at one point, unrounded.</summary>
         /// <remarks>scalar.py: noise_single2</remarks>
-        /// <exception cref="InvalidOperationException">For a noise this build has not ported: <c>new Sampler</c> refuses
-        /// it first, so this is an invariant, not a refusal.</exception>
         internal static double SingleIn2D(
             NoiseType noiseType,
             long seed,
@@ -20,7 +18,36 @@ namespace HogNoise
             CellularReturn cellularReturn,
             double cellularJitter,
             NoiseType lookupType,
-            double lookupFrequency)
+            double lookupFrequency) =>
+            noiseType == NoiseType.Cellular
+                ? CellularIn2D(seed, x, y, cellularDistance, cellularReturn, cellularJitter, lookupType, lookupFrequency)
+                : SmoothIn2D(noiseType, seed, x, y);
+
+        /// <summary>The noise a NoiseLookup cell samples, transformed by its own type first.</summary>
+        /// <remarks>scalar.py: _lookup_single2</remarks>
+        internal static double LookupIn2D(NoiseType noiseType, long seed, double x, double y)
+        {
+            (x, y) = Transforms.Apply2D(noiseType, x, y);
+            return SmoothIn2D(noiseType, seed, x, y);
+        }
+
+        /// <summary>The noise a NoiseLookup cell samples: the OpenSimplex2 types take the OpenSimplex2 default
+        /// transform first, the rest none.</summary>
+        /// <remarks>scalar.py: _lookup_single3</remarks>
+        internal static double LookupIn3D(NoiseType noiseType, long seed, double x, double y, double z)
+        {
+            if (noiseType == NoiseType.OpenSimplex2 || noiseType == NoiseType.OpenSimplex2S)
+            {
+                (x, y, z) = Transforms.Apply3D(Transform3D.DefaultOpenSimplex2, x, y, z);
+            }
+            return SmoothIn3D(noiseType, seed, x, y, z);
+        }
+
+        /// <summary>Every 2D noise but cellular, which gives 0.0: <c>noise_single2</c>'s other branches, and
+        /// <c>_lookup_single2</c>'s.</summary>
+        /// <exception cref="InvalidOperationException">For a value no member of the enum has: <c>new Sampler</c> refuses
+        /// it first, so this is an invariant, not a refusal.</exception>
+        private static double SmoothIn2D(NoiseType noiseType, long seed, double x, double y)
         {
             switch (noiseType)
             {
@@ -34,26 +61,22 @@ namespace HogNoise
                     return ValueCubicIn2D(seed, x, y);
                 case NoiseType.Value:
                     return ValueIn2D(seed, x, y);
+                case NoiseType.WhiteNoise:
+                    return Fns.WhiteNoiseIn2D(seed, x, y);
+                case NoiseType.SimplexClassic:
+                    return Fns.SimplexClassicIn2D(seed, x, y);
+                case NoiseType.Cellular:
+                    return 0.0;
                 default:
-                    throw new InvalidOperationException($"the noise {noiseType.Name()} is not ported: new Sampler refuses it");
+                    throw new InvalidOperationException($"the noise {(int)noiseType} is no noise type: new Sampler refuses it");
             }
         }
 
-        /// <summary>One 3D noise at one point, unrounded.</summary>
-        /// <remarks>scalar.py: noise_single3</remarks>
-        /// <exception cref="InvalidOperationException">For a noise this build has not ported: <c>new Sampler</c> refuses
+        /// <summary>Every 3D noise but cellular, which gives 0.0: <c>noise_single3</c>'s other branches, and
+        /// <c>_lookup_single3</c>'s.</summary>
+        /// <exception cref="InvalidOperationException">For a value no member of the enum has: <c>new Sampler</c> refuses
         /// it first, so this is an invariant, not a refusal.</exception>
-        internal static double SingleIn3D(
-            NoiseType noiseType,
-            long seed,
-            double x,
-            double y,
-            double z,
-            CellularDistance cellularDistance,
-            CellularReturn cellularReturn,
-            double cellularJitter,
-            NoiseType lookupType,
-            double lookupFrequency)
+        private static double SmoothIn3D(NoiseType noiseType, long seed, double x, double y, double z)
         {
             switch (noiseType)
             {
@@ -67,10 +90,33 @@ namespace HogNoise
                     return ValueCubicIn3D(seed, x, y, z);
                 case NoiseType.Value:
                     return ValueIn3D(seed, x, y, z);
+                case NoiseType.WhiteNoise:
+                    return Fns.WhiteNoiseIn3D(seed, x, y, z);
+                case NoiseType.SimplexClassic:
+                    return Fns.SimplexClassicIn3D(seed, x, y, z);
+                case NoiseType.Cellular:
+                    return 0.0;
                 default:
-                    throw new InvalidOperationException($"the noise {noiseType.Name()} is not ported: new Sampler refuses it");
+                    throw new InvalidOperationException($"the noise {(int)noiseType} is no noise type: new Sampler refuses it");
             }
         }
+
+        /// <summary>One 3D noise at one point, unrounded.</summary>
+        /// <remarks>scalar.py: noise_single3</remarks>
+        internal static double SingleIn3D(
+            NoiseType noiseType,
+            long seed,
+            double x,
+            double y,
+            double z,
+            CellularDistance cellularDistance,
+            CellularReturn cellularReturn,
+            double cellularJitter,
+            NoiseType lookupType,
+            double lookupFrequency) =>
+            noiseType == NoiseType.Cellular
+                ? CellularIn3D(seed, x, y, z, cellularDistance, cellularReturn, cellularJitter, lookupType, lookupFrequency)
+                : SmoothIn3D(noiseType, seed, x, y, z);
 
         /// <remarks>scalar.py: value2</remarks>
         internal static double ValueIn2D(long seed, double x, double y)

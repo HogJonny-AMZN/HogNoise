@@ -602,6 +602,31 @@ namespace HogNoise.Tests
             Fails(Compare.Judge(c, ps, ours), $"point 1, component {dims - 1}");
         }
 
+        /// <summary>A warp case whose file holds one value a point, or whose sampled values are one a point, is a
+        /// malformed or partial result: it fails by its length, in both sets, and is never judged on a prefix.</summary>
+        [TestCase(2, "hog")]
+        [TestCase(3, "hog")]
+        [TestCase(2, "original")]
+        [TestCase(3, "original")]
+        public void AWarpCaseOfOneValueAPointFailsByItsLength(int dims, string set)
+        {
+            (Case c, PointSet ps) = WarpOnTwo(dims, set);
+            Fails(Compare.Judge(c, ps, new float[2]), $"2 values, expected {2 * dims}");
+            c.Values = new float[2];
+            Fails(Compare.Judge(c, ps, new float[2 * dims]), $"{2 * dims} values, expected 2");
+        }
+
+        [TestCase(2)]
+        [TestCase(3)]
+        public void AWarpCaseIsSampledThroughWarpPointsByItsPointSetsDimensions(int dims)
+        {
+            // Under no warp, WarpPoints gives each raw point back, row-major: a value per point would be the noise
+            (Case c, PointSet ps) = WarpOnTwo(dims, "hog");
+            var sampler = new Sampler(new NoiseParams());
+            float[] want = dims == 2 ? V(1000.0f, 3.0f, 2.0f, 4.0f) : V(1000.0f, 3.0f, 5.0f, 2.0f, 4.0f, 6.0f);
+            Assert.That(Compare.Sample(c, ps, sampler), Is.EqualTo(want));
+        }
+
         [Test]
         public void AStalePendingEntryFails()
         {
@@ -667,17 +692,15 @@ namespace HogNoise.Tests
         [Test]
         public void ARunJudgesTheOutputItHasNoCallForThenEveryNameTheSamplerRefusesFor()
         {
-            // Each of these stays pending through increment 1: an output's call, a noise, a fractal and perturb
+            // Each of these stays pending through increment 2: an output's call and a fractal
             Case c = CaseWith(
-                "warp",
-                ("noise_type", "CELLULAR"),
-                ("fractal_type", "BILLOW"),
-                ("perturb", "GRADIENT"));
+                "gradient",
+                ("fractal_type", "SLOPE_DAMPED"));
             Verdict verdict = Compare.Run(c, Two2D());
             Assert.That(verdict.Kind, Is.EqualTo(VerdictKind.Unsupported), verdict.ToString());
             Assert.That(
                 verdict.Names,
-                Is.EqualTo(V("output:warp", "noise:CELLULAR", "fractal:BILLOW", "perturb")));
+                Is.EqualTo(V("output:gradient", "fractal:SLOPE_DAMPED")));
         }
 
         [Test]

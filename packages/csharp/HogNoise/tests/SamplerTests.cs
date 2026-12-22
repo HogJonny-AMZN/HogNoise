@@ -18,23 +18,28 @@ namespace HogNoise.Tests
 
         private static readonly double[] Extremes =
         {
-            double.PositiveInfinity, double.NegativeInfinity, double.NaN, 1e30, -1e30,
+            double.PositiveInfinity, double.NegativeInfinity, double.NaN, 1e30, -1e30, 3e38,
         };
 
         private static readonly NoiseType[] Noises =
         {
             NoiseType.OpenSimplex2, NoiseType.OpenSimplex2S, NoiseType.Perlin, NoiseType.ValueCubic, NoiseType.Value,
+            NoiseType.WhiteNoise, NoiseType.SimplexClassic, NoiseType.Cellular,
         };
 
         private static readonly FractalType[] Fractals =
         {
-            FractalType.None, FractalType.Fbm, FractalType.Ridged, FractalType.PingPong,
+            FractalType.None, FractalType.Fbm, FractalType.Ridged, FractalType.PingPong, FractalType.Billow,
+            FractalType.RigidMulti,
         };
 
         private static readonly Rotation3D[] Rotations =
         {
             Rotation3D.None, Rotation3D.ImproveXYPlanes, Rotation3D.ImproveXZPlanes,
         };
+
+        /// <summary>The values given, as an array: what a test passes where a constant array would be (CA1861).</summary>
+        private static T[] V<T>(params T[] values) => values;
 
         private static Sampler Fbm() => new Sampler(new NoiseParams { FractalType = FractalType.Fbm });
 
@@ -76,6 +81,45 @@ namespace HogNoise.Tests
             float[] ys = new float[wrong == "ys" ? 3 : 4];
             float[] output = Filled(wrong == "output" ? 5 : 4);
             RefusedNaming<ArgumentException>(named, () => s.SamplePoints2D(xs, ys, output), output);
+        }
+
+        // A warp output is three values a point (two in 2D), and a length is named as SamplePoints' are
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("zs", "zs")]
+        [TestCase("output", "output")]
+        public void WarpPointsRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] zs = new float[wrong == "zs" ? 5 : 4];
+            // One value a point, the noise's length, is the wrong one here
+            float[] output = Filled(wrong == "output" ? 4 : 12);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints(xs, ys, zs, output), output);
+            RefusedNaming<ArgumentException>(
+                named, () => s.WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), output.AsSpan()), output);
+            if (wrong != "output")
+            {
+                Assert.That(Assert.Throws<ArgumentException>(() => s.WarpPoints(xs, ys, zs))!.ParamName, Is.EqualTo(named));
+            }
+        }
+
+        [TestCase("xs", "ys")]
+        [TestCase("ys", "ys")]
+        [TestCase("output", "output")]
+        public void WarpPoints2DRefusesALengthThatIsNotXsNamingTheFirst(string wrong, string named)
+        {
+            Sampler s = Fbm();
+            float[] xs = new float[wrong == "xs" ? 3 : 4];
+            float[] ys = new float[wrong == "ys" ? 3 : 4];
+            float[] output = Filled(wrong == "output" ? 12 : 8);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints2D(xs, ys, output), output);
+            RefusedNaming<ArgumentException>(named, () => s.WarpPoints2D(xs.AsSpan(), ys.AsSpan(), output.AsSpan()), output);
+            if (wrong != "output")
+            {
+                Assert.That(Assert.Throws<ArgumentException>(() => s.WarpPoints2D(xs, ys))!.ParamName, Is.EqualTo(named));
+            }
         }
 
         [Test]
@@ -150,6 +194,51 @@ namespace HogNoise.Tests
             Assert.That(Bits(gridSpan), Is.EqualTo(Bits(grid)), "SampleGrid");
         }
 
+        /// <summary>A warp's output holds <c>dims</c> values a point: past <c>int.MaxValue</c> of them no array can, and
+        /// the count is refused naming the points' argument rather than wrapping. Reaching it through the public calls
+        /// would take arrays of about 715M floats, so the helper is held here.</summary>
+        [Test]
+        public void AWarpsValueCountPastWhatAnArrayHoldsIsRefusedNotWrapped()
+        {
+            Assert.That(Sampler.Values("xs", 715827882, 3), Is.EqualTo(2147483646));
+            var e = Assert.Throws<ArgumentOutOfRangeException>(() => Sampler.Values("xs", 715827883, 3));
+            Assert.That(e!.ParamName, Is.EqualTo("xs"));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Sampler.Values("xs", int.MaxValue, 2));
+        }
+
+        /// <summary>An output's length is compared with <c>n * width</c> in <c>long</c>: in <c>int</c>,
+        /// 1431655766 points of 3 wrap to 2, and an output of two values would be taken for them.</summary>
+        [Test]
+        public void AnOutputsLengthIsComparedWithAPointCountThatDoesNotWrap()
+        {
+            Assert.DoesNotThrow(() => Sampler.Width("output", 6, 3, 2));
+            var e = Assert.Throws<ArgumentException>(() => Sampler.Width("output", 2, 1431655766, 3));
+            Assert.That(e!.ParamName, Is.EqualTo("output"));
+            Assert.Throws<ArgumentException>(() => Sampler.Width("output", 5, 3, 2));
+        }
+
+        [Test]
+        public void TheWarpsThreeFormsGiveTheSameBits()
+        {
+            var s = new Sampler(new NoiseParams { DomainWarp = DomainWarpType.None });
+            (float[] xs, float[] ys, float[] zs) = Points(64);
+            var array = new float[192];
+            var span = new float[192];
+            s.WarpPoints(xs, ys, zs, array);
+            s.WarpPoints(xs.AsSpan(), ys.AsSpan(), zs.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "WarpPoints, span");
+            Assert.That(Bits(s.WarpPoints(xs, ys, zs)), Is.EqualTo(Bits(array)), "WarpPoints, returned");
+            // Under no warp, each raw point, row-major
+            Assert.That(array.Where((_, i) => i % 3 == 2), Is.EqualTo(zs), "the third of each point is its z");
+            array = new float[128];
+            span = new float[128];
+            s.WarpPoints2D(xs, ys, array);
+            s.WarpPoints2D(xs.AsSpan(), ys.AsSpan(), span.AsSpan());
+            Assert.That(Bits(span), Is.EqualTo(Bits(array)), "WarpPoints2D, span");
+            Assert.That(Bits(s.WarpPoints2D(xs, ys)), Is.EqualTo(Bits(array)), "WarpPoints2D, returned");
+            Assert.That(array.Where((_, i) => i % 2 == 1), Is.EqualTo(ys), "the second of each point is its y");
+        }
+
         // A null array is refused by name, never read as an empty one (AsSpan of null is empty) nor as a length mismatch
         [TestCase("xs", "xs")]
         [TestCase("ys", "ys")]
@@ -172,6 +261,27 @@ namespace HogNoise.Tests
                 Assert.That(two!.ParamName, Is.EqualTo(named), "SamplePoints2D");
             }
             Assert.That(output, Is.All.EqualTo(0.0f), "nothing is written");
+            var warped = new float[12];
+            var warp = Assert.Throws<ArgumentNullException>(
+                () => s.WarpPoints(Or("xs", xs)!, Or("ys", ys)!, Or("zs", zs)!, Or("output", warped)!));
+            Assert.That(warp!.ParamName, Is.EqualTo(named), "WarpPoints");
+            Assert.That(warped, Is.All.EqualTo(0.0f), "nothing is warped");
+            if (nulled != "output")
+            {
+                var returned = Assert.Throws<ArgumentNullException>(() => s.WarpPoints(Or("xs", xs)!, Or("ys", ys)!, Or("zs", zs)!));
+                Assert.That(returned!.ParamName, Is.EqualTo(named), "WarpPoints, returned");
+            }
+            if (nulled != "zs")
+            {
+                var warp2 = Assert.Throws<ArgumentNullException>(
+                    () => s.WarpPoints2D(Or("xs", xs)!, Or("ys", ys)!, Or("output", warped)!));
+                Assert.That(warp2!.ParamName, Is.EqualTo(named), "WarpPoints2D");
+                if (nulled != "output")
+                {
+                    var returned2 = Assert.Throws<ArgumentNullException>(() => s.WarpPoints2D(Or("xs", xs)!, Or("ys", ys)!));
+                    Assert.That(returned2!.ParamName, Is.EqualTo(named), "WarpPoints2D, returned");
+                }
+            }
         }
 
         [Test]
@@ -213,9 +323,61 @@ namespace HogNoise.Tests
         /// calls: its value is not promised (the spec's <i>The arithmetic</i>); that it throws nothing, in Debug with
         /// overflow checked and in Release, is.</summary>
         [TestCaseSource(nameof(Configurations))]
-        public void EveryConfigurationAtAnExtremeCoordinateThrowsNothing(NoiseType noise, FractalType fractal, Rotation3D rotation)
+        public void EveryConfigurationAtAnExtremeCoordinateThrowsNothing(NoiseType noise, FractalType fractal, Rotation3D rotation) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams { NoiseType = noise, FractalType = fractal, Rotation3D = rotation }));
+
+        private static IEnumerable<TestCaseData> CellularConfigurations() =>
+            from distance in Enum.GetValues(typeof(CellularDistance)).Cast<CellularDistance>()
+            from ret in Enum.GetValues(typeof(CellularReturn)).Cast<CellularReturn>()
+            select new TestCaseData(distance, ret);
+
+        /// <summary>Every cellular distance and return, Cave and NoiseLookup among them, at an extreme coordinate.</summary>
+        [TestCaseSource(nameof(CellularConfigurations))]
+        public void EveryCellularDistanceAndReturnAtAnExtremeCoordinateThrowsNothing(CellularDistance distance, CellularReturn ret) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams
+            {
+                NoiseType = NoiseType.Cellular,
+                CellularDistance = distance,
+                CellularReturn = ret,
+            }));
+
+        private static IEnumerable<TestCaseData> WarpConfigurations() =>
+            from warp in V(DomainWarpType.OpenSimplex2, DomainWarpType.OpenSimplex2Reduced, DomainWarpType.BasicGrid)
+            from fractal in V(FractalType.None, FractalType.DomainWarpProgressive, FractalType.DomainWarpIndependent)
+            select new TestCaseData(warp, fractal);
+
+        /// <summary>Every warp type and warp fractal at an extreme coordinate, through the point path and through
+        /// <c>WarpPoints(2D)</c>.</summary>
+        [TestCaseSource(nameof(WarpConfigurations))]
+        public void EveryWarpTypeAndFractalAtAnExtremeCoordinateThrowsNothing(DomainWarpType warp, FractalType fractal)
         {
-            var s = new Sampler(new NoiseParams { NoiseType = noise, FractalType = fractal, Rotation3D = rotation });
+            var s = new Sampler(new NoiseParams { DomainWarp = warp, FractalType = fractal });
+            NothingThrownAtTheExtremes(s);
+            foreach (double v in Extremes)
+            {
+                float f = (float)v;
+                Assert.DoesNotThrow(() => s.WarpPoints(V(f), Half, Half), $"WarpPoints x = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints(Half, V(f), Half), $"WarpPoints y = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints(Half, Half, V(f)), $"WarpPoints z = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints(V(f), V(f), V(f)), $"WarpPoints all = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints2D(V(f), Half), $"WarpPoints2D x = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints2D(Half, V(f)), $"WarpPoints2D y = {v}");
+                Assert.DoesNotThrow(() => s.WarpPoints2D(V(f), V(f)), $"WarpPoints2D both = {v}");
+            }
+        }
+
+        /// <summary>Every perturb type, over the default fractal, at an extreme coordinate.</summary>
+        [TestCase(PerturbType.Gradient)]
+        [TestCase(PerturbType.GradientFractal)]
+        [TestCase(PerturbType.Normalise)]
+        [TestCase(PerturbType.GradientNormalise)]
+        [TestCase(PerturbType.GradientFractalNormalise)]
+        public void EveryPerturbTypeAtAnExtremeCoordinateThrowsNothing(PerturbType perturb) =>
+            NothingThrownAtTheExtremes(new Sampler(new NoiseParams { Perturb = perturb }));
+
+        /// <summary>The sampler's 3D and 2D calls at each of <see cref="Extremes"/>, on each axis and all at once.</summary>
+        private static void NothingThrownAtTheExtremes(Sampler s)
+        {
             var output = new float[1];
             foreach (double v in Extremes)
             {
@@ -269,7 +431,7 @@ namespace HogNoise.Tests
                 var random = new Random(t);
                 for (int round = 0; round < 20; round++)
                 {
-                    float[] ours = ps.From != null ? Compare.Sample(c, ps, sampler) : Shuffled(sampler, ps, random);
+                    float[] ours = ps.From != null ? Compare.Sample(c, ps, sampler) : Shuffled(c, sampler, ps, random);
                     int[] got = Bits(ours);
                     if (!got.SequenceEqual(want))
                     {
@@ -283,13 +445,27 @@ namespace HogNoise.Tests
             Assert.That(misses, Is.Empty, c.Id);
         }
 
-        /// <summary>The point set's values, sampled in an order of <paramref name="random"/>'s, put back in the file's.</summary>
-        private static float[] Shuffled(Sampler sampler, PointSet ps, Random random)
+        /// <summary>The case's values over its point set, sampled in an order of <paramref name="random"/>'s and put back
+        /// in the file's: a warp case's through <c>WarpPoints(2D)</c>, its <c>dims</c> values a point moved together.</summary>
+        private static float[] Shuffled(Case c, Sampler sampler, PointSet ps, Random random)
         {
             int[] order = Enumerable.Range(0, ps.Count).OrderBy(_ => random.Next()).ToArray();
             float[][] axes = ps.Axes.Select(a => order.Select(i => a[i]).ToArray()).ToArray();
-            var sampled = new float[ps.Count];
-            if (ps.Dims == 3)
+            bool warp = c.Output == "warp";
+            int width = warp ? ps.Dims : 1;
+            var sampled = new float[ps.Count * width];
+            if (warp)
+            {
+                if (ps.Dims == 3)
+                {
+                    sampler.WarpPoints(axes[0], axes[1], axes[2], sampled);
+                }
+                else
+                {
+                    sampler.WarpPoints2D(axes[0], axes[1], sampled);
+                }
+            }
+            else if (ps.Dims == 3)
             {
                 sampler.SamplePoints(axes[0], axes[1], axes[2], sampled);
             }
@@ -297,10 +473,10 @@ namespace HogNoise.Tests
             {
                 sampler.SamplePoints2D(axes[0], axes[1], sampled);
             }
-            var output = new float[ps.Count];
+            var output = new float[sampled.Length];
             for (int i = 0; i < order.Length; i++)
             {
-                output[order[i]] = sampled[i];
+                Array.Copy(sampled, i * width, output, order[i] * width, width);
             }
             return output;
         }
