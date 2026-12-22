@@ -349,6 +349,13 @@ when the one before it has landed.
 - **`dotnet format` lost the CLI once on `windows-latest`.** At `a6100e8` it exited 4, "Unable to locate dotnet CLI",
   after `dotnet restore` had run in the same test, on the runner image and SDK that passed twice before; the rerun
   passed. Not fixed unless it recurs; then find-the-cause, with `DOTNET_HOST_PATH` or `dotnet`'s full path the lead.
+  *Amended 2026-12-22 by `fix/windows-ci`:* it recurred on `main` at `818016d` and `d740636`, and the lead was wrong.
+  The SDK's own `dotnet format` runs `dotnet --version` and reads its output by asynchronous redirection; on a loaded
+  machine it can wait for the exit before the redirection starts, lose the version, and print this sentence
+  ([dotnet/format#2000](https://github.com/dotnet/format/pull/2000) narrowed the race in 2023;
+  [dotnet/sdk#44957](https://github.com/dotnet/sdk/issues/44957) is still open on SDK 8). `tests/test_csharp_port.py`
+  runs `dotnet format` once more when it exits non-zero with that sentence, and only then; a second loss fails,
+  showing both runs' output.
 
 ### What increment 2's build found
 

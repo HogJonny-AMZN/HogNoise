@@ -22,6 +22,11 @@ SOLUTION = "HogNoise.sln"
 # NuGet's code for a source it could not reach: offline with no package cache (the spec's *The gate*)
 UNREACHABLE = "NU1301"
 QUIET = {"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"}
+# What the SDK's dotnet format says when it lost its own `dotnet --version` probe's output: it reads the child's output
+# by asynchronous redirection, and on a loaded machine can wait for the exit before the redirection starts. Narrowed in
+# https://github.com/dotnet/format/pull/2000 (2023) and still open in https://github.com/dotnet/sdk/issues/44957 on
+# SDK 8. Restore has found dotnet on PATH by then, so the sentence means the race, and format runs once more
+LOST_CLI = "Unable to locate dotnet CLI. Ensure that it is on the PATH."
 
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("dotnet", "restore", SOLUTION, "--locked-mode"),
@@ -61,14 +66,14 @@ def run_the_library(root: Path = ROOT) -> list[str]:
     ran: list[str] = []
     for argv in COMMANDS:
         command = " ".join(argv)
-        try:
-            result = subprocess.run(
-                argv, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
-            )
-        except OSError as exc:
-            pytest.fail(f"{command}: could not start ({exc.strerror or exc})")
+        result = _run(argv, root, env)
+        before = ""
+        if argv[1] == "format" and result.returncode != 0 and LOST_CLI in f"{result.stdout}\n{result.stderr}":
+            # The SDK's race, not the code's format: once more, and a second loss fails showing both runs' output
+            before = f"{result.stdout}\n{result.stderr}\n(the first run; the second:)\n"
+            result = _run(argv, root, env)
         if result.returncode != 0:
-            said = f"{result.stdout}\n{result.stderr}"
+            said = f"{before}{result.stdout}\n{result.stderr}"
             if argv == COMMANDS[0] and not required and UNREACHABLE in said:
                 lines = [line.strip() for line in said.splitlines() if UNREACHABLE in line]
                 pytest.skip(f"{command} could not reach NuGet: {lines[0]}")
@@ -77,6 +82,16 @@ def run_the_library(root: Path = ROOT) -> list[str]:
             _every_test_ran(command, result.stdout)
         ran.append(command)
     return ran
+
+
+def _run(argv: tuple[str, ...], root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run one command from ``root``, failing the test, naming it, when it cannot start."""
+    try:
+        return subprocess.run(
+            argv, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+    except OSError as exc:
+        pytest.fail(f"{' '.join(argv)}: could not start ({exc.strerror or exc})")
 
 
 def _every_test_ran(command: str, out: str) -> None:
@@ -459,6 +474,81 @@ def test_a_nonzero_exit_fails_naming_the_command_and_its_output(monkeypatch: pyt
     assert f"dotnet build {SOLUTION} -c Debug --no-restore -warnaserror exited 1" in message
     assert "out of build" in message and "err of build" in message
     assert calls == list(COMMANDS[:3]), "a failure stops the run: nothing after it runs"
+
+
+def _format_failing(times: int, said: str, calls: list[tuple[str, ...]], code: int = 4):
+    """A fake run whose ``dotnet format`` fails ``times`` times, exiting ``code`` and printing ``said``, then passes;
+    every other command passes."""
+    left = [times]
+
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        if argv[1] == "format" and left[0] > 0:
+            left[0] -= 1
+            return subprocess.CompletedProcess(argv, code, stdout="", stderr=said)
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
+
+    return run
+
+
+def test_a_format_that_lost_its_cli_probe_runs_once_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The SDK's own dotnet format can lose its `dotnet --version` probe's output on a loaded machine (dotnet/sdk#44957)
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(1, f"\n{LOST_CLI}\n", calls))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    assert run_the_library() == [" ".join(argv) for argv in COMMANDS]
+    assert calls == [COMMANDS[0], COMMANDS[1], *COMMANDS[1:]], "format ran twice, and everything after it once"
+
+
+def test_a_format_that_loses_its_cli_probe_twice_fails_with_both_outputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(2, f"\n{LOST_CLI}\n", calls))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    assert kind == "fail", message
+    assert f"dotnet format {SOLUTION} --verify-no-changes --no-restore exited 4" in message, message
+    assert message.count(LOST_CLI) == 2, f"both runs' output is shown: {message}"
+    assert calls == [COMMANDS[0], COMMANDS[1], COMMANDS[1]], "no third run, and nothing after format"
+
+
+@pytest.mark.parametrize(
+    ("said", "code"),
+    [("Formatting error: whitespace in Sampler.cs", 2), (f"\n{LOST_CLI}\n", 0)],
+    ids=["another-failure", "the-sentence-on-a-pass"],
+)
+def test_format_runs_once_more_only_for_the_lost_cli_probe(
+    monkeypatch: pytest.MonkeyPatch, said: str, code: int
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(1, said, calls, code))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    if code == 0:
+        assert kind == "ran", message
+        assert calls == list(COMMANDS), "a format that passed is not run again"
+    else:
+        assert kind == "fail", message
+        assert calls == [COMMANDS[0], COMMANDS[1]], "a format failure of another kind is not run again"
+
+
+def test_no_other_command_runs_once_more_for_the_lost_cli_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        if argv[1] == "build":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr=LOST_CLI)
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    assert kind == "fail", message
+    assert calls == list(COMMANDS[:3]), "only format's probe is known to race"
 
 
 def test_every_command_runs_from_the_root_in_order_quietly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
