@@ -22,7 +22,7 @@ help:
 	@echo   make sync        - install the dependencies, dev group included
 	@echo   make check       - the full gate, every check CI runs in the same order. Run this before pushing
 	@echo   make fast        - the fast stages only, which is what the pre-commit hook runs
-	@echo   make test        - the tests only
+	@echo   make test        - the tests only, as the gate runs them, with a temp folder of their own
 	@echo   make lint        - ruff check
 	@echo   make format      - ruff format, writes changes
 	@echo   make docs        - the documentation checks only
@@ -47,7 +47,7 @@ fast:
 	uv run python tools/check.py --fast
 
 test:
-	uv run pytest -q
+	uv run python tools/check.py --only tests
 
 lint:
 	uv run ruff check .

@@ -865,7 +865,7 @@ def test_a_root_that_cannot_be_listed_is_a_finding(tmp_path: Path, monkeypatch: 
         return real(self)
 
     monkeypatch.setattr(Path, "iterdir", refuse)
-    found = [str(f) for f in b._legacy_root(root)]
+    found = [str(f) for f in b.legacy_root(root)]
     assert len(found) == 1, found
     assert found[0].startswith(
         "[unparsable] .: the root cannot be listed, so no package at the root was looked for: [Errno 13]"
@@ -885,7 +885,7 @@ def test_a_root_folder_that_cannot_be_read_is_a_finding_not_a_traceback(
         return real(self, **kwargs)
 
     monkeypatch.setattr(Path, "stat", refuse)
-    found = [str(f) for f in b._legacy_root(root)]
+    found = [str(f) for f in b.legacy_root(root)]
     assert len(found) == 1 and found[0].startswith("[unparsable] locked: cannot be read, so it was not checked"), found
     assert b.main(["--root", str(root)]) == 1
     assert "[unparsable] locked" in capsys.readouterr().out
@@ -902,14 +902,14 @@ def _loop(link: Path) -> None:
 def test_a_root_folder_that_is_a_symlink_loop_is_a_finding(tmp_path: Path) -> None:
     root = _ws(tmp_path)
     _loop(root / "acme_loop")  # is_dir() says False for a loop and raises nothing: the check must not pass on it
-    found = [str(f) for f in b._legacy_root(root)]
+    found = [str(f) for f in b.legacy_root(root)]
     assert len(found) == 1 and found[0].startswith("[unparsable] acme_loop: cannot be read"), found
 
 
 def test_an_init_that_is_a_symlink_loop_is_a_finding(tmp_path: Path) -> None:
     root = _put(_ws(tmp_path), "acme_tools_flat/core.py", "")
     _loop(root / "acme_tools_flat" / "__init__.py")
-    found = [str(f) for f in b._legacy_root(root)]
+    found = [str(f) for f in b.legacy_root(root)]
     assert len(found) == 1 and found[0].startswith("[unparsable] acme_tools_flat: cannot be read"), found
 
 
@@ -996,7 +996,7 @@ def test_a_root_manifest_that_cannot_be_read_cannot_run(tmp_path: Path, monkeypa
     root = _put(_ws(tmp_path), "pyproject.toml", FLAT_MANIFEST + WORKSPACE)
     _refuse_stat(monkeypatch, root / "pyproject.toml")
     with pytest.raises(fc.ConfigError, match="pyproject.toml"):
-        b._legacy_root(root)
+        b.legacy_root(root)
 
 
 def test_a_folder_under_apps_that_cannot_be_listed_is_a_finding(tmp_path: Path, monkeypatch) -> None:
@@ -1097,7 +1097,7 @@ def test_a_root_manifest_that_is_not_utf8_cannot_run(tmp_path: Path, capsys) -> 
 def test_legacy_root_logs_what_it_read_and_skipped(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     root = _put(_put(_ws(tmp_path), "tests/__init__.py", ""), "acme_legacy/__init__.py", "")
     with caplog.at_level(logging.INFO, logger=b._MODULE_NAME):
-        b._legacy_root(root)
+        b.legacy_root(root)
     assert "root manifest: virtual" in caplog.text
     assert "skipped tests: the framework's own" in caplog.text
     assert "acme_legacy: a package at the root" in caplog.text
