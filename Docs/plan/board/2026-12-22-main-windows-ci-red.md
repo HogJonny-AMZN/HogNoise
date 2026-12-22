@@ -19,7 +19,7 @@ passed. Two faults, both on Windows only:
   `test_check_docs.py`'s linear-time tests (0.09 s alone here, 5 to 10 s there) and `test_emit_shaders.py`'s
   timeout. `test_check_docs.py` is the template's (`framework.lock`), so it is not edited here. The cause, measured
   with the suite pinned to 4 cores with `-n 4`: the C# end-to-end test beside the parallel workers stretched short
-  tests 14 to 140 times (a median of 1.46). Fixed: ci.yml's tests step deselects it, and a `C# port` step after it
+  tests 14 to 37 times, the worst 140 (a median of 1.46). Fixed: ci.yml's tests step deselects it, and a `C# port` step after it
   runs it alone; `test_csharp_port.py`'s `ci_findings` holds that shape.
 
 The ledger's P-42 records why `main` stayed red unseen from 08:06 to 21:00 UTC.

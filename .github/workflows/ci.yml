@@ -117,8 +117,8 @@ jobs:
           cache-dependency-path: packages/csharp/**/packages.lock.json
 
       # The C# port's end-to-end test (restore, format, two builds and two test runs) is deselected here and run alone
-      # in the next step: beside the parallel suite on a 4-core runner it stretched short wall-clock tests 15 to 140
-      # times, and windows-latest failed them (Docs/plan/board/2026-12-22-main-windows-ci-red.md).
+      # in the next step: beside the parallel suite on a 4-core runner it stretched short tests 14 to 37 times, the
+      # worst 140, and windows-latest failed wall-clock ones (Docs/plan/board/2026-12-22-main-windows-ci-red.md).
       - name: Tests
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"

@@ -279,7 +279,7 @@ tests step gains `HOG_NOISE_REQUIRE_DOTNET: "1"`. The job's `timeout-minutes` st
 *Amended 2026-12-22 by `fix/windows-ci`:* the tests step deselects the end-to-end test by its id, and a **`C# port`**
 step after it runs that test alone (`uv run pytest -q -n 0 <its id>`, `HOG_NOISE_REQUIRE_DOTNET: "1"`,
 `if: ${{ !cancelled() }}` so it runs when the tests step failed). Beside the parallel suite on a 4-core runner, its
-restore, builds and test runs stretched short wall-clock tests 15 to 140 times (measured with the suite pinned to 4
+restore, builds and test runs stretched short tests 14 to 37 times, the worst 140 (measured with the suite pinned to 4
 cores, with it and without), and `windows-latest` failed two of the template's. `make check` still runs it in its
 tests stage, beside the rest.
 
