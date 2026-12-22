@@ -39,8 +39,7 @@ namespace HogNoise
         /// <remarks>scalar.py: _fns_grad_vec</remarks>
         internal static (double X, double Y, double Z) FnsGradVec(long seed, long xp, long yp, long zp)
         {
-            long h = Hash.Wrap32(seed ^ xp ^ yp ^ zp);
-            h = Hash.Wrap32(unchecked(Hash.Wrap32(unchecked(Hash.Wrap32(unchecked(h * h)) * FnsHashMul)) * h));
+            long h = Mixed(seed, xp, yp, zp);
             return ((h & 1023) - 511.5, ((h >> 10) & 1023) - 511.5, ((h >> 20) & 1023) - 511.5);
         }
 

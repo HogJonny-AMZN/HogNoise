@@ -194,6 +194,29 @@ namespace HogNoise.Tests
             Assert.That(Bits(gridSpan), Is.EqualTo(Bits(grid)), "SampleGrid");
         }
 
+        /// <summary>A warp's output holds <c>dims</c> values a point: past <c>int.MaxValue</c> of them no array can, and
+        /// the count is refused naming the points' argument rather than wrapping. Reaching it through the public calls
+        /// would take arrays of about 715M floats, so the helper is held here.</summary>
+        [Test]
+        public void AWarpsValueCountPastWhatAnArrayHoldsIsRefusedNotWrapped()
+        {
+            Assert.That(Sampler.Values("xs", 715827882, 3), Is.EqualTo(2147483646));
+            var e = Assert.Throws<ArgumentOutOfRangeException>(() => Sampler.Values("xs", 715827883, 3));
+            Assert.That(e!.ParamName, Is.EqualTo("xs"));
+            Assert.Throws<ArgumentOutOfRangeException>(() => Sampler.Values("xs", int.MaxValue, 2));
+        }
+
+        /// <summary>An output's length is compared with <c>n * width</c> in <c>long</c>: in <c>int</c>,
+        /// 1431655766 points of 3 wrap to 2, and an output of two values would be taken for them.</summary>
+        [Test]
+        public void AnOutputsLengthIsComparedWithAPointCountThatDoesNotWrap()
+        {
+            Assert.DoesNotThrow(() => Sampler.Width("output", 6, 3, 2));
+            var e = Assert.Throws<ArgumentException>(() => Sampler.Width("output", 2, 1431655766, 3));
+            Assert.That(e!.ParamName, Is.EqualTo("output"));
+            Assert.Throws<ArgumentException>(() => Sampler.Width("output", 5, 3, 2));
+        }
+
         [Test]
         public void TheWarpsThreeFormsGiveTheSameBits()
         {

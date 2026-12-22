@@ -145,7 +145,7 @@ namespace HogNoise
 
         /// <summary>Refuse <paramref name="name"/>'s length when it is not <paramref name="width"/> values for each of
         /// <paramref name="n"/> points.</summary>
-        private static void Width(string name, int length, int n, int width)
+        internal static void Width(string name, int length, int n, int width)
         {
             if (length != (long)n * width)
             {
@@ -253,7 +253,7 @@ namespace HogNoise
 
         /// <summary><paramref name="width"/> values for each of <paramref name="n"/> points, refused past
         /// <c>int.MaxValue</c>.</summary>
-        private static int Values(string name, int n, int width)
+        internal static int Values(string name, int n, int width)
         {
             long values = (long)n * width;
             if (values > int.MaxValue)
