@@ -149,10 +149,14 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 5: Billow and RigidMulti
 
-- [ ] Both in `Fractal.In2D` and `In3D`; add them to `FractalsPorted` and remove `fractal:BILLOW` and
+- [x] Both in `Fractal.In2D` and `In3D`; add them to `FractalsPorted` and remove `fractal:BILLOW` and
   `fractal:RIGID_MULTI`. Their 21 hog cases and 8 judged originals (the Rust build's) fail on a stub, then pass;
   RigidMulti's amplitude starts at 1.0, its first octave adds and the rest subtract, and Billow is unclamped in both
-  dimensions.
+  dimensions. *Ran:* on a stub adding nothing, **25 hog cases**, not 21, and 8 judged originals failed: the four noises
+  under each fractal on `grid_y0`, `scatter_2d` and `scatter_3d`, 24, and `simplex_billow/scatter_3d#shape`. The Rust
+  plan's tick (its line 181) says 21 and its count 318, which is 285 + 33: its 21 undercounts by four, and this plan
+  copied it; the coordinator agreed to record it as found. Then
+  `vectors: 782 cases: 318 pass, 0 fail, 243 advisory, 221 unsupported` in Debug and Release, the Rust Task 5 line.
 
 ### Task 6: the domain warp
 

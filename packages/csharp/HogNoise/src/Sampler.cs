@@ -18,7 +18,10 @@ namespace HogNoise
         };
 
         /// <summary>The fractal types this build has ported, beside <c>None</c>.</summary>
-        private static readonly FractalType[] FractalsPorted = { FractalType.Fbm, FractalType.Ridged, FractalType.PingPong };
+        private static readonly FractalType[] FractalsPorted =
+        {
+            FractalType.Fbm, FractalType.Ridged, FractalType.PingPong, FractalType.Billow, FractalType.RigidMulti,
+        };
 
         private readonly NoiseParams _params;
         private readonly Kernel _kernel;
