@@ -28,6 +28,13 @@ QUIET = {"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"}
 # SDK 8. Restore has found dotnet on PATH by then, so the sentence means the race, and format runs once more
 LOST_CLI = "Unable to locate dotnet CLI. Ensure that it is on the PATH."
 
+# The end-to-end test, by the id ci.yml's check job deselects from its parallel run and runs alone after it: beside
+# the parallel suite on a 4-core runner, its builds and test runs stretched short wall-clock tests 15 to 140 times
+END_TO_END = (
+    "tests/test_csharp_port.py::"
+    "test_the_csharp_port_restores_formats_builds_and_passes_its_tests_in_both_configurations"
+)
+
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("dotnet", "restore", SOLUTION, "--locked-mode"),
     ("dotnet", "format", SOLUTION, "--verify-no-changes", "--no-restore"),
@@ -300,7 +307,24 @@ def ci_findings(text: str) -> list[str]:
     tests = [s for s in steps if re.search(r"-\s*name:\s*Tests\s*$", s[0])]
     if not tests or not any(re.search(rf'{REQUIRE_DOTNET}:\s*"1"\s*$', line) for line in tests[0]):
         found.append(f'the tests step does not set {REQUIRE_DOTNET}: "1"')
+    if tests and f"--deselect {END_TO_END}" not in _words(tests[0]):
+        found.append("the tests step runs the C# end-to-end test beside the parallel suite: deselect it there")
+    alone = [s for s in steps if re.search(r"-\s*name:\s*C# port\s*$", s[0])]
+    if not alone or (tests and steps.index(alone[0]) < steps.index(tests[0])):
+        found.append("no C# port step running the end-to-end test alone")
+        return found
+    if f"uv run pytest -q -n 0 {END_TO_END}" not in _words(alone[0]):
+        found.append("the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)")
+    if not any(re.search(r"if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$", line) for line in alone[0]):
+        found.append("the C# port step does not run when the tests step failed (if: ${{ !cancelled() }})")
+    if not any(re.search(rf'{REQUIRE_DOTNET}:\s*"1"\s*$', line) for line in alone[0]):
+        found.append(f'the C# port step does not set {REQUIRE_DOTNET}: "1"')
     return found
+
+
+def _words(step: list[str]) -> str:
+    """A step's lines with each run of whitespace one space, so a folded ``run: >-`` reads as the one line it runs."""
+    return " ".join(" ".join(step).split())
 
 
 GOOD_CI = """jobs:
@@ -319,13 +343,24 @@ GOOD_CI = """jobs:
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"
           HOG_NOISE_REQUIRE_DOTNET: "1"
-        run: uv run pytest -q
+        run: >-
+          uv run pytest -q
+          --deselect END_TO_END
+
+      # alone, after the parallel run
+      - name: C# port
+        if: ${{ !cancelled() }}
+        env:
+          HOG_NOISE_REQUIRE_DOTNET: "1"
+        run: >-
+          uv run pytest -q -n 0
+          END_TO_END
   commits:
     steps:
       - name: Tests
         env:
           HOG_NOISE_REQUIRE_DOTNET: "1"
-"""
+""".replace("END_TO_END", END_TO_END)
 
 
 @pytest.mark.parametrize(
@@ -339,14 +374,39 @@ GOOD_CI = """jobs:
         ),
         (GOOD_CI.replace("cache: true", "cache: false"), ["setup-dotnet does not cache NuGet's packages"]),
         (
-            GOOD_CI.replace('          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', "        run"),
+            GOOD_CI.replace('          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', "        run", 1),
             ['the tests step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
         ),
         (
-            GOOD_CI.replace('HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', 'HOG_NOISE_REQUIRE_DOTNET: "0"\n        run'),
+            GOOD_CI.replace(
+                'HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', 'HOG_NOISE_REQUIRE_DOTNET: "0"\n        run', 1
+            ),
             ['the tests step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
         ),
         (GOOD_CI.replace("  check:", "  build:"), ["no check job"]),
+        (
+            GOOD_CI.replace(f"          --deselect {END_TO_END}\n", ""),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace("      # alone, after the parallel run\n      - name: C# port\n", "      - name: Later\n"),
+            ["no C# port step running the end-to-end test alone"],
+        ),
+        (
+            GOOD_CI.replace("uv run pytest -q -n 0\n", "uv run pytest -q\n"),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (
+            GOOD_CI.replace("        if: ${{ !cancelled() }}\n", ""),
+            ["the C# port step does not run when the tests step failed (if: ${{ !cancelled() }})"],
+        ),
+        (
+            GOOD_CI.replace(
+                '          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run: >-\n          uv run pytest -q -n 0',
+                "        run: >-\n          uv run pytest -q -n 0",
+            ),
+            ['the C# port step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
+        ),
     ],
 )
 def test_ci_findings_names_each_gap(text: str, found: list[str]) -> None:

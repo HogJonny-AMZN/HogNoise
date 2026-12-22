@@ -14,7 +14,9 @@ community default, so a C# programmer's editor and habits agree with the code.
 and the SDK's analyzers are the linter, at `AnalysisLevel` `latest-recommended` with warnings as errors. The SDK is
 pinned in `global.json`, and packages restore in locked mode from committed `packages.lock.json` files.
 `tests/test_csharp_port.py` runs the restore, `dotnet format --verify-no-changes`, and the build and tests in Debug and
-Release from the gate's tests stage, so `make check` and CI's `check` job hold all of it.
+Release from the gate's tests stage, so `make check` and CI's `check` job hold all of it. CI's `check` job runs that
+end-to-end test alone, in a `C# port` step after the parallel suite: beside it on a 4-core runner, the builds starved
+short wall-clock tests.
 
 ## The language level
 

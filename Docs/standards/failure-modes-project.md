@@ -588,6 +588,23 @@ no fault could have merged unseen; the local gate's claim was the weaker one. Th
 template yet: an optional dependency group dropped by a fresh environment would repeat in any repository with one,
 and filing is the owner's call.
 
+### P-42 · A merge's own run on `main` never read
+
+**Trigger:** after any merge to `main`.
+**Do:** read `main`'s push run for the merge commit, every leg, once it ends (`gh run list --branch main`, then
+`gh run view <id>`), and treat a red leg as work at once: find-the-cause, a ticket, the owner told. A pull request's
+green CI is a run of the branch's tip merged with `main` as it stood then. It does not stand for the run of the
+commit that lands, and a flaky leg can pass one and fail the other.
+**Because:** on 2026-12-22, `main` was red on `windows-latest` from 08:06 to 21:00 UTC, unseen. That covered the
+push runs of `818016d` ([PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138)), `d740636`
+([PR #139](https://github.com/HogJonny-AMZN/HogNoise/pull/139)) and `1599cdb`
+([PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140)): `dotnet format` lost its CLI probe on the first
+two, and two wall-clock tests in `test_check_docs.py` ran out of time on the third. After each merge, the
+coordinator read the pull request's checks, which were green, and never read `main`'s own run. Two more merges
+landed on a red `main` before a docs pull request's red Windows leg
+([PR #141](https://github.com/HogJonny-AMZN/HogNoise/pull/141)) showed it. The owner agreed the entry
+(2026-12-22). Not mechanised: nothing here runs after a merge but CI itself.
+
 ## How to add an entry
 
 When the process fails, append the entry in the same pull request as the fix. Mechanise the class when a check can, and
