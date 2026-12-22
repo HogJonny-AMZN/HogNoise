@@ -29,6 +29,12 @@ namespace HogNoise.Tests
             Assert.That(Bits(Fns.FnsValCoord(1337, 1619, 31337, 6971)), Is.EqualTo(Bits(-0.08905529975891113)));
         }
 
+        [TestCase(1337L, 1619L, 31337L, 6971L, 0.25, -0.5, 0.75, -0.75)]
+        [TestCase(-5L, 123456L, -98765L, 42L, 0.1, 0.2, 0.3, -0.5)]
+        [TestCase(0L, 0L, 0L, 0L, 1.0, 2.0, 3.0, 3.0)]
+        public void TheGradientPicksScalarPysEdge(long seed, long xp, long yp, long zp, double x, double y, double z, double want) =>
+            Assert.That(Fns.FnsGradCoord(seed, xp, yp, zp, x, y, z), Is.EqualTo(want));
+
         [Test]
         public void WhiteNoiseMatchesScalarPyAnd2DIs3DAtZ0()
         {

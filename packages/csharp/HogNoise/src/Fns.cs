@@ -41,6 +41,100 @@ namespace HogNoise
             return (h >> 13) ^ h;
         }
 
+        internal const double FnsF3 = 1.0 / 3.0;
+        internal const double FnsG3 = 1.0 / 6.0;
+        internal const double FnsG33 = (3.0 / 6.0) - 1.0;
+
+        /// <summary>One of twelve edge vectors, by the hash, dotted with the offset.</summary>
+        /// <remarks>scalar.py: _fns_grad_coord</remarks>
+        internal static double FnsGradCoord(long seed, long xp, long yp, long zp, double x, double y, double z)
+        {
+            long h = FnsHash(seed, xp, yp, zp);
+            long a = h & 13;
+            double u = a < 8 ? x : y;
+            double v = a < 2 ? y : (a == 12 ? x : z);
+            if ((h & 1) != 0)
+            {
+                u = -u;
+            }
+            if ((h & 2) != 0)
+            {
+                v = -v;
+            }
+            return u + v;
+        }
+
+        /// <summary><c>x - 1.0</c> when <paramref name="step"/>, else <paramref name="x"/>.</summary>
+        private static double LessOne(double x, bool step) => step ? x - 1.0 : x;
+
+        /// <summary><c>Wrap32(i + prime)</c> when <paramref name="step"/>, else <paramref name="i"/>.</summary>
+        private static long PlusPrime(long i, long prime, bool step) => step ? Hash.Wrap32(i + prime) : i;
+
+        /// <summary>One corner's term, added to <paramref name="total"/> when its <c>t</c> is not negative.</summary>
+        private static double Corner(double total, long seed, long i, long j, long k, double x, double y, double z)
+        {
+            double t = ((0.6 - (x * x)) - (y * y)) - (z * z);
+            if (t >= 0.0)
+            {
+                t *= t;
+                total += t * t * FnsGradCoord(seed, i, j, k, x, y, z);
+            }
+            return total;
+        }
+
+        /// <summary>FastNoiseSIMD's <c>SimplexSingle</c>: <c>int()</c> of numpy's floor is an unchecked
+        /// <c>(long)</c>, and its product with a prime wraps.</summary>
+        /// <remarks>scalar.py: simplex_classic3</remarks>
+        internal static double SimplexClassicIn3D(long seed, double x, double y, double z)
+        {
+            double f = FnsF3 * ((x + y) + z);
+            double xf = Math.Floor(x + f);
+            double yf = Math.Floor(y + f);
+            double zf = Math.Floor(z + f);
+            long i = Hash.Wrap32(unchecked((long)xf * FnsPrimeX));
+            long j = Hash.Wrap32(unchecked((long)yf * FnsPrimeY));
+            long k = Hash.Wrap32(unchecked((long)zf * FnsPrimeZ));
+            double g = FnsG3 * ((xf + yf) + zf);
+            double x0 = x - (xf - g);
+            double y0 = y - (yf - g);
+            double z0 = z - (zf - g);
+
+            bool xGeY = x0 >= y0;
+            bool yGeZ = y0 >= z0;
+            bool xGeZ = x0 >= z0;
+            bool i1 = xGeY && xGeZ;
+            bool j1 = !xGeY && yGeZ;
+            bool k1 = !xGeZ && !yGeZ;
+            bool i2 = xGeY || xGeZ;
+            bool j2 = !xGeY || yGeZ;
+            bool k2 = !(xGeZ && yGeZ);
+
+            double x1 = LessOne(x0, i1) + FnsG3;
+            double y1 = LessOne(y0, j1) + FnsG3;
+            double z1 = LessOne(z0, k1) + FnsG3;
+            double x2 = LessOne(x0, i2) + FnsF3;
+            double y2 = LessOne(y0, j2) + FnsF3;
+            double z2 = LessOne(z0, k2) + FnsF3;
+            double x3 = x0 + FnsG33;
+            double y3 = y0 + FnsG33;
+            double z3 = z0 + FnsG33;
+
+            // Summed in scalar.py's order: the far corner first, the origin's last
+            double total = 0.0;
+            total = Corner(
+                total, seed, Hash.Wrap32(i + FnsPrimeX), Hash.Wrap32(j + FnsPrimeY), Hash.Wrap32(k + FnsPrimeZ), x3, y3, z3);
+            total = Corner(
+                total, seed, PlusPrime(i, FnsPrimeX, i2), PlusPrime(j, FnsPrimeY, j2), PlusPrime(k, FnsPrimeZ, k2), x2, y2, z2);
+            total = Corner(
+                total, seed, PlusPrime(i, FnsPrimeX, i1), PlusPrime(j, FnsPrimeY, j1), PlusPrime(k, FnsPrimeZ, k1), x1, y1, z1);
+            total = Corner(total, seed, i, j, k, x0, y0, z0);
+            return 32.0 * total;
+        }
+
+        /// <summary>The 3D classic Simplex at z = 0: the retired library was 3D only.</summary>
+        /// <remarks>scalar.py: simplex_classic2</remarks>
+        internal static double SimplexClassicIn2D(long seed, double x, double y) => SimplexClassicIn3D(seed, x, y, 0.0);
+
         /// <summary>White noise: <paramref name="x"/>, <paramref name="y"/> and <paramref name="z"/> frequency-scaled;
         /// their float32 bits are hashed.</summary>
         /// <remarks>scalar.py: white_noise3</remarks>

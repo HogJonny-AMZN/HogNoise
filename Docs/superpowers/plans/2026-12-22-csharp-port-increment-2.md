@@ -120,9 +120,14 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 3: classic Simplex
 
-- [ ] `SimplexClassicIn3D` and `SimplexClassicIn2D`; remove `noise:SIMPLEX_CLASSIC`. Its fractal-`NONE` and FBm hog
+- [x] `SimplexClassicIn3D` and `SimplexClassicIn2D`; remove `noise:SIMPLEX_CLASSIC`. Its fractal-`NONE` and FBm hog
   cases, the `genasgrid` ones through `SampleGrid`, fail on a stub, then pass. The tick names those still refused, as
   the Rust build's did: Billow and RigidMulti (Task 5) and the perturbs (Task 7).
+  *Ran:* `FnsGradCoord`'s three scalar.py values failed on a stub, as did the 9 hog cases and 6 judged originals
+  (`simplex_none` and `simplex_fbm` on `scatter_2d`, `scatter_3d` and `grid_y0`, and the three `genasgrid` grids); then
+  `vectors: 782 cases: 104 pass, 0 fail, 88 advisory, 590 unsupported` in Debug and Release, 305 tests. Still refused
+  over classic Simplex: Billow and RigidMulti, 3 hog and 2 original each (Task 5); the five perturbs, 15 hog and 10
+  original (Task 7); and increment 3's slope-damped fractal (2) and gradients (8).
 
 ### Task 4: cellular
 

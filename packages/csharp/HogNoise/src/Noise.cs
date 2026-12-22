@@ -36,6 +36,8 @@ namespace HogNoise
                     return ValueIn2D(seed, x, y);
                 case NoiseType.WhiteNoise:
                     return Fns.WhiteNoiseIn2D(seed, x, y);
+                case NoiseType.SimplexClassic:
+                    return Fns.SimplexClassicIn2D(seed, x, y);
                 default:
                     throw new InvalidOperationException($"the noise {noiseType.Name()} is not ported: new Sampler refuses it");
             }
@@ -71,6 +73,8 @@ namespace HogNoise
                     return ValueIn3D(seed, x, y, z);
                 case NoiseType.WhiteNoise:
                     return Fns.WhiteNoiseIn3D(seed, x, y, z);
+                case NoiseType.SimplexClassic:
+                    return Fns.SimplexClassicIn3D(seed, x, y, z);
                 default:
                     throw new InvalidOperationException($"the noise {noiseType.Name()} is not ported: new Sampler refuses it");
             }
