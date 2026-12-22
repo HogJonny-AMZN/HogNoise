@@ -274,14 +274,18 @@ Built 2026-12-22 on `feat/csharp-port-2` by the builder session:
   `Sampler.cs` gains `WarpPoints` and `WarpPoints2D`, three forms each, and refuses only the slope-damped fractal and
   the gradient output.
 - **The proof**: `vectors: 782 cases: 419 pass, 0 fail, 275 advisory, 88 unsupported`, Debug and Release, the Rust
-  increment 2's count; `Pending.Entries` exactly `fractal:SLOPE_DAMPED` and `output:gradient`; 735 tests. The
+  increment 2's count; `Pending.Entries` exactly `fractal:SLOPE_DAMPED` and `output:gradient`; 737 tests. The
   mutations gave the Rust build's lines: `HashMul` 57 pass, 362 fail; `FnsHashMul` 370 pass, 49 fail.
 - **Every feature matched at its first real run** after the stub that proved its cases could fail; find-the-cause
-  was never needed for the port. Two tests of mine were wrong first (the perturb's float-rounded frequency, and the
-  README example's origin), each found by reading the failure.
+  was never needed for the port. Three tests of mine were wrong first (the perturb's float-rounded frequency, the
+  README example's origin, and round 1's first `Width` case, which wrapped to `int.MinValue`, not 0), each found by
+  reading the failure or by its guard surviving.
 - **Where the build differs from the plan**, each in its task's tick: Task 5's stub failed 25 hog cases, not 21 (the
   Rust plan undercounted); Task 8's thread-test step went in at Task 6, when the warp outputs became ported; the
   error-paths checklist added a harness test, a warp case of one value a point.
+- **The deliberate review**: round 1 failed at 752722c on error handling, the warp's `Values` and `Width` guards
+  untested (ledger 52); e8ed415 made them internal with a test each, seen to fail with each guard removed. Round 2
+  passed at e8ed415.
 - **The gate**: all 9 stages at d9f25b5; the tests stage 342.4s, of which `test_csharp_port.py`'s long test is
   154.7s alone.
 
