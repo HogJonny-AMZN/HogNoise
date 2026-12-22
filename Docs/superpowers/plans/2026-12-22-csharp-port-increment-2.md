@@ -34,7 +34,12 @@ judged (43 `points`, 8 `shape`) pass their rules. `tests/Pending.cs` is left hol
     never on declaration order. A unit test holds each such comparison.
   - Each constant is written as `scalar.py` writes it (`(3.0 / 6.0) - 1.0`, `38.283687591552734375`).
 - **An extreme coordinate reaches different steps** (increment 1's build): NaN takes branches ±infinity does not. Each
-  extreme test keeps all five values (`Extremes` in `tests/SamplerTests.cs`).
+  extreme test keeps every value of `Extremes` in `tests/SamplerTests.cs`, which Task 8 widens to six with `3e38`,
+  the value the Rust tests added after their increment 1's review and C#'s increment 1 left out.
+- **Increment 1's build, carried:** constant arrays in tests go through the `V()` helper or a `static readonly` field
+  (`CA1861`); run [testing.md](../../standards/testing.md)'s *Error paths* checklist over each new function before
+  the first review, since increment 1's review took three rounds on error paths; and if `dotnet format` loses the
+  CLI on Windows again, find the cause with `DOTNET_HOST_PATH` as the lead (the spec's finding).
 - Test first in every task: see each new case fail on a stub that returns a wrong value, not on a compile error, then
   pass. A stub of an instance member reads a field (`CA1822`). Revert a mutation by editing, never by copying a file
   back.
@@ -48,7 +53,7 @@ judged (43 `points`, 8 `shape`) pass their rules. `tests/Pending.cs` is left hol
   layout reads best (Q9). The Rust crate's modules of the same names are the map.
 - **Changed:** `src/Noise.cs` (the dispatch's new arms), `src/Fractal.cs` (Billow and RigidMulti; `Kernel` gains the
   warp's and the perturb's scalars), `src/Sampler.cs` (the point path, `WarpPoints(2D)`, `NoisesPorted`,
-  `FractalsPorted`, `Unported`), `tests/Common/Compare.cs` (`OutputsPorted` gains `"warp"`), `tests/Pending.cs`,
+  `FractalsPorted`, `Unported`), `tests/Common/Compare.cs` (`OutputsPorted` gains `"warp"`, and `Sample` a branch to `WarpPoints(2D)`), `tests/Pending.cs`,
   `tests/HarnessTests.cs`, `tests/SamplerTests.cs`, the library's `README.md`, and the spec's *What increment 2's
   build found*.
 
@@ -60,6 +65,11 @@ judged (43 `points`, 8 `shape`) pass their rules. `tests/Pending.cs` is left hol
 - In `src/Cellular.cs`: `CellularIn2D`, `CellularIn3D`, `ScanIn2D`, `ScanIn3D` (`_cellular2/3_scan`), `Finish`
   (`_cellular_finish`) and `FinishDistances`, the by-value step on its own, which the Rust build split out because
   `NOISE_LOOKUP` (7) falls through `_cellular_finish` to 0.0 and its square root cannot be seen there.
+- `Kernel` gains `double Frequency`, `(double)(float)p.Frequency` (the float32 frequency widened, which `warp2/3`
+  take as `freq`, and whose product with `perturb_normalise_length` is the perturb's `normalise`), and the warp's
+  and the perturb's scalars as `kernel_args` gives them: `WarpType`, `WarpAmp` (`domain_warp_amp *
+  fractal_bounding`), `WarpFractal`, `WarpTransform`, `PerturbType`, `PerturbAmp`, `PerturbFrequency`,
+  `PerturbOctaves`, `PerturbLacunarity`, `PerturbGain`, `PerturbNormalise`.
 - In `src/Warp.cs`: `static class Warp` with `(double X, double Y) In2D(in Kernel k, long seed, double x, double y)`
   and `(double X, double Y, double Z) In3D(...)` (`warp2`, `warp3`); the helpers `GradOutIn2D/3D`, `GradDualIn2D/3D`,
   `RandVecIn2D/3D` (`_rv2/3`), `BasicGridIn2D/3D`, `SimplexGradIn2D/3D`, `TransformIn2D` (`_warp_transform2`),
@@ -75,12 +85,14 @@ judged (43 `points`, 8 `shape`) pass their rules. `tests/Pending.cs` is left hol
 
 Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
-- [ ] Test first, in `tests/HarnessTests.cs`: a warp case's output is `dims` values a point, row-major; a hog miss names
-  the point and the component; the `points` rule judges every component at a point, with `coordinate_scaled` from
-  the point's own coordinates; and a synthetic 2D and 3D warp output with one component past its bound fails,
-  naming the point. Each is seen to fail against a stub judging only the first component. Increment 1's harness may
-  already pass some: a test that passes against the stub is rewritten until it bites or is removed as proving
-  nothing, and the tick says which.
+- [ ] The judging is built: increment 1's `tests/HarnessTests.cs` holds the four warp tests
+  (`AWarpCaseJudgesEveryComponentAgainstItsPointsOwnBound`, `AWarpShapeCaseIsJudgedOverEveryComponent`,
+  `AWarpPointsCaseTakesItsCorrelationOverEveryComponentAndWithinPerPoint`,
+  `AHogWarpCaseFailsOnOneBitInAnyComponentNamingThePoint`), and `Compare.Judge` names the point and component. Prove
+  they bite: mutate `Judge` to judge only component 0, see each of the four fail, revert by editing.
+- [ ] Test first, the harness's warp dispatch: `Compare.Sample` calls `SampleGrid` or `SamplePoints(2D)` for every case,
+  with no branch for a warp output. Add one, a `warp` case through `WarpPoints` or `WarpPoints2D` by its point set's
+  dimensions, with a test that a warp case reaches it, seen to fail first (the case sampled as noise).
 - [ ] `"warp"` in `Compare.OutputsPorted`; `WarpPoints` and `WarpPoints2D` in `Sampler.cs`, porting `warp_2d` and
   `warp_3d`'s `WARP_NONE` path (the raw point), each refusing as the spec's S3 says and as increment 1's build found:
   a length refusal names the first argument that differs from `xs`'s, and an array form throws
@@ -115,7 +127,7 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 ### Task 5: Billow and RigidMulti
 
 - [ ] Both in `Fractal.In2D` and `In3D`; add them to `FractalsPorted` and remove `fractal:BILLOW` and
-  `fractal:RIGID_MULTI`. Their hog cases (21 in the Rust build) and judged originals fail on a stub, then pass;
+  `fractal:RIGID_MULTI`. Their 21 hog cases and 8 judged originals (the Rust build's) fail on a stub, then pass;
   RigidMulti's amplitude starts at 1.0, its first octave adds and the rest subtract, and Billow is unclamped in both
   dimensions.
 
@@ -123,10 +135,15 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 - [ ] `src/Warp.cs` whole, first with `DoWarpIn2D/3D` returning no displacement, so the three warp fractals' loops are
   proven with BasicGrid, as the Rust build found best; then BasicGrid; then the two OpenSimplex2 types. The warp's
-  frequency is the float32 frequency widened, and nothing is rounded to float32 until the output. Remove `warp`,
-  `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT`. The 27 warp outputs and the 27 judged
+  frequency is the float32 frequency widened, and nothing is rounded to float32 until the output. Add
+  `FractalType.DomainWarpProgressive` and `DomainWarpIndependent` to `FractalsPorted`, and remove `warp`,
+  `fractal:DOMAIN_WARP_PROGRESSIVE` and `fractal:DOMAIN_WARP_INDEPENDENT` from `Pending.Entries`: `Unported` refuses a
+  fractal not in `FractalsPorted`, so removing the entries alone leaves every warp-fractal case refused for a name
+  the list no longer holds. The 27 warp outputs and the 27 judged
   warp-output originals (coordinate-scaled `points`) pass.
-- [ ] The warp in the point path (warp on the raw point, then the frequency), so the 27 warped noise cases pass too.
+- [ ] The warp in the point path, so the 27 warped noise cases pass too: the warp on the raw point widened, then
+  `x = xw * k.Frequency`, **unrounded**. Increment 1's no-warp branch, `(double)(float)(x * frequency32)`, is the one
+  to not copy here (`sample_one_2d/3d`, S5).
 - [ ] Each warp type and fractal at the five `Extremes`, through the point path and `WarpPoints(2D)`, in Debug and
   Release; seen to throw in Debug first with one `unchecked` removed from BasicGrid's lattice.
 
@@ -143,6 +160,7 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 
 ### Task 8: the sampler's contract, extended
 
+- [ ] `Extremes` gains `3e38`, and increment 1's configurations pass at it in Debug and Release.
 - [ ] `tests/SamplerTests.cs`'s extreme-coordinate test runs over every configuration this increment adds, not only
   Tasks 4, 6 and 7's: each noise under each fractal, each cellular distance and return, each warp type and fractal,
   each perturb type. The eight-thread test runs over every ported hog case, the warp outputs among them through
@@ -165,6 +183,7 @@ Answers *The proof* for the warp output, and S3 for `WarpPoints(2D)`.
 - [ ] `make check`, unpiped, after a slot from `HogShade Main`: every stage passes, `test_csharp_port.py` passed and
   not skipped; the tests stage's time against increment 1's. CI green on every leg, both `check` legs' logs showing
   the C# tests ran, and each leg's minutes against `timeout-minutes` 25.
+- [ ] Acceptance 8: `git diff --stat origin/main -- packages/python vectors spec` lists nothing.
 - [ ] This plan's steps ticked with what each ran; *Built* filled in; the ticket's `State` and *Where it stopped*; the
   handoff's ports row; the journal.
 - [ ] The pull request with [review-and-pr](../../../.agents/skills/review-and-pr/SKILL.md): `significant`, so the
@@ -183,7 +202,9 @@ Run on 2026-12-22 against `fe20f2c`, as probes, as increment 1's was:
   `_fns_val_coord`, `_fns_bits` and `white_noise3` line for line (`long` in `unchecked`, `BitConverter.SingleToInt32Bits`
   of the coordinate rounded to float32, the arithmetic `>>`) and read `vectors/points/scatter_x`, `scatter_y`,
   `scatter_z` and `hog/fns/whitenoise_none.scatter_3d.f32` (seed 12345, frequency 0.01). **4,096 of 4,096 points
-  matched bit for bit, in Debug with `CheckForOverflowUnderflow` and in Release**, at its first run. Not kept.
+  matched bit for bit, in Debug with `CheckForOverflowUnderflow` and in Release**, at its first run. Not kept. It
+  ran on net8.0; the builder check confirmed `BitConverter.SingleToInt32Bits` is in netstandard2.1's reference
+  assembly, so the library can call it.
 - **The case split** is the Rust increment 2's, on the same vectors: `git diff --stat 86599b5 fe20f2c` over
   `scalar.py`, `vectors/` and `spec/tables/` is empty. 283 hog cases, 239 originals of which 51 are judged.
 - **The library** (`fe20f2c`): `Kernel` already carries the cellular settings, so the dispatch's cellular arm needs no
