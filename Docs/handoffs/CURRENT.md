@@ -58,6 +58,15 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 ## In flight
 
 `make streams` lists the work in flight, who holds it and where it stopped; nothing in flight needs more than it says.
+
+**Paused from 2026-12-23** for a few days, at the owner's word; nothing is half-built. On resume, in this order:
+1. [PR #142](https://github.com/HogJonny-AMZN/HogNoise/pull/142) (branch `fix/windows-ci`): `main`'s `windows-latest`
+   leg, red since `818016d`, from `dotnet format`'s lost CLI probe and the C# end-to-end test crowding the wall-clock
+   tests. Read its CI, mark it ready, the owner merges, then read `main`'s own push run (ledger P-42).
+2. [PR #141](https://github.com/HogJonny-AMZN/HogNoise/pull/141) (this plan, `docs/csharp-plan-3`): rerun its Windows
+   job on #142's fix, tick its CI box, and the owner's merge accepts increment 3's plan.
+3. Brief the builder session for increment 3 on `feat/csharp-port-3`.
+
 Ports go to the builder once the coordinator session has written their spec and plan
 ([the layout ADR](../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)).
 

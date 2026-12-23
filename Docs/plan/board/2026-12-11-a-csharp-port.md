@@ -16,9 +16,9 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 
 ## Where it stopped
 
-- **Line:** `docs/csharp-plan-3`, not pushed
+- **Line:** `docs/csharp-plan-3`, pushed
 - **Half-built:** nothing: increments 1 and 2 have landed, `419 pass, 0 fail, 275 advisory, 88 unsupported` on `main`
-- **Next:** the owner's acceptance of increment 3's plan, then the builder session builds it on `feat/csharp-port-3`
+- **Next:** paused by the owner from 2026-12-22 for a few days; on resume, PR #142 (main's Windows CI) merges first, then this plan's PR #141 has its Windows job rerun and is accepted, then the builder session builds it on `feat/csharp-port-3`
 
 ## Activity log
 
@@ -34,3 +34,4 @@ whether float64 arithmetic in IL2CPP stays exact (the vectors say).
 - 2026-12-22 08:10 | @HogJonny-AMZN | In progress | The owner merged increment 2's plan in [PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138) (`818016d`, 08:06 UTC), its acceptance; the builder session builds it on `feat/csharp-port-2`.
 - 2026-12-22 09:30 | @HogJonny-AMZN | In progress | The builder session built increment 2 on `feat/csharp-port-2` to `419 pass, 0 fail, 275 advisory, 88 unsupported` in Debug and Release, the Rust increment 2's count; both mutations gave the Rust build's lines; the full gate passed at `d9f25b5`. Not pushed: the push waits on the owner's go.
 - 2026-12-22 20:30 | @HogJonny-AMZN | In progress | The owner merged increment 2 in [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140) (`1599cdb`, 20:18 UTC), CI 20 of 20; increment 3's plan is written, seven tasks on the Rust increment 3's order, its trial a C# `simplex2_gradient` matching its hog case bit for bit, Proposed.
+- 2026-12-23 05:20 | @HogJonny-AMZN | In progress | The owner pauses HogNoise for a few days. Open: [PR #142](https://github.com/HogJonny-AMZN/HogNoise/pull/142), main's red Windows leg fixed (draft, CI running), and this plan in [PR #141](https://github.com/HogJonny-AMZN/HogNoise/pull/141), whose Windows job is rerun once #142 merges. Nothing is half-built.
