@@ -3,14 +3,13 @@
 **Status:** Living. Rewritten whenever work is interrupted, a decision changes, the state moves, or the owner states a
 preference worth carrying forward.
 
-**Last updated:** 2026-12-22 (UTC): **the C# port's increment 1 has landed**: the library at
-`packages/csharp/HogNoise/`, the smooth noises and three fractals, 85 hog cases bit for bit in Debug and Release, in
-[PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136), from its
-[design](../design/2026-12-20-a-csharp-port.md), [spec](../superpowers/specs/2026-12-20-a-csharp-port.md) and
-[increment 1's plan](../superpowers/plans/2026-12-21-csharp-port-increment-1.md). Template 0.18.0 is taken between
-increments; [increment 2's plan](../superpowers/plans/2026-12-22-csharp-port-increment-2.md) was Accepted in
-[PR #138](https://github.com/HogJonny-AMZN/HogNoise/pull/138), and increment 2 is built on `feat/csharp-port-2`, 419
-cases passing in Debug and Release, not yet pushed. Metal landed on 2026-12-20
+**Last updated:** 2026-12-22 (UTC): **the C# port's increment 2 has landed**: the library at
+`packages/csharp/HogNoise/` covers every noise, fractal, warp and perturb but the gradients and the slope-damped
+fractal, 368 hog cases bit for bit in Debug and Release, in [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140)
+(increment 1 in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136)), from its
+[design](../design/2026-12-20-a-csharp-port.md) and [spec](../superpowers/specs/2026-12-20-a-csharp-port.md).
+[Increment 3's plan](../superpowers/plans/2026-12-22-csharp-port-increment-3.md), the gradients and the slope-damped
+fractal, is Proposed. Metal landed on 2026-12-20
 ([PR #127](https://github.com/HogJonny-AMZN/HogNoise/pull/127), [PR #129](https://github.com/HogJonny-AMZN/HogNoise/pull/129)).
 The repository carries its first template override, on the live-layers test
 ([PR #128](https://github.com/HogJonny-AMZN/HogNoise/pull/128)). The story is in
@@ -51,14 +50,23 @@ shrinks, is in [workflow.md](../standards/workflow.md), *What the handoff holds*
 - **Ports:** the language-neutral spec, `spec/` ([PR #95](https://github.com/HogJonny-AMZN/HogNoise/pull/95)); the Rust
   crate `packages/rust/hog-noise`, bit for bit with the vectors ([PR #108](https://github.com/HogJonny-AMZN/HogNoise/pull/108));
   the C interface and C++ wrapper over it, `packages/rust/hog-noise-c` ([PR #119](https://github.com/HogJonny-AMZN/HogNoise/pull/119));
-  the C# library `packages/csharp/HogNoise`, increment 1 of 3, landed in [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136);
-  increment 2 (cellular, white noise, classic Simplex, Billow, RigidMulti, the warp and the perturbs, 368 hog cases)
-  is built on `feat/csharp-port-2`, not yet pushed.
+  the C# library `packages/csharp/HogNoise`, increments 1 and 2 of 3 landed in
+  [PR #136](https://github.com/HogJonny-AMZN/HogNoise/pull/136) and [PR #140](https://github.com/HogJonny-AMZN/HogNoise/pull/140),
+  368 hog cases bit for bit; increment 3, the gradients and the slope-damped fractal (88), has its plan Proposed.
 - **LargeWorlds** takes `hog_noise` from a pinned commit of this `main` (its ADR-014 and ADR-016).
 
 ## In flight
 
 `make streams` lists the work in flight, who holds it and where it stopped; nothing in flight needs more than it says.
+
+**Paused from 2026-12-23** for a few days, at the owner's word; nothing is half-built. On resume, in this order:
+1. [PR #142](https://github.com/HogJonny-AMZN/HogNoise/pull/142) (branch `fix/windows-ci`): `main`'s `windows-latest`
+   leg, red since `818016d`, from `dotnet format`'s lost CLI probe and the C# end-to-end test crowding the wall-clock
+   tests. Read its CI, mark it ready, the owner merges, then read `main`'s own push run (ledger P-42).
+2. [PR #141](https://github.com/HogJonny-AMZN/HogNoise/pull/141) (this plan, `docs/csharp-plan-3`): rerun its Windows
+   job on #142's fix, tick its CI box, and the owner's merge accepts increment 3's plan.
+3. Brief the builder session for increment 3 on `feat/csharp-port-3`.
+
 Ports go to the builder once the coordinator session has written their spec and plan
 ([the layout ADR](../decisions/ADR-2026-12-11-a-layout-for-ports-in-many-languages.md)).
 
