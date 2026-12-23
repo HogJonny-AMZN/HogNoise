@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import warnings
 from pathlib import Path
 
 import pytest
@@ -22,6 +23,19 @@ SOLUTION = "HogNoise.sln"
 # NuGet's code for a source it could not reach: offline with no package cache (the spec's *The gate*)
 UNREACHABLE = "NU1301"
 QUIET = {"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1"}
+# What the SDK's dotnet format says when it lost its own `dotnet --version` probe's output: it reads the child's output
+# by asynchronous redirection, and on a loaded machine can wait for the exit before the redirection starts. Narrowed in
+# https://github.com/dotnet/format/pull/2000 (2023) and still open in https://github.com/dotnet/sdk/issues/44957 on
+# SDK 8. Restore has found dotnet on PATH by then, so the sentence means the race, and format runs once more
+LOST_CLI = "Unable to locate dotnet CLI. Ensure that it is on the PATH."
+ISSUE = "https://github.com/dotnet/sdk/issues/44957"
+
+# The end-to-end test, by the id ci.yml's check job deselects from its parallel run and runs alone after it: beside
+# the parallel suite on a 4-core runner, its builds and test runs stretched short tests 14 to 37 times, the worst 140
+END_TO_END = (
+    "tests/test_csharp_port.py::"
+    "test_the_csharp_port_restores_formats_builds_and_passes_its_tests_in_both_configurations"
+)
 
 COMMANDS: tuple[tuple[str, ...], ...] = (
     ("dotnet", "restore", SOLUTION, "--locked-mode"),
@@ -61,14 +75,17 @@ def run_the_library(root: Path = ROOT) -> list[str]:
     ran: list[str] = []
     for argv in COMMANDS:
         command = " ".join(argv)
-        try:
-            result = subprocess.run(
-                argv, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        result = _run(argv, root, env)
+        before = ""
+        if argv[1] == "format" and result.returncode != 0 and LOST_CLI in f"{result.stdout}\n{result.stderr}":
+            # The SDK's race, not the code's format: once more, and a second loss fails showing both runs' output
+            before = f"{result.stdout}\n{result.stderr}\n(the first run; the second:)\n"
+            warnings.warn(
+                f"{command} lost its dotnet CLI probe ({ISSUE}); running it once more", UserWarning, stacklevel=2
             )
-        except OSError as exc:
-            pytest.fail(f"{command}: could not start ({exc.strerror or exc})")
+            result = _run(argv, root, env)
         if result.returncode != 0:
-            said = f"{result.stdout}\n{result.stderr}"
+            said = f"{before}{result.stdout}\n{result.stderr}"
             if argv == COMMANDS[0] and not required and UNREACHABLE in said:
                 lines = [line.strip() for line in said.splitlines() if UNREACHABLE in line]
                 pytest.skip(f"{command} could not reach NuGet: {lines[0]}")
@@ -77,6 +94,16 @@ def run_the_library(root: Path = ROOT) -> list[str]:
             _every_test_ran(command, result.stdout)
         ran.append(command)
     return ran
+
+
+def _run(argv: tuple[str, ...], root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """Run one command from ``root``, failing the test, naming it, when it cannot start."""
+    try:
+        return subprocess.run(
+            argv, cwd=root, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+        )
+    except OSError as exc:
+        pytest.fail(f"{' '.join(argv)}: could not start ({exc.strerror or exc})")
 
 
 def _every_test_ran(command: str, out: str) -> None:
@@ -267,7 +294,11 @@ def _blocks(lines: list[str], indent: int, opener: str) -> list[list[str]]:
 
 def ci_findings(text: str) -> list[str]:
     """What ``ci.yml``'s ``check`` job lacks: an ``actions/setup-dotnet`` step reading ``global.json`` with the NuGet
-    cache, and a tests step setting ``HOG_NOISE_REQUIRE_DOTNET`` to ``"1"``. One line per finding."""
+    cache; a tests step setting ``HOG_NOISE_REQUIRE_DOTNET`` to ``"1"`` and deselecting the end-to-end test by its id;
+    and a ``C# port`` step after it that runs that test alone (``uv run pytest -q -n 0 <id>``, nothing after the id),
+    with ``if: ${{ !cancelled() }}`` and the same variable. A comment line counts for none of them, and inside a
+    folded ``run:`` a ``#`` line is the command's text, as YAML reads it, so it hides what follows. It holds one
+    spelling: ``--deselect=<id>``, ``-n0`` or ``if: always()`` are findings too. One line per finding."""
     jobs = _blocks(text.splitlines(), 2, "check:")
     if not jobs:
         return ["no check job"]
@@ -283,9 +314,48 @@ def ci_findings(text: str) -> list[str]:
         if not re.search(r"cache:\s*true\s*$", body, re.MULTILINE):
             found.append("setup-dotnet does not cache NuGet's packages")
     tests = [s for s in steps if re.search(r"-\s*name:\s*Tests\s*$", s[0])]
-    if not tests or not any(re.search(rf'{REQUIRE_DOTNET}:\s*"1"\s*$', line) for line in tests[0]):
+    if not tests or not _sets_require(tests[0]):
         found.append(f'the tests step does not set {REQUIRE_DOTNET}: "1"')
+    deselect = rf"--deselect {re.escape(END_TO_END)}(\s|$)"
+    if tests and not re.search(deselect, _run_of(tests[0]).split(" #")[0]):
+        found.append("the tests step runs the C# end-to-end test beside the parallel suite: deselect it there")
+    alone = [s for s in steps if re.search(r"-\s*name:\s*C# port\s*$", s[0])]
+    if not alone:
+        found.append("no C# port step running the end-to-end test alone")
+        return found
+    if tests and steps.index(alone[0]) < steps.index(tests[0]):
+        found.append("the C# port step comes before the tests step: move it after")
+    if _run_of(alone[0]) != f"uv run pytest -q -n 0 {END_TO_END}":
+        found.append("the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)")
+    if not any(re.search(r"if:\s*\$\{\{\s*!cancelled\(\)\s*\}\}\s*$", line) for line in _live(alone[0])):
+        found.append("the C# port step does not run when the tests step failed (if: ${{ !cancelled() }})")
+    if not _sets_require(alone[0]):
+        found.append(f'the C# port step does not set {REQUIRE_DOTNET}: "1"')
     return found
+
+
+def _live(step: list[str]) -> list[str]:
+    """A step's lines but its comments, which run nothing."""
+    return [line for line in step if not line.strip().startswith("#")]
+
+
+def _sets_require(step: list[str]) -> bool:
+    return any(re.search(rf'^\s*{REQUIRE_DOTNET}:\s*"1"\s*$', line) for line in _live(step))
+
+
+def _run_of(step: list[str]) -> str:
+    """The command a step's ``run:`` holds, each run of whitespace one space, so a folded ``run: >-`` reads as the one
+    line it runs. Inside the scalar a ``#`` line is text of the command, as YAML reads it, not a comment."""
+    for at, line in enumerate(step):
+        key = re.match(r"^(\s*)run:\s*(.*)$", line)
+        if key:
+            indent, body = len(key.group(1)), [key.group(2)]
+            for more in step[at + 1 :]:
+                if more.strip() and len(more) - len(more.lstrip()) <= indent:
+                    break
+                body.append(more)
+            return " ".join(" ".join(body).split()).removeprefix(">-").strip()
+    return ""
 
 
 GOOD_CI = """jobs:
@@ -304,13 +374,32 @@ GOOD_CI = """jobs:
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"
           HOG_NOISE_REQUIRE_DOTNET: "1"
-        run: uv run pytest -q
+        run: >-
+          uv run pytest -q
+          --deselect END_TO_END
+
+      # alone, after the parallel run
+      - name: C# port
+        if: ${{ !cancelled() }}
+        env:
+          HOG_NOISE_REQUIRE_DOTNET: "1"
+        run: >-
+          uv run pytest -q -n 0
+          END_TO_END
   commits:
     steps:
       - name: Tests
         env:
           HOG_NOISE_REQUIRE_DOTNET: "1"
-"""
+""".replace("END_TO_END", END_TO_END)
+
+
+def _c_sharp_step_first(text: str) -> str:
+    """``text`` with its check job's ``C# port`` step moved before its tests step."""
+    head, tests = text.split("      - name: Tests\n", 1)
+    tests, rest = tests.split("      # alone, after the parallel run\n", 1)
+    alone, tail = rest.split("  commits:", 1)
+    return f"{head}{alone}\n      - name: Tests\n{tests}  commits:{tail}"
 
 
 @pytest.mark.parametrize(
@@ -324,14 +413,75 @@ GOOD_CI = """jobs:
         ),
         (GOOD_CI.replace("cache: true", "cache: false"), ["setup-dotnet does not cache NuGet's packages"]),
         (
-            GOOD_CI.replace('          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', "        run"),
+            GOOD_CI.replace('          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', "        run", 1),
             ['the tests step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
         ),
         (
-            GOOD_CI.replace('HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', 'HOG_NOISE_REQUIRE_DOTNET: "0"\n        run'),
+            GOOD_CI.replace(
+                'HOG_NOISE_REQUIRE_DOTNET: "1"\n        run', 'HOG_NOISE_REQUIRE_DOTNET: "0"\n        run', 1
+            ),
             ['the tests step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
         ),
         (GOOD_CI.replace("  check:", "  build:"), ["no check job"]),
+        (
+            GOOD_CI.replace(f"          --deselect {END_TO_END}\n", ""),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace("      # alone, after the parallel run\n      - name: C# port\n", "      - name: Later\n"),
+            ["no C# port step running the end-to-end test alone"],
+        ),
+        (
+            GOOD_CI.replace("uv run pytest -q -n 0\n", "uv run pytest -q\n"),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (
+            GOOD_CI.replace("        if: ${{ !cancelled() }}\n", ""),
+            ["the C# port step does not run when the tests step failed (if: ${{ !cancelled() }})"],
+        ),
+        (
+            GOOD_CI.replace(
+                '          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run: >-\n          uv run pytest -q -n 0',
+                "        run: >-\n          uv run pytest -q -n 0",
+            ),
+            ['the C# port step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
+        ),
+        (
+            GOOD_CI.replace(f"          --deselect {END_TO_END}\n", f"        # --deselect {END_TO_END}\n"),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace(
+                '          HOG_NOISE_REQUIRE_DOTNET: "1"\n        run: >-\n          uv run pytest -q -n 0',
+                '          # HOG_NOISE_REQUIRE_DOTNET: "1"\n        run: >-\n          uv run pytest -q -n 0',
+            ),
+            ['the C# port step does not set HOG_NOISE_REQUIRE_DOTNET: "1"'],
+        ),
+        (
+            GOOD_CI.replace(f"          {END_TO_END}\n  commits:", f"          {END_TO_END} tests\n  commits:"),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (
+            GOOD_CI.replace(f"          {END_TO_END}\n  commits:", f"          {END_TO_END} tests:\n  commits:"),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (
+            GOOD_CI.replace(f"          --deselect {END_TO_END}\n", f"          --deselect {END_TO_END}_typo\n"),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace(
+                f"          --deselect {END_TO_END}\n", f"          # off\n          --deselect {END_TO_END}\n"
+            ),
+            ["the tests step runs the C# end-to-end test beside the parallel suite: deselect it there"],
+        ),
+        (
+            GOOD_CI.replace(
+                f"          {END_TO_END}\n  commits:", f"          # off\n          {END_TO_END}\n  commits:"
+            ),
+            ["the C# port step does not run the end-to-end test alone (pytest -q -n 0 and its id)"],
+        ),
+        (_c_sharp_step_first(GOOD_CI), ["the C# port step comes before the tests step: move it after"]),
     ],
 )
 def test_ci_findings_names_each_gap(text: str, found: list[str]) -> None:
@@ -459,6 +609,84 @@ def test_a_nonzero_exit_fails_naming_the_command_and_its_output(monkeypatch: pyt
     assert f"dotnet build {SOLUTION} -c Debug --no-restore -warnaserror exited 1" in message
     assert "out of build" in message and "err of build" in message
     assert calls == list(COMMANDS[:3]), "a failure stops the run: nothing after it runs"
+
+
+def _format_failing(times: int, said: str, calls: list[tuple[str, ...]], code: int = 4):
+    """A fake run whose ``dotnet format`` fails ``times`` times, exiting ``code`` and printing ``said``, then passes;
+    every other command passes."""
+    left = [times]
+
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        if argv[1] == "format" and left[0] > 0:
+            left[0] -= 1
+            return subprocess.CompletedProcess(argv, code, stdout="", stderr=said)
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
+
+    return run
+
+
+def test_a_format_that_lost_its_cli_probe_runs_once_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The SDK's own dotnet format can lose its `dotnet --version` probe's output on a loaded machine (dotnet/sdk#44957)
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(1, f"\n{LOST_CLI}\n", calls))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    # A retry that passes still says so, in pytest's warnings summary, so the race cannot recur unseen
+    with pytest.warns(UserWarning, match=r"dotnet format .* lost its dotnet CLI probe .*dotnet/sdk/issues/44957"):
+        assert run_the_library() == [" ".join(argv) for argv in COMMANDS]
+    assert calls == [COMMANDS[0], COMMANDS[1], *COMMANDS[1:]], "format ran twice, and everything after it once"
+
+
+def test_a_format_that_loses_its_cli_probe_twice_fails_with_both_outputs(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(2, f"\n{LOST_CLI}\n", calls))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    with pytest.warns(UserWarning, match="lost its dotnet CLI probe"):
+        kind, message = _outcome()
+    assert kind == "fail", message
+    assert f"dotnet format {SOLUTION} --verify-no-changes --no-restore exited 4" in message, message
+    assert message.count(LOST_CLI) == 2, f"both runs' output is shown: {message}"
+    assert calls == [COMMANDS[0], COMMANDS[1], COMMANDS[1]], "no third run, and nothing after format"
+
+
+@pytest.mark.parametrize(
+    ("said", "code"),
+    [("Formatting error: whitespace in Sampler.cs", 2), (f"\n{LOST_CLI}\n", 0)],
+    ids=["another-failure", "the-sentence-on-a-pass"],
+)
+def test_format_runs_once_more_only_for_the_lost_cli_probe(
+    monkeypatch: pytest.MonkeyPatch, said: str, code: int
+) -> None:
+    calls: list[tuple[str, ...]] = []
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", _format_failing(1, said, calls, code))
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    if code == 0:
+        assert kind == "ran", message
+        assert calls == list(COMMANDS), "a format that passed is not run again"
+    else:
+        assert kind == "fail", message
+        assert calls == [COMMANDS[0], COMMANDS[1]], "a format failure of another kind is not run again"
+
+
+def test_no_other_command_runs_once_more_for_the_lost_cli_sentence(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[str, ...]] = []
+
+    def run(argv, **_kwargs):
+        calls.append(tuple(argv))
+        if argv[1] == "build":
+            return subprocess.CompletedProcess(argv, 1, stdout="", stderr=LOST_CLI)
+        return subprocess.CompletedProcess(argv, 0, stdout=_said(argv), stderr="")
+
+    monkeypatch.setattr(shutil, "which", lambda _name: "dotnet")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setenv(REQUIRE_DOTNET, "1")
+    kind, message = _outcome()
+    assert kind == "fail", message
+    assert calls == list(COMMANDS[:3]), "only format's probe is known to race"
 
 
 def test_every_command_runs_from_the_root_in_order_quietly(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

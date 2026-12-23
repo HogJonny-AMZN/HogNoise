@@ -260,7 +260,8 @@ The tests find `vectors/` and `spec/` by walking up from the test assembly's fol
   over the source, with its own test that the pattern finds each;
 - `HogNoise.sln` has no BOM and LF line ends (`dotnet sln add` writes the BOM back, so the check is needed);
 - `ci.yml`'s `check` job has a `actions/setup-dotnet` step reading `global.json`, and its tests step sets
-  `HOG_NOISE_REQUIRE_DOTNET` to `"1"`;
+  `HOG_NOISE_REQUIRE_DOTNET` to `"1"` (and, since 2026-12-22, deselects the end-to-end test, which a later `C# port`
+  step runs alone: *CI (S6)*);
 - its own error paths, monkeypatched as the Rust test's: a nonzero exit fails naming the command and its output; every
   command runs from the root in order; a `dotnet` that cannot start fails; and the four cases of the switch.
 
@@ -274,6 +275,13 @@ takes `checkout@v7` and `cache@v6`) with
 `global-json-file: global.json`, `cache: true` and `cache-dependency-path: packages/csharp/**/packages.lock.json`; its
 tests step gains `HOG_NOISE_REQUIRE_DOTNET: "1"`. The job's `timeout-minutes` stays 25 unless increment 1's
 *Time against the limit* line says otherwise. The ruleset does not change.
+
+*Amended 2026-12-22 by `fix/windows-ci`:* the tests step deselects the end-to-end test by its id, and a **`C# port`**
+step after it runs that test alone (`uv run pytest -q -n 0 <its id>`, `HOG_NOISE_REQUIRE_DOTNET: "1"`,
+`if: ${{ !cancelled() }}` so it runs when the tests step failed). Beside the parallel suite on a 4-core runner, its
+restore, builds and test runs stretched short tests 14 to 37 times, the worst 140 (measured with the suite pinned to 4
+cores, with it and without), and `windows-latest` failed two of the template's. `make check` still runs it in its
+tests stage, beside the rest.
 
 ### The repository (S7)
 
@@ -349,6 +357,13 @@ when the one before it has landed.
 - **`dotnet format` lost the CLI once on `windows-latest`.** At `a6100e8` it exited 4, "Unable to locate dotnet CLI",
   after `dotnet restore` had run in the same test, on the runner image and SDK that passed twice before; the rerun
   passed. Not fixed unless it recurs; then find-the-cause, with `DOTNET_HOST_PATH` or `dotnet`'s full path the lead.
+  *Amended 2026-12-22 by `fix/windows-ci`:* it recurred on `main` at `818016d` and `d740636`, and the lead was wrong.
+  The SDK's own `dotnet format` runs `dotnet --version` and reads its output by asynchronous redirection; on a loaded
+  machine it can wait for the exit before the redirection starts, lose the version, and print this sentence
+  ([dotnet/format#2000](https://github.com/dotnet/format/pull/2000) narrowed the race in 2023;
+  [dotnet/sdk#44957](https://github.com/dotnet/sdk/issues/44957) is still open on SDK 8). `tests/test_csharp_port.py`
+  runs `dotnet format` once more when it exits non-zero with that sentence, and only then; a second loss fails,
+  showing both runs' output.
 
 ### What increment 2's build found
 

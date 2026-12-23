@@ -106,9 +106,9 @@ jobs:
           rustup toolchain install
           cargo --version
 
-      # The C# port's tests run inside the tests stage too (tests/test_csharp_port.py); HOG_NOISE_REQUIRE_DOTNET makes a
-      # missing dotnet fail here, and tests.yml's legs skip them. setup-dotnet installs global.json's SDK and caches
-      # NuGet's packages by the lock files (the C# port's spec, S6).
+      # The C# port's tests run from tests/test_csharp_port.py, its end-to-end test in its own step below;
+      # HOG_NOISE_REQUIRE_DOTNET makes a missing dotnet fail here, and tests.yml's legs skip them. setup-dotnet
+      # installs global.json's SDK and caches NuGet's packages by the lock files (the C# port's spec, S6).
       - name: .NET SDK
         uses: actions/setup-dotnet@v6
         with:
@@ -116,11 +116,25 @@ jobs:
           cache: true
           cache-dependency-path: packages/csharp/**/packages.lock.json
 
+      # The C# port's end-to-end test (restore, format, two builds and two test runs) is deselected here and run alone
+      # in the next step: beside the parallel suite on a 4-core runner it stretched short tests 14 to 37 times, the
+      # worst 140, and windows-latest failed wall-clock ones (Docs/plan/board/2026-12-22-main-windows-ci-red.md).
       - name: Tests
         env:
           HOG_NOISE_REQUIRE_CARGO: "1"
           HOG_NOISE_REQUIRE_DOTNET: "1"
-        run: uv run pytest -q
+        run: >-
+          uv run pytest -q
+          --deselect tests/test_csharp_port.py::test_the_csharp_port_restores_formats_builds_and_passes_its_tests_in_both_configurations
+
+      # Alone, after the parallel run, and whether or not it passed, so both results show.
+      - name: C# port
+        if: ${{ !cancelled() }}
+        env:
+          HOG_NOISE_REQUIRE_DOTNET: "1"
+        run: >-
+          uv run pytest -q -n 0
+          tests/test_csharp_port.py::test_the_csharp_port_restores_formats_builds_and_passes_its_tests_in_both_configurations
 
       # How much of timeout-minutes the leg used, as a warning from 80% of it; it never fails the leg. The limit
       # it names is the job's: change the two together.
